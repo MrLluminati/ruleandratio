@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {billingWebhook,billingPanel,requestCancellation} from '../studio/billing-sandbox.mjs';
 const now=1700000000,secret='test-only-webhook-secret',enc=new TextEncoder(),hash='a'.repeat(64),site='https://account.example.invalid';
 const envBase={BILLING_MODE:'sandbox',RAZORPAY_KEY_ID:'rzp_test_example',RAZORPAY_KEY_SECRET:'test-only',RAZORPAY_WEBHOOK_SECRET:secret,RAZORPAY_ACCOUNT_ID:'acc_test'};
-test('test-only billing: signature, capture, replay, refund race, cancellation ownership',async()=>{
+test('test-only billing: signature, capture, replay, refund race, cancellation ownership',async t=>{
  const sql=new DatabaseSync(':memory:');
  try{
   const dir=new URL('../studio/migrations/',import.meta.url);
@@ -18,10 +18,27 @@ test('test-only billing: signature, capture, replay, refund race, cancellation o
   const key=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
   const event=(payment='pay_one',invoice='inv_one',cycle=1)=>({account_id:'acc_test',created_at:now,event:'subscription.charged',payload:{subscription:{entity:{id:'sub_test',plan_id:'plan_test',quantity:1,current_start:now-60,current_end:now-60+30*86400,paid_count:cycle}},payment:{entity:{id:payment,invoice_id:invoice,status:'captured',currency:'INR',amount:10000}}}});
   const refund=payment=>({account_id:'acc_test',created_at:now,event:'refund.processed',payload:{refund:{entity:{id:'rfnd_one',payment_id:payment}}}});
-  const send=async(e,eventId,override={},bad=false,api={})=>{
+  let expectedPayment,apiOverrides,redirectResponse=false,apiCalls=0;
+  t.mock.method(globalThis,'fetch',async function(url,options){
+   assert.equal(this,globalThis,'Native fetch receiver must be preserved');
+   assert.equal(url,'https://api.razorpay.com/v1/payments/'+expectedPayment.id);
+   assert.equal(options.redirect,'manual');
+   assert.match(options.headers.authorization,/^Basic /);
+   apiCalls++;
+   if(redirectResponse)return new Response(null,{status:302,headers:{location:'https://unexpected.example.invalid/'}});
+   return Response.json({...expectedPayment,amount_refunded:0,...apiOverrides});
+  });
+  const send=async(e,eventId,override={},bad=false,api={},redirect=false)=>{
+   expectedPayment=e.payload.payment?.entity;apiOverrides=api;redirectResponse=redirect;
    const raw=JSON.stringify(e),sig=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(raw))),x=>x.toString(16).padStart(2,'0')).join('');
-   return billingWebhook(new Request(site+'/webhooks/razorpay-test',{method:'POST',headers:{'x-razorpay-event-id':eventId,'x-razorpay-signature':bad?'0'.repeat(64):sig},body:raw}),{...env,...override},now,{fetcher:async url=>{const p=e.payload.payment.entity;assert.equal(url,'https://api.razorpay.com/v1/payments/'+p.id);return Response.json({...p,amount_refunded:0,...api})}});
+   return billingWebhook(new Request(site+'/webhooks/razorpay-test',{method:'POST',headers:{'x-razorpay-event-id':eventId,'x-razorpay-signature':bad?'0'.repeat(64):sig},body:raw}),{...env,...override},now);
   };
+  const callsBeforeRedirect=apiCalls;
+  assert.equal((await send(event(),'redirect',{},false,{},true)).status,503);
+  assert.equal(apiCalls,callsBeforeRedirect+1);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM billing_events').get().n,0);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM billing_charges').get().n,0);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM membership_entitlements').get().n,0);
   assert.equal((await send(event(),'bad',{},true)).status,401);
   assert.equal((await send(event(),'live',{RAZORPAY_KEY_ID:'rzp_live_example'})).status,404);
   assert.equal((await send(event(),'disabled',{BILLING_MODE:'disabled'})).status,404);

@@ -24,15 +24,18 @@ async function rawBody(req){
  while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>262144){await reader.cancel();return null}parts.push(value)}
  const raw=new Uint8Array(n);let offset=0;for(const p of parts){raw.set(p,offset);offset+=p.byteLength}return raw;
 }
+// Keep the native Workers fetch receiver and never forward payment API credentials.
+const nativePaymentFetch=(url,options)=>globalThis.fetch(url,options);
 async function paymentFromAPI(paymentId,env,fetcher){
  if(!id(paymentId,'pay'))throw Error('Invalid payment ID');
- const res=await fetcher('https://api.razorpay.com/v1/payments/'+paymentId,{headers:{authorization:'Basic '+btoa(env.RAZORPAY_KEY_ID+':'+env.RAZORPAY_KEY_SECRET),accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(8000)});
+ const res=await fetcher('https://api.razorpay.com/v1/payments/'+paymentId,{headers:{authorization:'Basic '+btoa(env.RAZORPAY_KEY_ID+':'+env.RAZORPAY_KEY_SECRET),accept:'application/json'},redirect:'manual',signal:AbortSignal.timeout(8000)});
+ if(res.status>=300&&res.status<400)throw Error('Payment API redirect rejected');
  if(!res.ok)throw Error('Payment reconciliation unavailable');
  return res.json();
 }
 const lifecycle=new Set(['subscription.authenticated','subscription.activated','subscription.charged','subscription.completed','subscription.updated','subscription.pending','subscription.halted','subscription.cancelled','subscription.paused','subscription.resumed']);
 const refunds=new Set(['refund.created','refund.processed','refund.failed','refund.speed_changed']);
-export async function billingWebhook(req,env,now,{fetcher=fetch}={}){
+export async function billingWebhook(req,env,now,{fetcher=nativePaymentFetch}={}){
  try{
   if(req.method!=='POST')return result('Method not allowed',405);
   if(!await billingEnabled(env))return result('Not found',404);
