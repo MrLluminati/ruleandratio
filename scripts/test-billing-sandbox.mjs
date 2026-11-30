@@ -1,3 +1,4 @@
+import {auditBilling} from '../studio/billing-audit.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -218,5 +219,58 @@ test('cycle-end cancellation: ownership, one submission, pending confirmation, t
   assert.equal(row('a').status,'confirmed');assert.equal(row('a').resolved_at,now);assert.match(await billingPanel(env,'a',hash,now),/confirmed by gateway/);
   assert.equal(row('b').status,'requested');assert.equal(sql.prepare('SELECT COUNT(*) n FROM membership_entitlements WHERE revoked_at IS NULL AND valid_until=?').get(end).n,4);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM billing_charges').get().n,4);
+ }finally{sql.close()}
+});
+
+test('billing audit: read-only GETs, discrepancies, incomplete checks, private output and opt-in gating',async t=>{
+ const sql=new DatabaseSync(':memory:');
+ try{
+  const dir=new URL('../studio/migrations/',import.meta.url);
+  for(const file of readdirSync(dir).filter(x=>x.endsWith('.sql')).sort())sql.exec(readFileSync(new URL(file,dir),'utf8'));
+  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}}};
+  const env={...envBase,DB,APP_MODE:'member',BILLING_AUDIT_ENABLED:'true'},end=now+1000;
+  sql.exec("INSERT INTO billing_sandbox_settings VALUES (1,'acc_test',1); INSERT INTO billing_plans VALUES ('monthly','Test plan','monthly',9900,'INR','plan_test',1)");
+  for(const member of ['a','b','c','d','e']){
+   sql.prepare('INSERT INTO member_profiles(id,issuer,subject,created_at) VALUES (?,?,?,?)').run(member,'issuer',member,now);
+   sql.prepare('INSERT INTO member_verified_contacts VALUES (?,?,?)').run(member,member+'@example.invalid',now);
+   sql.prepare('INSERT INTO billing_subscriptions VALUES (?,?,?,?,?,?,?,?)').run('local-'+member,member,'monthly','sub_'+member,9900,null,now+100,now-100);
+   if(member==='a'||member==='b'){
+    sql.prepare('INSERT INTO billing_charges VALUES (?,?,?,?,?,?,?,?)').run('pay_'+member,'inv_'+member,'local-'+member,1,9900,now-10,end,now);
+    sql.prepare("INSERT INTO membership_entitlements(id,member_id,capability,valid_from,valid_until,source_ref) VALUES (?,?,'premium-research',?,?,?)").run('grant-'+member,member,now-10,end,'razorpay-test:pay_'+member);
+   }
+  }
+  sql.prepare("INSERT INTO billing_cancellation_requests(subscription_id,requested_at,gateway_state,gateway_cycle_end) VALUES (?,?,'accepted',?)").run('local-b',now-8000,now-7200);
+  sql.prepare("INSERT INTO billing_provisioning_attempts(member_id,local_id,plan_id,state,created_at,updated_at) VALUES ('c','orphan-c','monthly','review',?,?)").run(now,now);
+  let calls=0,clean=false;
+  t.mock.method(globalThis,'fetch',async function(url,options){
+   assert.equal(this,globalThis);assert.equal(options.method,'GET');assert.equal(options.redirect,'manual');assert.match(options.headers.authorization,/^Basic /);calls++;
+   const path=url.replace('https://api.razorpay.com/v1/','');
+   if(path==='plans/plan_test')return Response.json({id:'plan_test',period:'monthly',interval:1,item:{amount:9900,currency:'INR'}});
+   if(path==='subscriptions/sub_d')return new Response(null,{status:302,headers:{location:'https://attacker.invalid'}});
+   if(path.startsWith('subscriptions/')){
+    const m=path.at(-1);
+    return Response.json({id:'sub_'+m,plan_id:'plan_test',quantity:1,status:['a','b','c'].includes(m)?'active':'created',paid_count:m==='c'?1:m==='a'||m==='b'?1:0,current_end:end,customer_id:['a','b','c'].includes(m)?'cust_'+m:null});
+   }
+   if(path.startsWith('customers/')){const m=path.at(-1);return Response.json({id:'cust_'+m,email:m==='b'&&!clean?'a@example.invalid':m+'@example.invalid',contact:'sensitive-contact'})}
+   if(path.startsWith('payments/')){const m=path.at(-1);return Response.json({id:'pay_'+m,invoice_id:'inv_'+m,amount:m==='b'&&!clean?1:9900,currency:'INR',amount_refunded:m==='b'&&!clean?9900:0,status:m==='b'&&!clean?'refunded':'captured',email:m==='b'&&!clean?'a@example.invalid':m+'@example.invalid',card_id:'sensitive-card'})}
+   throw Error('Unexpected URL');
+  });
+  assert.equal((await auditBilling({...env,BILLING_AUDIT_ENABLED:'false'},now)).checked,0);
+  assert.equal((await auditBilling({...env,APP_MODE:'staff'},now)).checked,0);
+  assert.equal((await auditBilling({...env,RAZORPAY_KEY_ID:'rzp_live_example'},now)).checked,0);assert.equal(calls,0);
+  assert.equal((await auditBilling(env,now)).checked,4);
+  const row=m=>sql.prepare('SELECT * FROM billing_audit_snapshots WHERE subscription_id=?').get('local-'+m);
+  const flags=m=>JSON.parse(row(m).flags_json);
+  assert.deepEqual(flags('a'),[]);assert.equal(row('a').complete,1);
+  for(const flag of ['CUSTOMER_EMAIL_MISMATCH','PAYMENT_EMAIL_MISMATCH','PAYMENT_MAPPING_OR_AMOUNT_MISMATCH','PROVIDER_REFUND_NOT_RECONCILED','CANCELLATION_OVERDUE_REVIEW'])assert.ok(flags('b').includes(flag),flag);
+  assert.ok(flags('c').includes('PAID_COUNT_LEDGER_DIFFERENCE'));assert.ok(flags('c').includes('ACTIVE_SUBSCRIPTION_NO_PAID_ACCESS_REVIEW'));
+  assert.equal(row('d').complete,0);assert.ok(flags('d').includes('SUBSCRIPTION_CHECK_UNAVAILABLE'));
+  assert.equal(row('e'),undefined);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM billing_audit_pending_attempts').get().n,2);
+  assert.doesNotMatch(JSON.stringify(sql.prepare('SELECT * FROM billing_audit_snapshots').all()),/@example|sensitive-|test-only/);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM membership_entitlements WHERE revoked_at IS NULL').get().n,2);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM billing_refund_holds').get().n,0);
+  clean=true;assert.equal((await auditBilling(env,now+60)).checked,4);assert.equal(row('e').complete,1);assert.ok(!flags('b').includes('CUSTOMER_EMAIL_MISMATCH'));
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM billing_charges').get().n,2);
  }finally{sql.close()}
 });
