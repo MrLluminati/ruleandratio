@@ -14,6 +14,7 @@ const digest=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new Te
 const hash=async s=>Array.from(await digest(s),b=>b.toString(16).padStart(2,'0')).join('');
 const b64url=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const safeToken=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+const validEmail=s=>typeof s==='string'&&s.length<=254&&/^[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+\.[^\s@\x00-\x1f\x7f]+$/.test(s);
 const subject=s=>typeof s==='string'&&s.length>0&&s.length<=512;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cookie=(name,value,age)=>name+'='+value+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+age;
@@ -53,7 +54,7 @@ export async function verifyMemberToken(token,issuer,clientId,nonce,keyset){
  try{
   const {payload}=await jwtVerify(token,keyset,{issuer,audience:clientId,algorithms:['RS256'],requiredClaims:['iss','sub','aud','exp','iat','nonce'],clockTolerance:5,maxTokenAge:'10m'});
   if(Array.isArray(payload.aud)&&payload.aud.length>1&&payload.azp!==clientId||payload.azp!==undefined&&payload.azp!==clientId)return null;
-  return subject(payload.sub)&&payload.nonce===nonce&&payload.email_verified===true?payload:null;
+  return subject(payload.sub)&&payload.nonce===nonce&&payload.email_verified===true&&validEmail(payload.email)?payload:null;
  }catch{return null}
 }
 // Dependency injection only for local tests; production default uses fixed configured issuers and real fetch.
@@ -126,6 +127,7 @@ export function makeWorker({keyset=keys,fetchToken=nativeTokenFetch,clock=nowSec
     mark('read_member');
     const member=await first(db,'SELECT id,status FROM member_profiles WHERE issuer=? AND subject=?',issuer,claims.sub);
     if(!member||member.status!=='active')return forbidden();
+    await run(db,'INSERT INTO member_verified_contacts(member_id,email,verified_at) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET email=excluded.email,verified_at=excluded.verified_at',member.id,claims.email,now);
     mark('create_session');
     const prior=readCookie(req,sessionCookie);
     if(prior)await run(db,'DELETE FROM member_sessions WHERE token_hash=?',await hash(prior));
