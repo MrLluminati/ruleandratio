@@ -61,7 +61,7 @@ try{
   await page.goto(site+'/');
   if(mode==='true'){
    assert.equal(await page.locator('nav[aria-label="Member navigation"] [aria-current="page"]').innerText(),'Dashboard');
-   for(const width of [1280,390,320]){
+   for(const width of [1440,1024,740,390,320]){
     await page.setViewportSize({width,height:850});
     for(const [path,label] of [['/account','Dashboard'],['/account/library','Research library'],['/account/profile','Profile'],['/account/membership','Membership']]){
      const response=await page.goto(site+path);
@@ -73,7 +73,7 @@ try{
    }
    await page.setViewportSize({width:1280,height:850});
    await page.goto(site+'/account');
-   await page.getByRole('link',{name:'Edit profile'}).click();
+   await page.getByRole('link',{name:/^Edit profile/}).click();
    await page.getByLabel('Display name').fill('Browser fixture');
    await page.getByRole('button',{name:'Save profile'}).click();
    await page.waitForLoadState();
