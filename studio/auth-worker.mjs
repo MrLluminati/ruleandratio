@@ -1,3 +1,4 @@
+import {auditBilling} from './billing-audit.mjs';
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {canStaff,canMember} from './permissions.mjs';
 import {editorialRoute} from './editorial-workspace.mjs';
@@ -63,7 +64,7 @@ const nativeTokenFetch=(url,options)=>globalThis.fetch(url,options);
 // Only constant stage/outcome labels and HTTP status codes; never log request URLs or exceptions.
 const authDiagnostic=event=>console.info(JSON.stringify(event));
 export function makeWorker({keyset=keys,fetchToken=nativeTokenFetch,clock=nowSeconds,diagnostic=authDiagnostic}={}){
- return {async fetch(req,env){
+ return {async scheduled(controller,env){await auditBilling(env,Math.floor(controller.scheduledTime/1000));},async fetch(req,env){
   let callbackStage=null;
   const report=(outcome,status)=>{if(callbackStage)try{diagnostic({event:'rr.auth.callback',stage:callbackStage,outcome,...(Number.isInteger(status)?{status}:{})})}catch{/* Diagnostics must not change authentication. */}};
   const mark=stage=>{callbackStage=stage;report('start')};
