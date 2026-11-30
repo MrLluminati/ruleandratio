@@ -67,19 +67,30 @@ try{
      const response=await page.goto(site+path);
      assert.equal(response.status(),200);
      assert.match(response.headers()['cache-control'],/no-store/);
-     assert.equal(await page.locator('nav[aria-label="Member navigation"] [aria-current="page"]').innerText(),label);
+     if(label==='Dashboard'||label==='Research library'){
+      assert.equal(await page.locator('nav[aria-label="Member navigation"] [aria-current="page"]').innerText(),label);
+     }else{
+      await page.getByLabel('Account menu').click();
+      assert.equal(await page.locator('.account-popover [aria-current="page"]').innerText(),label==='Profile'?'My profile':'Membership & billing');
+      await page.getByLabel('Account menu').click();
+     }
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Horizontal overflow at '+width+' '+path);
     }
    }
    await page.setViewportSize({width:1280,height:850});
    await page.goto(site+'/account');
-   await page.getByRole('link',{name:/^Edit profile/}).click();
+   await page.getByLabel('Account menu').click();
+   await page.getByRole('link',{name:'My profile',exact:true}).click();
    await page.getByLabel('Display name').fill('Browser fixture');
    await page.getByRole('button',{name:'Save profile'}).click();
    await page.waitForLoadState();
    assert.equal(postOrigin,site);
    assert.equal(sql.prepare("SELECT display_name FROM member_profiles WHERE id='m'").get().display_name,'Browser fixture');
    await page.goto(site+'/account');
+  }
+  if(mode==='true'){
+   await page.goto(site+'/account/library');
+   await page.getByLabel('Account menu').click();
   }
   const before=providerCalls;
   await Promise.all([page.waitForResponse(r=>r.url().startsWith(issuer+'/oidc/logout')&&r.status()===303),page.getByRole('button',{name:'Sign out'}).click()]);
