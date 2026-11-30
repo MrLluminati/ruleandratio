@@ -241,7 +241,7 @@ test('billing audit: read-only GETs, discrepancies, incomplete checks, private o
   }
   sql.prepare("INSERT INTO billing_cancellation_requests(subscription_id,requested_at,gateway_state,gateway_cycle_end) VALUES (?,?,'accepted',?)").run('local-b',now-8000,now-7200);
   sql.prepare("INSERT INTO billing_provisioning_attempts(member_id,local_id,plan_id,state,created_at,updated_at) VALUES ('c','orphan-c','monthly','review',?,?)").run(now,now);
-  let calls=0,clean=false;
+  let calls=0,clean=false,contactCase='normal';
   t.mock.method(globalThis,'fetch',async function(url,options){
    assert.equal(this,globalThis);assert.equal(options.method,'GET');assert.equal(options.redirect,'manual');assert.match(options.headers.authorization,/^Basic /);calls++;
    const path=url.replace('https://api.razorpay.com/v1/','');
@@ -251,8 +251,8 @@ test('billing audit: read-only GETs, discrepancies, incomplete checks, private o
     const m=path.at(-1);
     return Response.json({id:'sub_'+m,plan_id:'plan_test',quantity:1,status:['a','b','c'].includes(m)?'active':'created',paid_count:m==='c'?1:m==='a'||m==='b'?1:0,current_end:end,customer_id:['a','b','c'].includes(m)?'cust_'+m:null});
    }
-   if(path.startsWith('customers/')){const m=path.at(-1);return Response.json({id:'cust_'+m,email:m==='b'&&!clean?'a@example.invalid':m+'@example.invalid',contact:'sensitive-contact'})}
-   if(path.startsWith('payments/')){const m=path.at(-1);return Response.json({id:'pay_'+m,invoice_id:'inv_'+m,amount:m==='b'&&!clean?1:9900,currency:'INR',amount_refunded:m==='b'&&!clean?9900:0,status:m==='b'&&!clean?'refunded':'captured',email:m==='b'&&!clean?'a@example.invalid':m+'@example.invalid',card_id:'sensitive-card'})}
+   if(path.startsWith('customers/')){const m=path.at(-1);return Response.json({id:'cust_'+m,email:contactCase!=='normal'&&m==='a'?null:m==='b'&&!clean?'a@example.invalid':m+'@example.invalid',contact:'sensitive-contact'})}
+   if(path.startsWith('payments/')){const m=path.at(-1);return Response.json({id:'pay_'+m,invoice_id:'inv_'+m,amount:m==='a'&&contactCase==='bad-mapping'?1:m==='b'&&!clean?1:9900,currency:'INR',amount_refunded:m==='b'&&!clean?9900:0,status:m==='b'&&!clean?'refunded':'captured',email:m==='a'&&contactCase==='missing-payment'?null:m==='a'&&contactCase==='mismatch'?'wrong@example.invalid':m==='a'&&contactCase==='fallback'?' A@EXAMPLE.INVALID ':m==='b'&&!clean?'a@example.invalid':m+'@example.invalid',card_id:'sensitive-card'})}
    throw Error('Unexpected URL');
   });
   assert.equal((await auditBilling({...env,BILLING_AUDIT_ENABLED:'false'},now)).checked,0);
@@ -272,5 +272,37 @@ test('billing audit: read-only GETs, discrepancies, incomplete checks, private o
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM billing_refund_holds').get().n,0);
   clean=true;assert.equal((await auditBilling(env,now+60)).checked,4);assert.equal(row('e').complete,1);assert.ok(!flags('b').includes('CUSTOMER_EMAIL_MISMATCH'));
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM billing_charges').get().n,2);
+  const severity=(m,flag)=>sql.prepare('SELECT severity FROM billing_audit_findings WHERE subscription_id=? AND flag=?').get('local-'+m,flag)?.severity;
+  for(const [scenario,expected,complete] of [
+   ['fallback','PAYMENT_EMAIL_FALLBACK_MATCH',1],
+   ['missing-payment','PAYMENT_EMAIL_UNAVAILABLE',0],
+   ['mismatch','PAYMENT_EMAIL_MISMATCH',0],
+   ['bad-mapping','PAYMENT_MAPPING_OR_AMOUNT_MISMATCH',0]
+  ]){
+   contactCase=scenario;
+   sql.exec("UPDATE billing_audit_snapshots SET checked_at=0 WHERE subscription_id='local-a'");
+   assert.equal((await auditBilling(env,now+120)).checked,4);
+   assert.ok(flags('a').includes('CUSTOMER_EMAIL_UNAVAILABLE'));
+   assert.ok(flags('a').includes(expected),scenario);
+   assert.equal(row('a').complete,complete,scenario);
+   assert.equal(severity('a','CUSTOMER_EMAIL_UNAVAILABLE'),'informational');
+   if(scenario==='fallback'){
+    assert.equal(severity('a',expected),'informational');
+    assert.ok(!flags('a').includes('CONTACT_VERIFICATION_INCOMPLETE'));
+   }else{
+    assert.ok(!flags('a').includes('PAYMENT_EMAIL_FALLBACK_MATCH'));
+    assert.ok(flags('a').includes('CONTACT_VERIFICATION_INCOMPLETE'));
+    assert.equal(severity('a',expected),scenario==='bad-mapping'?'critical':'warning');
+   }
+  }
+  sql.exec("DELETE FROM member_verified_contacts WHERE member_id='a'; UPDATE billing_audit_snapshots SET checked_at=0 WHERE subscription_id='local-a'");
+  contactCase='fallback';
+  await auditBilling(env,now+180);
+  assert.equal(row('a').complete,0);
+  assert.ok(flags('a').includes('MEMBER_EMAIL_UNAVAILABLE'));
+  assert.ok(!flags('a').includes('PAYMENT_EMAIL_FALLBACK_MATCH'));
+  assert.doesNotMatch(JSON.stringify(sql.prepare('SELECT * FROM billing_audit_findings').all()),/@example|sensitive-/);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM membership_entitlements WHERE revoked_at IS NULL').get().n,2);
+
  }finally{sql.close()}
 });
