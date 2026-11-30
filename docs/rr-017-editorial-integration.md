@@ -1,0 +1,25 @@
+# RR-017 — Editorial publishing integration
+
+## Architecture review (RR-017.1)
+
+Existing systems, verified in main at bf1d077:
+
+- Public website: Astro file-based article/statute content collections in src/content.config.ts, with schema validation, explicit reviewer and primary-source requirements for publication. Public build, search indexing and publishing tests are already in place.
+- Hosted private editorial workspace: studio/editorial-workspace.mjs, Cloudflare Access staff identity and a separate D1 database. Draft creation, immutable revisions, document assignments, legal review, evidence notes, explicit owner self-review acknowledgement, stale revision protection, approval reopening, audit events and approved candidate export already exist. Candidate export does not publish.
+- Local editorial tools: scripts/editorial.mjs and scripts/editorial-cms.mjs provide local review/prepare workflows, candidate output and manual release. They should not be confused with the hosted staff workspace.
+- Private member workspace: studio/member-workspace.mjs, member D1 catalogue and private premium body tables, separate Auth0 identity. Premium body is read only with the active session and valid entitlement predicates. Sandbox billing is independent of editorial authority.
+
+## Proposed next implementation sequence
+
+1. RR-017.2: define release contract, content identity, slug/path collision rules, publication target and provenance. Build on existing approved candidate export rather than duplicate editorial approvals.
+2. RR-017.3: public release bridge: produce reviewed publication candidate for GitHub branch/PR and verify build/CI, with explicit operator approval. Do not give the public website or member Worker repository write credentials. Approval is not deployment. Record immutable revision/review binding and deployed commit evidence.
+3. RR-017.4: member catalogue synchronization for deployed public publications. Keep public catalogue metadata separate from premium body; prevent stale/withdrawn items from exposing private content.
+4. RR-017.5: explicitly approved premium-only releases to member D1 using a constrained release process. Never send premium body or confidential drafts into public repository/build/search artifacts. Define separation of staff and member DB credentials and audit trail.
+5. RR-017.6: controlled scheduling, withdrawal and corrections. Define rollback/revocation and explicit reapproval for changed content.
+6. RR-017.7–8: full staging verification: correct publication provenance, stale approval rejection, cross-role isolation, deployment confirmation, private access and public indexing checks.
+
+Release bridge decisions are proposals, not implemented publication routes. No automatic GitHub writes, production releases or paid billing changes are enabled by this phase.
+
+## Member workspace visual refresh
+
+Member UI shares the public site's navy (#08223D), gold (#C99B2B), editorial serif and system sans-serif identity. A private responsive sidebar, active navigation, membership hero, dashboard metrics, structured research/collection/profile cards, billing plan and status presentation, and a styled checkout entry are implemented in static server-rendered markup. Guest access errors use a separate uncluttered view. No JS, fonts, images or third-party assets added to member shell. Existing Razorpay checkout script and CSP remain unchanged; existing form Origin checks, SQL predicates, no-store headers and billing behavior remain unchanged. Sign-out remains on the dashboard to preserve the scoped logout CSP. Browser tests exercise responsive layouts and existing profile/logout flows; live visual verification remains required. No new migrations or flags for this visual change.
