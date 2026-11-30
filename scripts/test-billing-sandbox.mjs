@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-import {billingWebhook,billingPanel,requestCancellation,standardCheckoutPage,verifyCheckoutReturn} from '../studio/billing-sandbox.mjs';
+import {billingWebhook,billingPanel,requestCancellation,standardCheckoutPage,verifyCheckoutReturn,provisionSubscription} from '../studio/billing-sandbox.mjs';
 import {memberRoute} from '../studio/member-workspace.mjs';
 const now=1700000000,secret='test-only-webhook-secret',enc=new TextEncoder(),hash='a'.repeat(64),site='https://account.example.invalid';
 const envBase={BILLING_MODE:'sandbox',RAZORPAY_KEY_ID:'rzp_test_example',RAZORPAY_KEY_SECRET:'test-only',RAZORPAY_WEBHOOK_SECRET:secret,RAZORPAY_ACCOUNT_ID:'acc_test'};
@@ -112,5 +112,57 @@ test('test-only billing: signature, capture, replay, refund race, cancellation o
   assert.equal((await send(event('pay_four','inv_four',4),'charge4')).status,200);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM membership_entitlements WHERE revoked_at IS NULL').get().n,1);
   assert.match(await billingPanel(env,'a',hash,now),/Verified test charges/);
+ }finally{sql.close()}
+});
+
+test('self-service sandbox: plan verification, durable reservation, duplicate prevention and uncertain POST',async t=>{
+ const sql=new DatabaseSync(':memory:');
+ try{
+  const dir=new URL('../studio/migrations/',import.meta.url);
+  for(const file of readdirSync(dir).filter(x=>x.endsWith('.sql')).sort())sql.exec(readFileSync(new URL(file,dir),'utf8'));
+  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
+  const env={...envBase,DB,BILLING_SELF_SERVICE_ENABLED:'true'};
+  sql.exec("INSERT INTO billing_sandbox_settings VALUES (1,'acc_test',1); INSERT INTO billing_plans VALUES ('monthly','Test plan','monthly',9900,'INR','plan_test',1)");
+  for(const member of ['a','b','c','d']){
+   sql.prepare('INSERT INTO member_profiles(id,issuer,subject,created_at) VALUES (?,?,?,?)').run(member,'issuer',member,now);
+   sql.prepare('INSERT INTO member_sessions VALUES (?,?,?,?)').run(member.repeat(64),member,now-10,now+600);
+   sql.prepare('INSERT INTO member_verified_contacts VALUES (?,?,?)').run(member,member+'@example.invalid',now);
+  }
+  const form=new URLSearchParams({plan:'monthly'});
+  let posts=0,wrongPrice=false,ambiguous=false;
+  t.mock.method(globalThis,'fetch',async function(url,options){
+   assert.equal(this,globalThis);assert.equal(options.redirect,'manual');assert.match(options.headers.authorization,/^Basic /);
+   if(url==='https://api.razorpay.com/v1/plans/plan_test'){assert.equal(options.method,'GET');return Response.json({id:'plan_test',period:'monthly',interval:1,item:{amount:wrongPrice?1:9900,currency:'INR'}})}
+   assert.equal(url,'https://api.razorpay.com/v1/subscriptions');assert.equal(options.method,'POST');posts++;
+   const body=JSON.parse(options.body);
+   assert.equal(body.plan_id,'plan_test');assert.equal(body.quantity,1);assert.equal(body.total_count,3);assert.equal(body.customer_notify,false);
+   assert.equal(body.expire_by,now+7*86400);assert.ok(!JSON.stringify(body).includes('@example.invalid'));
+   assert.ok(sql.prepare("SELECT 1 FROM billing_provisioning_attempts WHERE local_id=? AND state='reserved'").get(body.notes.rr_attempt));
+   if(ambiguous)throw Error('simulated response loss');
+   return Response.json({id:'sub_created'+posts,status:'created',plan_id:body.plan_id,quantity:1,total_count:3,paid_count:0,expire_by:body.expire_by,notes:body.notes,short_url:'https://rzp.io/rzp/testABC'});
+  });
+  assert.match(await billingPanel(env,'a','a'.repeat(64),now),/Subscribe in Test Mode/);
+  assert.equal((await provisionSubscription({...env,BILLING_SELF_SERVICE_ENABLED:'false'},'a',hash,now,form)).status,404);
+  assert.equal((await provisionSubscription(env,'a','b'.repeat(64),now,form)).status,409);
+  assert.equal((await provisionSubscription(env,'a',hash,now,new URLSearchParams({plan:'monthly',amount:'1'}))).status,400);
+  wrongPrice=true;assert.equal((await provisionSubscription(env,'a',hash,now,form)).status,409);assert.equal(posts,0);wrongPrice=false;
+  const results=await Promise.all([provisionSubscription(env,'a',hash,now,form),provisionSubscription(env,'a',hash,now,form)]);
+  assert.equal(posts,1);const success=results.find(r=>r.location);assert.ok(success);
+  assert.equal((await provisionSubscription(env,'a',hash,now,form)).location,success.location);assert.equal(posts,1);
+  assert.equal(sql.prepare("SELECT expected_amount_paise FROM billing_subscriptions WHERE member_id='a'").get().expected_amount_paise,9900);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM membership_entitlements').get().n,0);
+  assert.equal(await standardCheckoutPage(env,'b','b'.repeat(64),now,success.location.split('/').at(-1)),null);
+  ambiguous=true;assert.equal((await provisionSubscription(env,'b','b'.repeat(64),now,form)).status,503);assert.equal(posts,2);
+  assert.equal(sql.prepare("SELECT state FROM billing_provisioning_attempts WHERE member_id='b'").get().state,'review');
+  assert.equal((await provisionSubscription(env,'b','b'.repeat(64),now,form)).status,409);assert.equal(posts,2);
+  sql.prepare('INSERT INTO billing_subscriptions VALUES (?,?,?,?,?,?,?,?)').run('manual-c','c','monthly','sub_manual',9900,null,now-1,now-10);
+  assert.equal((await provisionSubscription(env,'c','c'.repeat(64),now,form)).status,409);assert.equal(posts,2);
+  const path=site+'/account/billing/subscribe',actor={kind:'member',status:'active',id:'d'};
+  const request=origin=>new Request(path,{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body:form});
+  assert.equal((await memberRoute(request('https://other.invalid'),DB,actor,'d'.repeat(64),now,site,env)).status,403);
+  ambiguous=false;
+  const response=await memberRoute(request(site),DB,actor,'d'.repeat(64),now,site,env);
+  assert.equal(response.status,303);assert.match(response.headers.get('location'),/^\/account\/billing\/checkout\/rr-auto-/);
+  assert.equal(posts,3);
  }finally{sql.close()}
 });
