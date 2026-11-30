@@ -58,6 +58,7 @@ export async function billingWebhook(req,env,now,{fetcher=nativePaymentFetch}={}
    // A signed event alone cannot associate a subscription with a member.
    if(!sub)return result('Subscription mapping not provisioned',503);
    if(s.plan_id!==sub.provider_plan_id||s.quantity!==1)return result('Plan or quantity mismatch',422);
+   if(e.event==='subscription.cancelled'&&s.status!=='cancelled')return result('Cancellation status mismatch',422);
    if(id(p?.id,'pay'))paymentId=p.id;
    if(e.event==='subscription.charged'){
     const start=s.current_start,end=s.current_end,cycle=s.paid_count;
@@ -83,6 +84,8 @@ export async function billingWebhook(req,env,now,{fetcher=nativePaymentFetch}={}
    prep(db,'INSERT INTO billing_events(provider,event_id,payload_sha256,received_at) VALUES (?,?,?,?) ON CONFLICT DO NOTHING',provider,eventId,digest,now),
    prep(db,'INSERT INTO billing_event_details(provider,event_id,event_type,subscription_id,payment_id,occurred_at) SELECT ?,?,?,?,?,? WHERE '+guard+' ON CONFLICT DO NOTHING',provider,eventId,e.event,sub?.id??null,paymentId,e.created_at,...g)
   ];
+  // Cancellation confirmation is independent of paid access and refund handling.
+  if(e.event==='subscription.cancelled')q.push(prep(db,"UPDATE billing_cancellation_requests SET status='confirmed',resolved_at=COALESCE(resolved_at,?) WHERE subscription_id=? AND "+guard,now,sub.id,...g));
   if(hold){
    q.push(prep(db,'INSERT INTO billing_refund_holds(payment_id,refund_id,recorded_at) SELECT ?,?,? WHERE '+guard+' ON CONFLICT DO NOTHING',hold.paymentId,hold.refundId,now,...g));
    q.push(prep(db,'UPDATE membership_entitlements SET revoked_at=COALESCE(revoked_at,?) WHERE source_ref=? AND '+guard,now,provider+':'+hold.paymentId,...g));
@@ -189,26 +192,52 @@ export async function provisionSubscription(env,memberId,sessionHash,now,form){
  }
 }
 
+const cancellationEnabled=env=>env.BILLING_AUTO_CANCEL_ENABLED==='true';
 export async function billingPanel(env,memberId,sessionHash,now){
  if(!await billingEnabled(env))return '';
  const db=env.DB,session=[sessionHash,memberId,now];
  const plans=await all(db,'SELECT id,title,period,amount_paise FROM billing_plans WHERE enabled=1 AND '+active+' ORDER BY amount_paise',...session);
- const subs=await all(db,'SELECT s.*,p.title,p.period,p.enabled AS plan_enabled,c.status AS cancellation_status,(SELECT event_type FROM billing_event_details e WHERE e.subscription_id=s.id ORDER BY occurred_at DESC,event_id DESC LIMIT 1) AS last_event FROM billing_subscriptions s JOIN billing_plans p ON p.id=s.plan_id LEFT JOIN billing_cancellation_requests c ON c.subscription_id=s.id WHERE s.member_id=? AND '+active+' ORDER BY s.created_at DESC LIMIT 20',memberId,...session);
+ const subs=await all(db,'SELECT s.*,p.title,p.period,p.enabled AS plan_enabled,c.status AS cancellation_status,c.gateway_state,c.gateway_cycle_end,EXISTS(SELECT 1 FROM billing_event_details t WHERE t.subscription_id=s.id AND t.event_type IN (\'subscription.cancelled\',\'subscription.completed\')) AS terminal_event,EXISTS(SELECT 1 FROM billing_charges bc WHERE bc.subscription_id=s.id AND bc.period_start<=? AND bc.period_end>?) AS paid_cycle,(SELECT event_type FROM billing_event_details e WHERE e.subscription_id=s.id ORDER BY occurred_at DESC,event_id DESC LIMIT 1) AS last_event FROM billing_subscriptions s JOIN billing_plans p ON p.id=s.plan_id LEFT JOIN billing_cancellation_requests c ON c.subscription_id=s.id WHERE s.member_id=? AND '+active+' ORDER BY s.created_at DESC LIMIT 20',now,now,memberId,...session);
  const charges=await all(db,'SELECT c.*,p.title,h.payment_id AS refund_hold FROM billing_charges c JOIN billing_subscriptions s ON s.id=c.subscription_id JOIN billing_plans p ON p.id=s.plan_id LEFT JOIN billing_refund_holds h ON h.payment_id=c.payment_id WHERE s.member_id=? AND '+active+' ORDER BY verified_at DESC LIMIT 100',memberId,...session);
  const self=provisioningEnabled(env);
  const attempt=self?await first(db,'SELECT state FROM billing_provisioning_attempts WHERE member_id=? AND '+active,memberId,...session):null;
  const eligible=self&&!attempt&&await first(db,'SELECT 1 AS ok WHERE '+noExisting+' AND '+active,memberId,memberId,now,now,...session);
- return '<section><h2>Subscription sandbox</h2><p class="notice">TEST MODE — no real payment. '+(self?'Self-service test subscriptions are available to eligible members.':'Subscription links are provisioned by the operator.')+' A cancellation request is not a confirmed cancellation; the operator must complete it in the gateway dashboard.</p><h3>Configured test plans</h3>'+(plans.map(p=>'<p>'+esc(p.title)+' · '+esc(amount(p.amount_paise))+' / '+esc(p.period)+'</p>'+(eligible?'<form method="post" action="/account/billing/subscribe"><input type="hidden" name="plan" value="'+esc(p.id)+'"><button type="submit">Subscribe in Test Mode (3 billing cycles)</button></form>':'')).join('')||'<p>No test prices configured.</p>')+(self&&!eligible?'<p class="muted">Existing subscription or provisioning attempt: resume an available checkout or contact the operator for review.</p>':'')+'<h3>My test subscriptions</h3>'+(subs.map(s=>{
-  const url=checkoutLink(s.checkout_url);
-  return '<div class="row"><strong>'+esc(s.title)+'</strong><p>'+esc(amount(s.expected_amount_paise))+' · '+esc(s.period)+'</p><p>Latest recorded event: '+esc(s.last_event??'Awaiting authorisation')+'</p>'+(url&&s.plan_enabled===1&&s.checkout_expires_at>now&&!s.last_event&&!s.cancellation_status?'<a class="button" href="/account/billing/checkout/'+esc(s.id)+'">Start integrated test checkout</a> <a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open test checkout</a><p class="muted">Checkout opens in a new tab. After payment, return here and refresh your membership status.</p><a href="/account/membership">Refresh membership status</a>':'')+(s.cancellation_status?'<p>Cancellation request: '+esc(s.cancellation_status)+'</p>':'<form method="post" action="/account/billing/cancel"><input type="hidden" name="subscription" value="'+esc(s.id)+'"><label><input style="width:auto" type="checkbox" name="confirm" value="yes"> Request cancellation at cycle end</label><button>Submit cancellation request</button></form>')+'</div>';
+ return '<section><h2>Subscription sandbox</h2><p class="notice">TEST MODE — no real payment. '+(self?'Self-service test subscriptions are available to eligible members.':'Subscription links are provisioned by the operator.')+(cancellationEnabled(env)?' Eligible paid subscriptions can request cycle-end cancellation directly. API acceptance is not final confirmation; unresolved requests require operator review.':' A cancellation request is not a confirmed cancellation; the operator must complete it in the gateway dashboard.')+'</p><h3>Configured test plans</h3>'+(plans.map(p=>'<p>'+esc(p.title)+' · '+esc(amount(p.amount_paise))+' / '+esc(p.period)+'</p>'+(eligible?'<form method="post" action="/account/billing/subscribe"><input type="hidden" name="plan" value="'+esc(p.id)+'"><button type="submit">Subscribe in Test Mode (3 billing cycles)</button></form>':'')).join('')||'<p>No test prices configured.</p>')+(self&&!eligible?'<p class="muted">Existing subscription or provisioning attempt: resume an available checkout or contact the operator for review.</p>':'')+'<h3>My test subscriptions</h3>'+(subs.map(s=>{
+  const url=checkoutLink(s.checkout_url),auto=cancellationEnabled(env)&&!!s.paid_cycle;
+  const cancellationText=s.cancellation_status==='confirmed'?'confirmed by gateway — paid access is unchanged':s.cancellation_status==='rejected'?'rejected — contact operator':s.gateway_state==='accepted'?'submitted to Razorpay for cycle end '+esc(date(s.gateway_cycle_end))+' — final cancellation not yet confirmed':s.gateway_state==='review'?'requires operator review — outcome unconfirmed':s.gateway_state==='sending'?'submission in progress or unresolved — contact operator if it persists':'requested — operator review required';
+  return '<div class="row"><strong>'+esc(s.title)+'</strong><p>'+esc(amount(s.expected_amount_paise))+' · '+esc(s.period)+'</p><p>Latest recorded event: '+esc(s.last_event??'Awaiting authorisation')+'</p>'+(url&&s.plan_enabled===1&&s.checkout_expires_at>now&&!s.last_event&&!s.cancellation_status&&!s.terminal_event?'<a class="button" href="/account/billing/checkout/'+esc(s.id)+'">Start integrated test checkout</a> <a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open test checkout</a><p class="muted">Checkout opens in a new tab. After payment, return here and refresh your membership status.</p><a href="/account/membership">Refresh membership status</a>':'')+(s.cancellation_status?'<p>Cancellation request: '+cancellationText+'</p>':s.terminal_event?'<p>Subscription ended — no cancellation request needed.</p>':'<form method="post" action="/account/billing/cancel"><input type="hidden" name="subscription" value="'+esc(s.id)+'"><label><input style="width:auto" type="checkbox" name="confirm" value="yes"> Request cancellation at cycle end'+(auto?' (paid access remains until its expiry)':' (operator review)')+'</label><button>Submit cancellation request</button></form>')+'</div>';
  }).join('')||'<p>No linked test subscriptions.</p>')+'<h3>Verified test charges</h3>'+(charges.map(c=>'<div class="row"><strong>'+esc(c.title)+' · '+esc(amount(c.amount_paise))+'</strong><p>'+esc(date(c.period_start))+' – '+esc(date(c.period_end))+' · '+(c.refund_hold?'Refund hold — access revoked':'Captured and verified')+'</p><small>'+esc(c.payment_id)+'</small></div>').join('')||'<p>No verified charges.</p>')+'<p>These records are not tax invoices or proof of real payment.</p></section>';
 }
 export async function requestCancellation(env,memberId,sessionHash,now,form){
  if(!await billingEnabled(env))return false;
  const subscription=form.get('subscription');
- if(typeof subscription!=='string'||!/^[a-z0-9-]{1,100}$/.test(subscription)||form.get('confirm')!=='yes'||[...form.keys()].some(k=>!['subscription','confirm'].includes(k)))return false;
- const db=env.DB;
- await prep(db,'INSERT INTO billing_cancellation_requests(subscription_id,requested_at) SELECT id,? FROM billing_subscriptions WHERE id=? AND member_id=? AND '+active+' ON CONFLICT DO NOTHING',now,subscription,memberId,sessionHash,memberId,now).run();
- const row=await first(db,'SELECT c.subscription_id FROM billing_cancellation_requests c JOIN billing_subscriptions s ON s.id=c.subscription_id WHERE s.id=? AND s.member_id=? AND '+active,subscription,memberId,sessionHash,memberId,now);
- return !!row;
+ if(typeof subscription!=='string'||!/^[a-z0-9-]{1,100}$/.test(subscription)||form.get('confirm')!=='yes'||[...form.keys()].length!==2||[...form.keys()].some(k=>!['subscription','confirm'].includes(k)))return false;
+ const db=env.DB,session=[sessionHash,memberId,now];
+ const sub=await first(db,"SELECT s.*,p.provider_plan_id,c.status AS cancellation_status,EXISTS(SELECT 1 FROM billing_event_details t WHERE t.subscription_id=s.id AND t.event_type IN ('subscription.cancelled','subscription.completed')) AS terminal_event,(SELECT MAX(period_end) FROM billing_charges bc WHERE bc.subscription_id=s.id AND bc.period_start<=? AND bc.period_end>?) AS paid_until FROM billing_subscriptions s JOIN billing_plans p ON p.id=s.plan_id LEFT JOIN billing_cancellation_requests c ON c.subscription_id=s.id WHERE s.id=? AND s.member_id=? AND "+active,now,now,subscription,memberId,...session);
+ if(!sub)return false;
+ // A historic manual request or durable reservation must never be re-submitted.
+ if(sub.cancellation_status||sub.terminal_event)return true;
+ const auto=cancellationEnabled(env)&&integer(sub.paid_until)&&sub.paid_until>now&&id(sub.provider_subscription_id,'sub')&&id(sub.provider_plan_id,'plan');
+ const reserved=await first(db,"INSERT INTO billing_cancellation_requests(subscription_id,requested_at,gateway_state,gateway_cycle_end,gateway_updated_at) SELECT id,?,?,?,? FROM billing_subscriptions WHERE id=? AND member_id=? AND "+active+" AND NOT EXISTS(SELECT 1 FROM billing_event_details t WHERE t.subscription_id=billing_subscriptions.id AND t.event_type IN ('subscription.cancelled','subscription.completed')) ON CONFLICT DO NOTHING RETURNING subscription_id",now,auto?'sending':'manual',auto?sub.paid_until:null,now,subscription,memberId,...session);
+ if(!reserved||!auto)return true;
+ try{
+  const path='subscriptions/'+sub.provider_subscription_id;
+  const matches=p=>p?.id===sub.provider_subscription_id&&p.plan_id===sub.provider_plan_id&&p.quantity===1;
+  const current=await provisioningAPI(env,path);
+  if(!matches(current))throw Error('Subscription identity mismatch');
+  if(current.status==='cancelled'){
+   await prep(db,"UPDATE billing_cancellation_requests SET status='confirmed',resolved_at=COALESCE(resolved_at,?),gateway_state='accepted',gateway_updated_at=? WHERE subscription_id=? AND status='requested' AND gateway_state='sending'",now,now,subscription).run();return true;
+  }
+  if(current.status!=='active'||!integer(current.paid_count)||current.paid_count===0||current.current_end!==sub.paid_until)throw Error('Current paid cycle needs review');
+  const still=await first(db,"SELECT 1 AS ok FROM billing_cancellation_requests WHERE subscription_id=? AND status='requested' AND gateway_state='sending' AND "+active,subscription,...session);
+  if(!still)return true;
+  const cancelled=await provisioningAPI(env,path+'/cancel',{cancel_at_cycle_end:true});
+  if(!matches(cancelled)||!['active','cancelled'].includes(cancelled.status)||(cancelled.status==='active'&&cancelled.current_end!==sub.paid_until))throw Error('Cancellation response needs review');
+  // Active response confirms submission only. Never claim final cancellation from active status.
+  await prep(db,"UPDATE billing_cancellation_requests SET gateway_state='accepted',gateway_updated_at=?,status=CASE WHEN ?='cancelled' THEN 'confirmed' ELSE status END,resolved_at=CASE WHEN ?='cancelled' THEN COALESCE(resolved_at,?) ELSE resolved_at END WHERE subscription_id=? AND status='requested' AND gateway_state='sending'",now,cancelled.status,cancelled.status,now,subscription).run();
+ }catch{
+  // No automatic retry after a possibly accepted POST (including Worker interruption).
+  try{await prep(db,"UPDATE billing_cancellation_requests SET gateway_state='review',gateway_updated_at=? WHERE subscription_id=? AND status='requested' AND gateway_state='sending'",now,subscription).run()}catch{/* durable sending reservation remains */}
+ }
+ return true;
 }
