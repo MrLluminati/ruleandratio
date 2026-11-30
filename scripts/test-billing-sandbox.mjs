@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {billingWebhook,billingPanel,requestCancellation,standardCheckoutPage,verifyCheckoutReturn} from '../studio/billing-sandbox.mjs';
+import {memberRoute} from '../studio/member-workspace.mjs';
 const now=1700000000,secret='test-only-webhook-secret',enc=new TextEncoder(),hash='a'.repeat(64),site='https://account.example.invalid';
 const envBase={BILLING_MODE:'sandbox',RAZORPAY_KEY_ID:'rzp_test_example',RAZORPAY_KEY_SECRET:'test-only',RAZORPAY_WEBHOOK_SECRET:secret,RAZORPAY_ACCOUNT_ID:'acc_test'};
 test('test-only billing: signature, capture, replay, refund race, cancellation ownership',async t=>{
@@ -69,6 +70,18 @@ test('test-only billing: signature, capture, replay, refund race, cancellation o
   assert.equal(await verifyCheckoutReturn(env,'a',hash,now,'sub-local',new URLSearchParams({...Object.fromEntries(receipt),razorpay_signature:'0'.repeat(64)})),false);
   assert.equal(await verifyCheckoutReturn(env,'a',hash,now,'sub-local',new URLSearchParams({...Object.fromEntries(receipt),razorpay_subscription_id:'sub_other'})),false);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM billing_charges').get().n,0);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM membership_entitlements').get().n,0);
+  const checkoutPath=site+'/account/billing/checkout/sub-local';
+  const memberA={id:'a',kind:'member',status:'active'},memberB={id:'b',kind:'member',status:'active'};
+  const visit=(actor,session,request)=>memberRoute(request,DB,actor,session,now,'https://public.example.invalid',env);
+  assert.equal((await visit(memberA,hash,new Request(checkoutPath))).status,200);
+  assert.equal((await visit(memberB,'b'.repeat(64),new Request(checkoutPath))).status,404);
+  const postReceipt=(origin,body=receipt)=>new Request(checkoutPath,{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body});
+  assert.equal((await visit(memberA,hash,postReceipt('https://attacker.invalid'))).status,403);
+  assert.equal((await visit(memberB,'b'.repeat(64),postReceipt(site))).status,400);
+  const returned=await visit(memberA,hash,postReceipt(site));
+  assert.equal(returned.status,303);
+  assert.equal(returned.headers.get('location'),'/account/membership');
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM membership_entitlements').get().n,0);
   const cancellation=new URLSearchParams({subscription:'sub-local',confirm:'yes'});
   assert.equal(await requestCancellation(env,'b','b'.repeat(64),now,cancellation),false);
