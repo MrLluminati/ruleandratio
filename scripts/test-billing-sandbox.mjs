@@ -166,3 +166,57 @@ test('self-service sandbox: plan verification, durable reservation, duplicate pr
   assert.equal(posts,3);
  }finally{sql.close()}
 });
+
+test('cycle-end cancellation: ownership, one submission, pending confirmation, timeout and paid access preservation',async t=>{
+ const sql=new DatabaseSync(':memory:');
+ try{
+  const dir=new URL('../studio/migrations/',import.meta.url);
+  for(const file of readdirSync(dir).filter(x=>x.endsWith('.sql')).sort())sql.exec(readFileSync(new URL(file,dir),'utf8'));
+  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
+  const env={...envBase,DB,BILLING_AUTO_CANCEL_ENABLED:'true'},end=now+30*86400;
+  sql.exec("INSERT INTO billing_sandbox_settings VALUES (1,'acc_test',1); INSERT INTO billing_plans VALUES ('monthly','Test plan','monthly',9900,'INR','plan_test',1)");
+  for(const member of ['a','b','c','d','e']){
+   sql.prepare('INSERT INTO member_profiles(id,issuer,subject,created_at) VALUES (?,?,?,?)').run(member,'issuer',member,now);
+   sql.prepare('INSERT INTO member_sessions VALUES (?,?,?,?)').run(member.repeat(64),member,now-10,now+600);
+   sql.prepare('INSERT INTO billing_subscriptions VALUES (?,?,?,?,?,?,?,?)').run('local-'+member,member,'monthly','sub_'+member,9900,null,now+100,now-100);
+   if(member!=='d'){
+    sql.prepare('INSERT INTO billing_charges VALUES (?,?,?,?,?,?,?,?)').run('pay_'+member,'inv_'+member,'local-'+member,1,9900,now-10,end,now);
+    sql.prepare("INSERT INTO membership_entitlements(id,member_id,capability,valid_from,valid_until,source_ref) VALUES (?,?,'premium-research',?,?,?)").run('grant-'+member,member,now-10,end,'razorpay-test:pay_'+member);
+   }
+  }
+  sql.prepare('INSERT INTO billing_cancellation_requests(subscription_id,requested_at) VALUES (?,?)').run('local-e',now-20);
+  let posts=0,gets=0;
+  t.mock.method(globalThis,'fetch',async function(url,options){
+   assert.equal(this,globalThis);assert.equal(options.redirect,'manual');assert.match(options.headers.authorization,/^Basic /);
+   const m=url.match(/^https:\/\/api\.razorpay\.com\/v1\/subscriptions\/(sub_[abc])(\/cancel)?$/);assert.ok(m);
+   const entity={id:m[1],plan_id:'plan_test',quantity:1,status:'active',paid_count:1,current_end:end};
+   if(!m[2]){gets++;assert.equal(options.method,'GET');return Response.json(entity)}
+   posts++;assert.equal(options.method,'POST');assert.deepEqual(JSON.parse(options.body),{cancel_at_cycle_end:true});
+   assert.equal(sql.prepare('SELECT gateway_state FROM billing_cancellation_requests WHERE subscription_id=?').get('local-'+m[1].at(-1)).gateway_state,'sending');
+   if(m[1]==='sub_b')throw Error('response lost');
+   if(m[1]==='sub_c')return Response.json({...entity,id:'sub_wrong'});
+   return Response.json(entity);
+  });
+  const form=m=>new URLSearchParams({subscription:'local-'+m,confirm:'yes'});
+  const cancel=(m,f=form(m))=>requestCancellation(env,m,m.repeat(64),now,f);
+  assert.equal(await cancel('a',form('b')),false);assert.equal(posts,0);
+  assert.equal(await cancel('a',new URLSearchParams({subscription:'local-a',confirm:'yes',cancel_at_cycle_end:'false'})),false);
+  const req=new Request(site+'/account/billing/cancel',{method:'POST',headers:{origin:'https://attacker.invalid','content-type':'application/x-www-form-urlencoded'},body:form('a')});
+  assert.equal((await memberRoute(req,DB,{id:'a',kind:'member',status:'active'},hash,now,site,env)).status,403);assert.equal(posts,0);
+  assert.deepEqual(await Promise.all([cancel('a'),cancel('a')]),[true,true]);assert.equal(posts,1);
+  assert.equal(await cancel('a'),true);assert.equal(posts,1);assert.equal(gets,1);
+  const row=m=>sql.prepare('SELECT * FROM billing_cancellation_requests WHERE subscription_id=?').get('local-'+m);
+  assert.equal(row('a').status,'requested');assert.equal(row('a').gateway_state,'accepted');assert.equal(row('a').gateway_cycle_end,end);
+  assert.match(await billingPanel(env,'a',hash,now),/final cancellation not yet confirmed/);
+  assert.equal(await cancel('b'),true);assert.equal(row('b').gateway_state,'review');assert.equal(await cancel('b'),true);assert.equal(posts,2);
+  assert.equal(await cancel('c'),true);assert.equal(row('c').gateway_state,'review');assert.equal(posts,3);
+  assert.equal(await cancel('d'),true);assert.equal(row('d').gateway_state,'manual');assert.equal(await cancel('e'),true);assert.equal(row('e').gateway_state,'manual');assert.equal(posts,3);
+  const key=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const send=async(status,eventId)=>{const raw=JSON.stringify({account_id:'acc_test',created_at:now,event:'subscription.cancelled',payload:{subscription:{entity:{id:'sub_a',plan_id:'plan_test',quantity:1,status}}}});const sig=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(raw))),x=>x.toString(16).padStart(2,'0')).join('');return billingWebhook(new Request(site+'/webhooks/razorpay-test',{method:'POST',headers:{'x-razorpay-event-id':eventId,'x-razorpay-signature':sig},body:raw}),env,now)};
+  assert.equal((await send('active','wrong-status')).status,422);assert.equal(row('a').status,'requested');
+  assert.equal((await send('cancelled','cancel-confirm')).status,200);assert.equal((await send('cancelled','cancel-confirm')).status,200);
+  assert.equal(row('a').status,'confirmed');assert.equal(row('a').resolved_at,now);assert.match(await billingPanel(env,'a',hash,now),/confirmed by gateway/);
+  assert.equal(row('b').status,'requested');assert.equal(sql.prepare('SELECT COUNT(*) n FROM membership_entitlements WHERE revoked_at IS NULL AND valid_until=?').get(end).n,4);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM billing_charges').get().n,4);
+ }finally{sql.close()}
+});
