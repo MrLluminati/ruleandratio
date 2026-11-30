@@ -10,7 +10,7 @@ async function digest(s){return Array.from(new Uint8Array(await crypto.subtle.di
 test('authenticated member workflow: profile ownership, bookmarks, collections, revocation and private premium body',async()=>{
  const sql=new DatabaseSync(':memory:');
  try{
-  for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0005_member_workspace.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
+  for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0005_member_workspace.sql','0008_member_verified_email.sql','0013_member_profile_details.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
   const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}}};
   for(const [id,token] of [['a',tokenA],['b',tokenB]]){sql.prepare("INSERT INTO member_profiles(id,issuer,subject,created_at) VALUES (?,?,?,?)").run(id,'issuer',id,now);sql.prepare("INSERT INTO member_sessions(token_hash,member_id,created_at,expires_at) VALUES (?,?,?,?)").run(await digest(token),id,now,now+3600)}
   sql.exec("INSERT INTO member_content_catalog VALUES ('public-note','Public note','judgment','public','/judgments/public-note/','published'),('private-note','Premium note','research','premium',NULL,'published'),('withdrawn-note','Withdrawn','article','public','/articles/withdrawn/','withdrawn')");
@@ -20,10 +20,27 @@ test('authenticated member workflow: profile ownership, bookmarks, collections, 
   assert.equal((await call('/account',null)).status,401);
   assert.equal((await call('/account',tokenA,undefined,site,{MEMBER_WORKSPACE_ENABLED:'false'})).status,404);
   assert.equal((await call('/account',tokenA)).status,200);
+  sql.exec("INSERT INTO member_verified_contacts VALUES ('a','a@example.invalid',1700000000),('b','b@example.invalid',1700000000)");
+  const profileA=await (await call('/account/profile',tokenA)).text();
+  assert.match(profileA,/a@example\.invalid/);assert.doesNotMatch(profileA,/b@example\.invalid/);assert.match(profileA,/Verified at last recorded sign-in/);
+  assert.equal((await call('/account/profile',tokenA,{displayName:'Reader A',profession:'advocate',email:'b@example.invalid'})).status,400);
+  assert.equal((await call('/account/profile',tokenA,{displayName:'Reader A',profession:'advocate',city:'x'.repeat(81)})).status,400);
+  assert.equal((await call('/account/profile',tokenA,{displayName:'Reader A',profession:'advocate',professionalTitle:'Counsel',organisation:'Example chambers',city:'Patna',region:'Bihar'})).status,303);
+  assert.equal((await call('/account/profile/preferences',tokenA,{'interest-arbitration':'yes','interest-service-law':'yes'})).status,303);
+  assert.equal((await call('/account/profile/preferences',tokenA,{'interest-unknown':'yes'})).status,400);
+  assert.equal((await call('/account/profile/preferences',tokenA,{'interest-arbitration':'no'})).status,400);
+  assert.equal((await call('/account/profile/preferences',tokenA,{'interest-arbitration':'yes'},'https://evil.invalid')).status,403);
+  assert.equal((await call('/account/profile/preferences',null,{'interest-arbitration':'yes'})).status,401);
+  assert.deepEqual(JSON.parse(sql.prepare("SELECT research_interests_json FROM member_profiles WHERE id='a'").get().research_interests_json),['arbitration','service-law']);
+  const otherProfile=await (await call('/account/profile',tokenB)).text();assert.doesNotMatch(otherProfile,/a@example\.invalid|Example chambers/);
+  assert.equal(sql.prepare("SELECT organisation FROM member_profiles WHERE id='b'").get().organisation,'');
   assert.equal((await call('/account/profile',tokenA,{displayName:'Reader A',profession:'advocate',role:'owner'})).status,400);
   assert.equal((await call('/account/profile',tokenA,{displayName:'Reader A',profession:'advocate'},'https://evil.invalid')).status,403);
   assert.equal((await call('/account/profile',tokenA,{displayName:'<script>Reader A</script>',profession:'advocate'})).status,303);
   assert.equal(sql.prepare("SELECT display_name FROM member_profiles WHERE id='b'").get().display_name,'');
+  const savedProfile=await (await call('/account/profile',tokenA)).text();assert.match(savedProfile,/Example chambers/);assert.match(savedProfile,/name="interest-arbitration" value="yes" checked/);
+  assert.equal((await call('/account/profile/preferences',tokenA,{})).status,303);
+  assert.equal(sql.prepare("SELECT research_interests_json FROM member_profiles WHERE id='a'").get().research_interests_json,'[]');
   assert.ok((await (await call('/account')).text()).includes('&lt;script&gt;Reader A'));
   assert.equal((await call('/studio')).status,404);
   assert.equal((await call('/account/bookmarks',tokenA,{key:'public-note',operation:'add'})).status,303);
