@@ -60,6 +60,19 @@ try{
   await context.addCookies([{name:'__Host-rr-member',value:token,url:site+'/',secure:true,httpOnly:true,sameSite:'Lax'}]);
   await page.goto(site+'/');
   if(mode==='true'){
+   assert.equal(await page.locator('nav[aria-label="Member navigation"] [aria-current="page"]').innerText(),'Dashboard');
+   for(const width of [1280,390,320]){
+    await page.setViewportSize({width,height:850});
+    for(const [path,label] of [['/account','Dashboard'],['/account/library','Research library'],['/account/profile','Profile'],['/account/membership','Membership']]){
+     const response=await page.goto(site+path);
+     assert.equal(response.status(),200);
+     assert.match(response.headers()['cache-control'],/no-store/);
+     assert.equal(await page.locator('nav[aria-label="Member navigation"] [aria-current="page"]').innerText(),label);
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Horizontal overflow at '+width+' '+path);
+    }
+   }
+   await page.setViewportSize({width:1280,height:850});
+   await page.goto(site+'/account');
    await page.getByRole('link',{name:'Edit profile'}).click();
    await page.getByLabel('Display name').fill('Browser fixture');
    await page.getByRole('button',{name:'Save profile'}).click();
