@@ -49,6 +49,13 @@ test('authenticated member workflow: profile ownership, bookmarks, collections, 
   assert.equal((await call('/account/research/private-note')).status,403);
   sql.exec("UPDATE membership_entitlements SET valid_until=1700000060 WHERE id='g'; UPDATE member_content_catalog SET status='withdrawn' WHERE content_key='private-note'");
   assert.equal((await call('/account/research/private-note')).status,403);
+  const dashboardA=await (await call('/account',tokenA)).text(),dashboardB=await (await call('/account',tokenB)).text();
+  assert.match(dashboardA,/Recently saved/);assert.match(dashboardA,/Public note/);assert.doesNotMatch(dashboardB,/Public note/);
+  assert.doesNotMatch(dashboardA,/SECRET-PREMIUM-TEXT/);
+  const search=await (await call('/account/library?q=Public&access=public',tokenB)).text();
+  assert.match(search,/Public note/);assert.doesNotMatch(search,/Premium note|Withdrawn|SECRET-PREMIUM-TEXT/);
+  const noMatch=await (await call('/account/library?q=unmatched&access=public',tokenB)).text();assert.match(noMatch,/No matching publications/);
+  const hostile=await (await call('/account/library?q='+encodeURIComponent('<script>alert(1)</script>'),tokenB)).text();assert.doesNotMatch(hostile,/<script>/);assert.match(hostile,/&lt;script&gt;/);
   const library=await (await call('/account/library')).text();assert.ok(library.includes('https://www.example.invalid/judgments/public-note/'));assert.ok(!library.includes('SECRET-PREMIUM-TEXT'));
   assert.equal((await call('/account/collections/'+cid,tokenA,{operation:'delete',confirm:'yes'})).status,303);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM member_collection_items').get().n,0);
