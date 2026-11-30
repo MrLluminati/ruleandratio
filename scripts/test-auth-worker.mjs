@@ -19,15 +19,16 @@ test('signed tokens enforce issuer, audience, expiry, app type, nonce and verifi
  assert.equal(await verifyStaffToken(await sign(staffIssuer,aud,{type:'app',email:'test@example.invalid'},'-30s'),staffIssuer,aud,keys),null);
 });
 test('member tokens cannot become staff; wrong nonce or unverified email fails',async()=>{
- const good=await sign(memberIssuer,client,{nonce:'n',email_verified:true});
+ const good=await sign(memberIssuer,client,{nonce:'n',email:'member@example.invalid',email_verified:true});
  assert.ok(await verifyMemberToken(good,memberIssuer,client,'n',keys));
  assert.equal(await verifyMemberToken(good,memberIssuer,client,'wrong',keys),null);
+ assert.equal(await verifyMemberToken(await sign(memberIssuer,client,{nonce:'n',email_verified:true}),memberIssuer,client,'n',keys),null);
  assert.equal(await verifyStaffToken(good,staffIssuer,aud,keys),null);
  assert.equal(await verifyMemberToken(await sign(memberIssuer,client,{nonce:'n',email_verified:false}),memberIssuer,client,'n',keys),null);
 });
 test('worker end-to-end synthetic signup, replay, session and staff separation',async t=>{
  const sql=new DatabaseSync(':memory:');
- for(const name of ['0001_identity_and_editorial.sql','0002_authentication.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_identity_and_editorial.sql','0002_authentication.sql','0008_member_verified_email.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+name,import.meta.url),'utf8'));
  const DB={prepare:query=>({bind:(...args)=>({first:async()=>sql.prepare(query).get(...args)??null,run:async()=>sql.prepare(query).run(...args)})})};
  let nonce,expectedVerifier,failExchange=false,redirectExchange=false,exchangeCalls=0;
  const events=[];
@@ -39,7 +40,7 @@ test('worker end-to-end synthetic signup, replay, session and staff separation',
   if(redirectExchange)return new Response(null,{status:302,headers:{location:'https://unexpected.example.invalid/'}});
   if(failExchange)throw Error('private-error-marker: synthetic-code');
   assert.equal(url,memberIssuer+'oauth/token');const body=JSON.parse(options.body);assert.equal(body.code,'synthetic-code');assert.equal(body.code_verifier,expectedVerifier);
-  return Response.json({id_token:await sign(memberIssuer,client,{nonce,email_verified:true})});
+  return Response.json({id_token:await sign(memberIssuer,client,{nonce,email:'member@example.invalid',email_verified:true})});
  });
  const initialNow=Math.floor(Date.now()/1000);let now=initialNow;
  const worker=makeWorker({keyset:()=>keys,clock:()=>now,diagnostic:event=>events.push(event)});
@@ -58,6 +59,7 @@ test('worker end-to-end synthetic signup, replay, session and staff separation',
   assert.equal((await call(callback,m)).status,400);
   const complete=await call(callback,m,{cookie:loginHeader});assert.equal(complete.status,303);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM member_profiles').get().n,1);
+  assert.equal(sql.prepare('SELECT email FROM member_verified_contacts').get().email,'member@example.invalid');
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM staff_accounts').get().n,0);
   assert.equal((await call(callback,m,{cookie:loginHeader})).status,400);
   const sessionHeader=complete.headers.getSetCookie().find(x=>x.startsWith('__Host-rr-member='));
