@@ -50,6 +50,16 @@ test('authenticated member workflow: profile ownership, bookmarks, collections, 
   sql.exec("UPDATE membership_entitlements SET valid_until=1700000060 WHERE id='g'; UPDATE member_content_catalog SET status='withdrawn' WHERE content_key='private-note'");
   assert.equal((await call('/account/research/private-note')).status,403);
   const dashboardA=await (await call('/account',tokenA)).text(),dashboardB=await (await call('/account',tokenB)).text();
+  const mainA=dashboardA.split('<main id="main">')[1].split('</main>')[0];
+  assert.match(mainA,/What are you researching today/);
+  assert.match(mainA,/My collections/);assert.match(mainA,/My cases/);
+  assert.doesNotMatch(mainA,/Premium active|Premium research enabled|Free access|Sign out|My profile|Manage membership|Account security/);
+  assert.match(dashboardA,/<details class="account-menu">/);
+  assert.match(dashboardA,/<form method="post" action="\/logout">/);
+  assert.doesNotMatch(dashboardB,/My cases/);
+  const menuResponse=await call('/account/library');
+  assert.match(menuResponse.headers.get('content-security-policy'),/form-action 'self' https:\/\/test\.auth0\.com\/oidc\/logout;/);
+  assert.match(menuResponse.headers.get('cache-control'),/no-store/);
   assert.match(dashboardA,/Recently saved/);assert.match(dashboardA,/Public note/);assert.doesNotMatch(dashboardB,/Public note/);
   assert.doesNotMatch(dashboardA,/SECRET-PREMIUM-TEXT/);
   const search=await (await call('/account/library?q=Public&access=public',tokenB)).text();
