@@ -52,11 +52,16 @@ test('test-only billing: signature, capture, replay, refund race, cancellation o
   assert.match(checkoutPanel,/href="\/account\/membership">Refresh membership status/);
   assert.ok(!(await billingPanel(env,'b','b'.repeat(64),now)).includes('Open test checkout'));
   assert.match(checkoutPanel,/Start integrated test checkout/);
+  assert.equal((await standardCheckoutPage(env,'a',hash,now,'sub-local')).status,409);
+  sql.exec("INSERT INTO member_verified_contacts VALUES ('a','a@example.invalid',1),('b','b@example.invalid',1)");
   const page=await standardCheckoutPage(env,'a',hash,now,'sub-local');
   assert.equal(page.status,200);
   assert.match(page.headers.get('content-security-policy'),/script-src 'nonce-[a-f0-9]+' https:\/\/checkout\.razorpay\.com\/v1\/checkout\.js/);
   const html=await page.text();
   assert.match(html,/subscription_id:"sub_test"/);
+  assert.match(html,/id="billing-email">a@example\.invalid/);
+  assert.match(html,/prefill:\{email:document\.getElementById/);
+  assert.ok(!html.includes('b@example.invalid'));
   assert.ok(!html.includes(env.RAZORPAY_KEY_SECRET));
   assert.ok(!html.includes(env.RAZORPAY_WEBHOOK_SECRET));
   assert.equal(await standardCheckoutPage(env,'b','b'.repeat(64),now,'sub-local'),null);
