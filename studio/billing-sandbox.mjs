@@ -131,13 +131,74 @@ export async function standardCheckoutPage(env,memberId,sessionHash,now,localId)
  return new Response(body,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, private','referrer-policy':'same-origin','x-content-type-options':'nosniff','x-frame-options':'DENY','x-robots-tag':'noindex, nofollow','content-security-policy':policy}});
 }
 
+
+const provisioningEnabled=env=>env.BILLING_SELF_SERVICE_ENABLED==='true';
+// A conservative sandbox gate: prior subscription or grant requires operator review before new provisioning.
+const noExisting="NOT EXISTS(SELECT 1 FROM billing_subscriptions s WHERE s.member_id=?) AND NOT EXISTS(SELECT 1 FROM membership_entitlements e WHERE e.member_id=? AND e.capability='premium-research' AND e.revoked_at IS NULL AND e.valid_from<=? AND e.valid_until>?)";
+async function provisioningAPI(env,path,body){
+ const res=await nativePaymentFetch('https://api.razorpay.com/v1/'+path,{method:body?'POST':'GET',headers:{authorization:'Basic '+btoa(env.RAZORPAY_KEY_ID+':'+env.RAZORPAY_KEY_SECRET),accept:'application/json',...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual',signal:AbortSignal.timeout(8000)});
+ if(!res.ok)throw Error('Provider request not confirmed');
+ return res.json();
+}
+export async function provisionSubscription(env,memberId,sessionHash,now,form){
+ if(!provisioningEnabled(env)||!await billingEnabled(env))return {status:404,message:'Subscription creation unavailable'};
+ const planId=form.get('plan');
+ if(typeof planId!=='string'||!/^[a-z0-9-]{1,100}$/.test(planId)||[...form.keys()].length!==1)return {status:400,message:'Invalid subscription plan'};
+ const db=env.DB,session=[sessionHash,memberId,now];
+ const contact=await first(db,'SELECT email FROM member_verified_contacts WHERE member_id=? AND '+active,memberId,...session);
+ if(!contact?.email)return {status:409,message:'Sign in again to verify your account email'};
+ const existing=await first(db,'SELECT local_id,state FROM billing_provisioning_attempts WHERE member_id=? AND '+active,memberId,...session);
+ if(existing){
+  if(existing.state==='created'){
+   const sub=await checkoutSubscription(env,memberId,sessionHash,now,existing.local_id);
+   if(sub&&sub.plan_id===planId&&sub.plan_enabled===1&&!sub.last_event&&!sub.cancellation_status&&sub.checkout_expires_at>now)return {location:'/account/billing/checkout/'+sub.id};
+  }
+  return {status:409,message:'An existing subscription or provisioning attempt requires review. Check Membership.'};
+ }
+ const available=await first(db,'SELECT 1 AS ok WHERE '+noExisting+' AND '+active,memberId,memberId,now,now,...session);
+ if(!available)return {status:409,message:'An existing subscription or premium entitlement requires review before creating another.'};
+ const plan=await first(db,'SELECT * FROM billing_plans WHERE id=? AND enabled=1 AND '+active,planId,...session);
+ if(!plan||!id(plan.provider_plan_id,'plan')||plan.currency!=='INR'||!integer(plan.amount_paise)||plan.amount_paise===0)return {status:404,message:'Plan unavailable'};
+ // Read-only verification may be retried. Do not reserve or POST against a mismatched plan.
+ try{
+  const p=await provisioningAPI(env,'plans/'+plan.provider_plan_id);
+  if(p.id!==plan.provider_plan_id||p.interval!==1||p.period!==(plan.period==='monthly'?'monthly':'yearly')||p.item?.amount!==plan.amount_paise||p.item?.currency!=='INR')return {status:409,message:'Plan configuration requires review'};
+ }catch{return {status:503,message:'Plan verification unavailable. Try again later.'}}
+ const localId='rr-auto-'+crypto.randomUUID(),expiry=now+7*86400;
+ // Atomic reservation prevents overlapping requests for the same member. No expiry-based unlocking.
+ const reserved=await first(db,"INSERT INTO billing_provisioning_attempts(member_id,local_id,plan_id,state,created_at,updated_at) SELECT ?,?,?,'reserved',?,? WHERE "+noExisting+" AND "+active+" AND EXISTS(SELECT 1 FROM member_verified_contacts WHERE member_id=?) AND EXISTS(SELECT 1 FROM billing_plans WHERE id=? AND enabled=1 AND provider_plan_id=? AND amount_paise=? AND currency='INR' AND period=?) ON CONFLICT(member_id) DO NOTHING RETURNING local_id",memberId,localId,planId,now,now,memberId,memberId,now,now,...session,memberId,planId,plan.provider_plan_id,plan.amount_paise,plan.period);
+ if(!reserved)return {status:409,message:'Subscription creation already in progress or unavailable. Check Membership.'};
+ let providerId=null;
+ try{
+  const sub=await provisioningAPI(env,'subscriptions',{plan_id:plan.provider_plan_id,total_count:3,quantity:1,customer_notify:false,expire_by:expiry,notes:{rr_attempt:localId}});
+  if(id(sub?.id,'sub'))providerId=sub.id;
+  const url=checkoutLink(sub?.short_url);
+  if(!providerId||sub.plan_id!==plan.provider_plan_id||sub.quantity!==1||sub.total_count!==3||sub.paid_count!==0||sub.status!=='created'||sub.expire_by!==expiry||sub.notes?.rr_attempt!==localId||!url)throw Error('Provider response requires review');
+  // Complete mapping before exposing checkout, even if the initiating browser disconnects.
+  await db.batch([
+   prep(db,"INSERT INTO billing_subscriptions(id,member_id,plan_id,provider_subscription_id,expected_amount_paise,checkout_url,checkout_expires_at,created_at) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM billing_provisioning_attempts WHERE member_id=? AND local_id=? AND state='reserved')",localId,memberId,planId,providerId,plan.amount_paise,url,expiry,now,memberId,localId),
+   prep(db,"UPDATE billing_provisioning_attempts SET state='created',provider_subscription_id=?,updated_at=? WHERE member_id=? AND local_id=? AND state='reserved'",providerId,now,memberId,localId)
+  ]);
+  const mapped=await first(db,'SELECT id FROM billing_subscriptions WHERE id=? AND member_id=? AND provider_subscription_id=?',localId,memberId,providerId);
+  if(!mapped)throw Error('Mapping unavailable');
+  return {location:'/account/billing/checkout/'+localId};
+ }catch{
+  // The provider may have created the subscription even if the response was lost. Never retry POST automatically.
+  try{await prep(db,"UPDATE billing_provisioning_attempts SET state='review',provider_subscription_id=?,updated_at=? WHERE member_id=? AND local_id=? AND state='reserved'",providerId,now,memberId,localId).run()}catch{/* Durable reservation remains in place. */}
+  return {status:503,message:'Subscription creation requires operator review. Do not create another subscription.'};
+ }
+}
+
 export async function billingPanel(env,memberId,sessionHash,now){
  if(!await billingEnabled(env))return '';
  const db=env.DB,session=[sessionHash,memberId,now];
- const plans=await all(db,'SELECT title,period,amount_paise FROM billing_plans WHERE enabled=1 AND '+active+' ORDER BY amount_paise',...session);
+ const plans=await all(db,'SELECT id,title,period,amount_paise FROM billing_plans WHERE enabled=1 AND '+active+' ORDER BY amount_paise',...session);
  const subs=await all(db,'SELECT s.*,p.title,p.period,p.enabled AS plan_enabled,c.status AS cancellation_status,(SELECT event_type FROM billing_event_details e WHERE e.subscription_id=s.id ORDER BY occurred_at DESC,event_id DESC LIMIT 1) AS last_event FROM billing_subscriptions s JOIN billing_plans p ON p.id=s.plan_id LEFT JOIN billing_cancellation_requests c ON c.subscription_id=s.id WHERE s.member_id=? AND '+active+' ORDER BY s.created_at DESC LIMIT 20',memberId,...session);
  const charges=await all(db,'SELECT c.*,p.title,h.payment_id AS refund_hold FROM billing_charges c JOIN billing_subscriptions s ON s.id=c.subscription_id JOIN billing_plans p ON p.id=s.plan_id LEFT JOIN billing_refund_holds h ON h.payment_id=c.payment_id WHERE s.member_id=? AND '+active+' ORDER BY verified_at DESC LIMIT 100',memberId,...session);
- return '<section><h2>Subscription sandbox</h2><p class="notice">TEST MODE — no real payment. Subscription links are provisioned by the operator. A cancellation request is not a confirmed cancellation; the operator must complete it in the gateway dashboard.</p><h3>Configured test plans</h3>'+(plans.map(p=>'<p>'+esc(p.title)+' · '+esc(amount(p.amount_paise))+' / '+esc(p.period)+'</p>').join('')||'<p>No test prices configured.</p>')+'<h3>My test subscriptions</h3>'+(subs.map(s=>{
+ const self=provisioningEnabled(env);
+ const attempt=self?await first(db,'SELECT state FROM billing_provisioning_attempts WHERE member_id=? AND '+active,memberId,...session):null;
+ const eligible=self&&!attempt&&await first(db,'SELECT 1 AS ok WHERE '+noExisting+' AND '+active,memberId,memberId,now,now,...session);
+ return '<section><h2>Subscription sandbox</h2><p class="notice">TEST MODE — no real payment. '+(self?'Self-service test subscriptions are available to eligible members.':'Subscription links are provisioned by the operator.')+' A cancellation request is not a confirmed cancellation; the operator must complete it in the gateway dashboard.</p><h3>Configured test plans</h3>'+(plans.map(p=>'<p>'+esc(p.title)+' · '+esc(amount(p.amount_paise))+' / '+esc(p.period)+'</p>'+(eligible?'<form method="post" action="/account/billing/subscribe"><input type="hidden" name="plan" value="'+esc(p.id)+'"><button type="submit">Subscribe in Test Mode (3 billing cycles)</button></form>':'')).join('')||'<p>No test prices configured.</p>')+(self&&!eligible?'<p class="muted">Existing subscription or provisioning attempt: resume an available checkout or contact the operator for review.</p>':'')+'<h3>My test subscriptions</h3>'+(subs.map(s=>{
   const url=checkoutLink(s.checkout_url);
   return '<div class="row"><strong>'+esc(s.title)+'</strong><p>'+esc(amount(s.expected_amount_paise))+' · '+esc(s.period)+'</p><p>Latest recorded event: '+esc(s.last_event??'Awaiting authorisation')+'</p>'+(url&&s.plan_enabled===1&&s.checkout_expires_at>now&&!s.last_event&&!s.cancellation_status?'<a class="button" href="/account/billing/checkout/'+esc(s.id)+'">Start integrated test checkout</a> <a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open test checkout</a><p class="muted">Checkout opens in a new tab. After payment, return here and refresh your membership status.</p><a href="/account/membership">Refresh membership status</a>':'')+(s.cancellation_status?'<p>Cancellation request: '+esc(s.cancellation_status)+'</p>':'<form method="post" action="/account/billing/cancel"><input type="hidden" name="subscription" value="'+esc(s.id)+'"><label><input style="width:auto" type="checkbox" name="confirm" value="yes"> Request cancellation at cycle end</label><button>Submit cancellation request</button></form>')+'</div>';
  }).join('')||'<p>No linked test subscriptions.</p>')+'<h3>Verified test charges</h3>'+(charges.map(c=>'<div class="row"><strong>'+esc(c.title)+' · '+esc(amount(c.amount_paise))+'</strong><p>'+esc(date(c.period_start))+' – '+esc(date(c.period_end))+' · '+(c.refund_hold?'Refund hold — access revoked':'Captured and verified')+'</p><small>'+esc(c.payment_id)+'</small></div>').join('')||'<p>No verified charges.</p>')+'<p>These records are not tax invoices or proof of real payment.</p></section>';
