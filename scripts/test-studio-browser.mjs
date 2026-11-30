@@ -63,11 +63,11 @@ try{
    assert.equal(await page.locator('nav[aria-label="Member navigation"] [aria-current="page"]').innerText(),'Dashboard');
    for(const width of [1440,1024,740,390,320]){
     await page.setViewportSize({width,height:850});
-    for(const [path,label] of [['/account','Dashboard'],['/account/library','Research library'],['/account/profile','Profile'],['/account/membership','Membership']]){
+    for(const [path,label] of [['/account','Dashboard'],['/account/library','Research library'],['/account/bookmarks','Bookmarks'],['/account/collections','Collections'],['/account/profile','Profile'],['/account/membership','Membership']]){
      const response=await page.goto(site+path);
      assert.equal(response.status(),200);
      assert.match(response.headers()['cache-control'],/no-store/);
-     if(label==='Dashboard'||label==='Research library'){
+     if(['Dashboard','Research library','Bookmarks','Collections'].includes(label)){
       assert.equal(await page.locator('nav[aria-label="Member navigation"] [aria-current="page"]').innerText(),label);
      }else{
       await page.getByLabel('Account menu').click();
@@ -78,6 +78,16 @@ try{
     }
    }
    await page.setViewportSize({width:1280,height:850});
+   await page.goto(site+'/account/collections');
+   await page.getByText('New collection',{exact:true}).click();
+   await page.getByLabel('Collection name').fill('Browser collection');
+   await page.getByRole('button',{name:'Create collection'}).click();
+   await page.getByRole('link',{name:/Browser collection/}).click();
+   await page.getByRole('heading',{name:'Browser collection',exact:true}).waitFor();
+   await page.locator('.delete-settings > summary').click();
+   await page.getByLabel('Confirm deletion of this collection').check();
+   await page.getByRole('button',{name:'Delete collection',exact:true}).click();
+   await page.getByRole('heading',{name:'Collections',exact:true}).waitFor();
    await page.goto(site+'/account');
    await page.getByLabel('Account menu').click();
    await page.getByRole('link',{name:'My profile',exact:true}).click();

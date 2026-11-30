@@ -66,8 +66,23 @@ test('authenticated member workflow: profile ownership, bookmarks, collections, 
   assert.match(search,/Public note/);assert.doesNotMatch(search,/Premium note|Withdrawn|SECRET-PREMIUM-TEXT/);
   const noMatch=await (await call('/account/library?q=unmatched&access=public',tokenB)).text();assert.match(noMatch,/No matching publications/);
   const hostile=await (await call('/account/library?q='+encodeURIComponent('<script>alert(1)</script>'),tokenB)).text();assert.doesNotMatch(hostile,/<script>/);assert.match(hostile,/&lt;script&gt;/);
-  const library=await (await call('/account/library')).text();assert.ok(library.includes('https://www.example.invalid/judgments/public-note/'));assert.ok(!library.includes('SECRET-PREMIUM-TEXT'));
-  assert.equal((await call('/account/collections/'+cid,tokenA,{operation:'delete',confirm:'yes'})).status,303);
+  for(const [path,label] of [['/account/library','Research library'],['/account/bookmarks','Bookmarks'],['/account/collections','Collections']]){
+   assert.equal((await call(path,null)).status,401);
+   const response=await call(path);assert.equal(response.status,200);assert.match(response.headers.get('cache-control'),/no-store/);
+   const html=await response.text();assert.ok(html.includes('aria-current="page"'));assert.ok(html.includes('<h1>'+label+'</h1>'));
+  }
+  const readingList=await (await call('/account/bookmarks')).text();
+  assert.match(readingList,/Public note/);assert.doesNotMatch(readingList,/My cases|SECRET-PREMIUM-TEXT|Explore publications/);
+  const otherReading=await (await call('/account/bookmarks',tokenB)).text();assert.doesNotMatch(otherReading,/Public note/);
+  const folders=await (await call('/account/collections')).text();
+  assert.match(folders,/My cases/);assert.match(folders,/1 publication/);assert.doesNotMatch(folders,/Public note|SECRET-PREMIUM-TEXT/);
+  const otherFolders=await (await call('/account/collections',tokenB)).text();assert.doesNotMatch(otherFolders,/My cases/);
+  const detail=await (await call('/account/collections/'+cid)).text();assert.match(detail,/Back to collections/);assert.match(detail,/Public note/);
+  const filtered=await (await call('/account/library?kind=statute')).text();assert.match(filtered,/No matching publications/);assert.doesNotMatch(filtered,/Public note/);
+  const library=await (await call('/account/library')).text();assert.doesNotMatch(library,/My cases|Remove bookmark|New collection/);
+  assert.equal((await call('/account/bookmarks',tokenA,{key:'public-note',operation:'remove'})).headers.get('location'),'/account/bookmarks');
+  assert.equal((await call('/account/bookmarks',tokenA,{key:'public-note',operation:'add'})).headers.get('location'),'/account/library');assert.ok(library.includes('https://www.example.invalid/judgments/public-note/'));assert.ok(!library.includes('SECRET-PREMIUM-TEXT'));
+  const deleted=await call('/account/collections/'+cid,tokenA,{operation:'delete',confirm:'yes'});assert.equal(deleted.status,303);assert.equal(deleted.headers.get('location'),'/account/collections');
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM member_collection_items').get().n,0);
   sql.exec("UPDATE member_profiles SET status='suspended' WHERE id='a'");
   assert.equal((await call('/account')).status,401);
