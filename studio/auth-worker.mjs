@@ -6,6 +6,8 @@ import {billingWebhook} from './billing-sandbox.mjs';
 import {formHeaders} from './form-security.mjs';
 
 const loginCookie='__Host-rr-login',sessionCookie='__Host-rr-member';
+// A verified ID token proves identity at login; the revocable local session has its own fixed lifetime.
+const memberSessionSeconds=7*24*60*60;
 const nowSeconds=()=>Math.floor(Date.now()/1000);
 const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
 const digest=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
@@ -128,8 +130,7 @@ export function makeWorker({keyset=keys,fetchToken=nativeTokenFetch,clock=nowSec
     const prior=readCookie(req,sessionCookie);
     if(prior)await run(db,'DELETE FROM member_sessions WHERE token_hash=?',await hash(prior));
     await run(db,'DELETE FROM member_sessions WHERE expires_at<=?',now);
-    const session=random(),expiry=Math.min(now+3600,claims.exp);
-    if(expiry<=now)return unauthorized();
+    const session=random(),expiry=now+memberSessionSeconds;
     await run(db,'INSERT INTO member_sessions(token_hash,member_id,created_at,expires_at) VALUES (?,?,?,?)',await hash(session),member.id,now,expiry);
     mark('complete');
     report('success',303);
