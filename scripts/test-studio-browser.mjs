@@ -28,7 +28,7 @@ try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
   return 'https://127.0.0.1:'+server.address().port;
  };
- for(const name of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0005_member_workspace.sql','0006_billing_sandbox.sql','0007_current_review.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0005_member_workspace.sql','0006_billing_sandbox.sql','0007_current_review.sql','0008_member_verified_email.sql','0013_member_profile_details.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+name,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}}};
  sql.prepare('INSERT INTO member_profiles(id,issuer,subject,created_at) VALUES (?,?,?,?)').run('m','synthetic','synthetic',now);
  const createSession=()=>sql.prepare('INSERT INTO member_sessions(token_hash,member_id,created_at,expires_at) VALUES (?,?,?,?)').run(hash,'m',now,now+600);
@@ -92,10 +92,17 @@ try{
    await page.getByLabel('Account menu').click();
    await page.getByRole('link',{name:'My profile',exact:true}).click();
    await page.getByLabel('Display name').fill('Browser fixture');
+   await page.getByLabel('Organisation / institution').fill('Browser chambers');
+   await page.getByLabel('City',{exact:true}).fill('Patna');
    await page.getByRole('button',{name:'Save profile'}).click();
    await page.waitForLoadState();
    assert.equal(postOrigin,site);
    assert.equal(sql.prepare("SELECT display_name FROM member_profiles WHERE id='m'").get().display_name,'Browser fixture');
+   assert.equal(sql.prepare("SELECT organisation FROM member_profiles WHERE id='m'").get().organisation,'Browser chambers');
+   await page.getByLabel('Arbitration & ADR',{exact:true}).check();
+   await page.getByRole('button',{name:'Save research interests'}).click();
+   await page.getByRole('status').filter({hasText:'Research interests saved.'}).waitFor();
+   assert.equal(sql.prepare("SELECT research_interests_json FROM member_profiles WHERE id='m'").get().research_interests_json,'["arbitration"]');
    await page.goto(site+'/account');
   }
   if(mode==='true'){
