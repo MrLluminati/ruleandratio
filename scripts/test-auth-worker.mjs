@@ -72,7 +72,7 @@ test('worker end-to-end synthetic signup, replay, session and staff separation',
   now=initialNow+604800;
   assert.equal((await call(memberSite+'/api/session',m,{cookie:session})).status,401);
   now=initialNow+3601;
-  sql.exec("UPDATE member_profiles SET status='disabled'");
+  sql.exec("UPDATE member_profiles SET status='suspended'");
   assert.equal((await call(memberSite+'/api/session',m,{cookie:session})).status,401);
   sql.exec("UPDATE member_profiles SET status='active'");
   assert.equal((await call(memberSite+'/api/session',m,{cookie:session})).status,200);
