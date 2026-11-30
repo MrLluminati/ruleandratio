@@ -1,6 +1,6 @@
 import MarkdownIt from 'markdown-it';
 import {canMember} from './permissions.mjs';
-import {billingPanel,requestCancellation,standardCheckoutPage,verifyCheckoutReturn} from './billing-sandbox.mjs';
+import {billingPanel,requestCancellation,standardCheckoutPage,verifyCheckoutReturn,provisionSubscription} from './billing-sandbox.mjs';
 import {formHeaders} from './form-security.mjs';
 const md=new MarkdownIt({html:false,linkify:false}).disable('image');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -102,6 +102,12 @@ export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billin
   }
   if(req.method!=='POST')fail('Method not allowed',405);
   const f=await readForm(req);
+  if(u.pathname==='/account/billing/subscribe'){
+   if(!billingEnv)fail('Subscription creation unavailable',404);
+   const provision=await provisionSubscription(billingEnv,id,sessionHash,now,f);
+   if(!provision.location)fail(provision.message,provision.status);
+   return go(provision.location);
+  }
   if(u.pathname==='/account/billing/cancel'){
    if(!billingEnv||!await requestCancellation(billingEnv,id,sessionHash,now,f))fail('Cancellation request unavailable or invalid',404);
    return go('/account/membership');
