@@ -1,6 +1,6 @@
 import MarkdownIt from 'markdown-it';
 import {canMember} from './permissions.mjs';
-import {billingPanel,requestCancellation} from './billing-sandbox.mjs';
+import {billingPanel,requestCancellation,standardCheckoutPage,verifyCheckoutReturn} from './billing-sandbox.mjs';
 import {formHeaders} from './form-security.mjs';
 const md=new MarkdownIt({html:false,linkify:false}).disable('image');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -50,6 +50,18 @@ export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billin
   const expiry=await first(db,'SELECT MAX(valid_until) AS until FROM membership_entitlements WHERE member_id=? AND capability=? AND revoked_at IS NULL AND valid_from<=? AND valid_until>? AND '+active,id,'premium-research',now,now,...session);
   const paid=Number.isSafeInteger(expiry?.until);
   const readRows=async(query,...args)=>all(db,query+' AND '+active,...args,...session);
+  const checkout=u.pathname.match(/^\/account\/billing\/checkout\/([a-z0-9-]{1,100})$/);
+  if(checkout){
+   if(!billingEnv)fail('Checkout unavailable',404);
+   if(req.method==='GET'){
+    const page=await standardCheckoutPage(billingEnv,id,sessionHash,now,checkout[1]);
+    if(!page)fail('Checkout unavailable',404);
+    return page;
+   }
+   if(req.method!=='POST')fail('Method not allowed',405);
+   if(!await verifyCheckoutReturn(billingEnv,id,sessionHash,now,checkout[1],await readForm(req)))fail('Payment response could not be verified. Check membership before retrying.',400);
+   return go('/account/membership');
+  }
   if(req.method==='GET'){
    if(u.pathname==='/account'){
     const counts=await first(db,'SELECT (SELECT COUNT(*) FROM member_bookmarks WHERE member_id=?) AS bookmarks,(SELECT COUNT(*) FROM member_collections WHERE member_id=?) AS collections WHERE '+active,id,id,...session);
