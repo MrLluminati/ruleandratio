@@ -84,7 +84,7 @@ try{
    await page.getByRole('button',{name:'Create collection'}).click();
    await page.getByRole('link',{name:/Browser collection/}).click();
    await page.getByRole('heading',{name:'Browser collection',exact:true}).waitFor();
-   await page.getByText('Delete collection',{exact:true}).click();
+   await page.locator('.delete-settings > summary').click();
    await page.getByLabel('Confirm deletion of this collection').check();
    await page.getByRole('button',{name:'Delete collection',exact:true}).click();
    await page.getByRole('heading',{name:'Collections',exact:true}).waitFor();
