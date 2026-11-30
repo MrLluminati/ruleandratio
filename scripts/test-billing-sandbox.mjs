@@ -45,7 +45,10 @@ test('test-only billing: signature, capture, replay, refund race, cancellation o
   assert.equal((await send(event(),'uncaptured',{},false,{status:'authorized'})).status,422);
   assert.equal((await send(event(),'badamount',{},false,{amount:1})).status,422);
   assert.equal((await send(event(),'wrongaccount', {RAZORPAY_ACCOUNT_ID:'acc_other'})).status,404);
-  assert.match(await billingPanel(env,'a',hash,now),/Open test checkout/);
+  const checkoutPanel=await billingPanel(env,'a',hash,now);
+  assert.match(checkoutPanel,/Open test checkout/);
+  assert.match(checkoutPanel,/target="_blank" rel="noopener noreferrer"/);
+  assert.match(checkoutPanel,/href="\/account\/membership">Refresh membership status/);
   assert.ok(!(await billingPanel(env,'b','b'.repeat(64),now)).includes('Open test checkout'));
   const cancellation=new URLSearchParams({subscription:'sub-local',confirm:'yes'});
   assert.equal(await requestCancellation(env,'b','b'.repeat(64),now,cancellation),false);
