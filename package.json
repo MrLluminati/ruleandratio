@@ -22,7 +22,7 @@
     "editorial:queue": "node scripts/editorial.mjs queue",
     "editorial:template": "node scripts/editorial.mjs template",
     "editorial:prepare": "node scripts/editorial.mjs prepare",
-    "test:editorial": "node --test scripts/test-editorial.mjs scripts/test-editorial-cms.mjs scripts/test-public-release-bridge.mjs",
+    "test:editorial": "node --test scripts/test-editorial.mjs scripts/test-editorial-cms.mjs scripts/test-public-release-bridge.mjs scripts/test-public-release-handoff.mjs",
     "editorial:cms": "node scripts/editorial-cms.mjs",
     "test:statutes": "node --test scripts/test-statute-versions.mjs",
     "test:studio": "node --test scripts/test-studio.mjs scripts/test-auth-worker.mjs scripts/test-editorial-workspace.mjs scripts/test-member-workspace.mjs scripts/test-billing-sandbox.mjs scripts/test-studio-integration.mjs",
