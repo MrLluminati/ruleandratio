@@ -148,6 +148,8 @@ try{
  await page.getByRole('heading',{name:'Browser editorial note',exact:true,level:1}).waitFor();
  const docURL=page.url();
  await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
+ assert.match(page.url(),/view=edit/);
+ assert.equal(await page.locator('textarea[name="body"]').count(),1,'Expected structured editor after creation; heading: '+await page.locator('h1').innerText());
  const originalRevision=sql.prepare("SELECT current_revision_hash FROM editorial_documents WHERE title='Browser editorial note'").get().current_revision_hash;
  assert.equal(await page.getByLabel('Article content (Markdown)',{exact:true}).inputValue(),'\n## Test\n\nSynthetic body.\n');
  await page.getByRole('button',{name:'Save new revision'}).click();
