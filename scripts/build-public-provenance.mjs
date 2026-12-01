@@ -45,6 +45,7 @@ function main(){
  const git=(...args)=>{const r=spawnSync('git',args,{encoding:null,maxBuffer:32*1024*1024});ensure(!r.error&&r.status===0,'Git build provenance check failed');return r.stdout};
  const commit=process.env.CF_PAGES_COMMIT_SHA;
  ensure(typeof commit==='string'&&/^[a-f0-9]{40}$/.test(commit)&&git('rev-parse','HEAD').toString().trim()===commit,'Pages build commit mismatch');
+ ensure(!git('status','--porcelain','--untracked-files=all','--','src/content/articles','src/content/statutes').toString().trim(),'Uncommitted content in Pages build');
  const files=git('ls-files','-z','--','src/content/articles','src/content/statutes').toString().split('\0').filter(Boolean);
  const read=file=>{ensure(lstatSync(file).isFile(),'Unexpected content file type');const raw=readFileSync(file);ensure(raw.equals(git('show',commit+':'+file)),'Build source differs from committed bytes');return raw};
  const html=route=>{const p=join('dist',route.slice(1),'index.html');ensure(existsSync(p)&&lstatSync(p).isFile(),'Missing published route output');return readFileSync(p)};
