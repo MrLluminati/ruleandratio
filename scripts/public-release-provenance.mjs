@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {resolve,relative,isAbsolute} from 'node:path';
-import {writeFileSync,lstatSync,realpathSync} from 'node:fs';
+import {writeFileSync,realpathSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {git,run,ensure,bytes,sha,parseManifest,validatePublicRelease,liveRow,verifyOrigin,releaseBranch} from './public-release-bridge.mjs';
 import {verifyCommit,verifyCI} from './public-release-handoff.mjs';
@@ -62,7 +62,21 @@ export function privateReceiptPath(root,path){
  ensure(target.endsWith('.json'),'Receipt must be a JSON file');return target;
 }
 async function main(){
- const [manifestPath,candidatePath,prArg,projectName,receiptPath,...extra]=process.argv.slice(2);
+ const args=process.argv.slice(2);
+ if(args[0]==='--check-site'){
+  ensure(args.length===2,'Usage: node scripts/public-release-provenance.mjs --check-site <Pages-project>');
+  const name=args[1],token=process.env.RR_PAGES_READ_TOKEN,project=await projectInfo(name,token);
+  const commit=project.canonical_deployment?.deployment_trigger?.metadata?.commit_hash;
+  ensure(oid(commit),'Production commit unavailable');
+  const deployment=canonicalDeployment(project,name,commit);
+  const root=git(process.cwd(),['rev-parse','--show-toplevel']);
+  verifyOrigin(root);git(root,['fetch','origin','main']);git(root,['merge-base','--is-ancestor',commit,'origin/main']);
+  const result=await verifyLive(deployment,commit,'/',null);
+  ensure(JSON.stringify(deployment)===JSON.stringify(canonicalDeployment(await projectInfo(name,token),name,commit)),'Canonical deployment changed during verification');
+  console.log('Production homepage provenance verified:',commit,'deployment:',deployment.id,'HTML SHA-256:',result.htmlSha256);
+  return;
+ }
+ const [manifestPath,candidatePath,prArg,projectName,receiptPath,...extra]=args;
  ensure(manifestPath&&candidatePath&&/^[1-9][0-9]{0,9}$/.test(prArg??'')&&projectName&&receiptPath&&!extra.length,'Usage: node scripts/public-release-provenance.mjs <manifest> <candidate> <PR-number> <Pages-project> <private-receipt.json>');
  const root=git(process.cwd(),['rev-parse','--show-toplevel']),mbytes=bytes(resolve(manifestPath)),candidate=bytes(resolve(candidatePath)),m=parseManifest(mbytes);
  const verify=()=>validatePublicRelease(mbytes,candidate,liveRow(root,m.releaseId),{preparePR:true});
