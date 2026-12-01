@@ -1,7 +1,7 @@
-import {parseDocument,stringify} from 'yaml';
+import {parseDocument} from 'yaml';
 import MarkdownIt from 'markdown-it';
 import {canStaff} from './permissions.mjs';
-import {releaseIdentity,releaseContract} from './release-contract.mjs';
+import {releaseIdentity,releaseContract,publicCandidate} from './release-contract.mjs';
 
 const md=new MarkdownIt({html:false,linkify:false}).disable('image');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -141,7 +141,7 @@ export async function editorialRoute(req,db,actor,now){
    const sourceList=draft.sources.map(s=>'<div class="row"><a href="'+esc(s.url)+'" target="_blank" rel="noopener noreferrer">'+esc(s.title)+'</a><br><small>'+esc(s.kind)+' · '+esc(s.pinpoint||'Missing pinpoint')+'</small></div>').join('');
    const preview=d.kind==='statute'?draft.data.provisions.map(p=>'<h3>'+esc(p.number)+' — '+esc(p.heading)+'</h3>'+ (p.versions??[]).map(v=>'<p class="muted">Recorded from: '+esc(v.effectiveFrom??'Undated')+'</p><pre>'+esc(v.text)+'</pre>').join('')+'<p>'+esc(p.commentary)+'</p>').join(''):md.render(draft.body);
    const editor=editable?'<section><h2>Edit saved draft</h2>'+form(path(id)+'/edit',versionFields+area('raw','Draft source',d.content),'Save new revision')+(d.status==='draft'?form(path(id)+'/submit',versionFields,'Submit for legal review'):'')+'</section>':'';
-   const reviewer=reviewable?'<section><h2>Legal review</h2><p>Review the exact saved version. Approval is not publication.</p>'+form(path(id)+'/review',versionFields+input('reviewerName','Actual reviewer name')+area('summary','Review summary')+plan.map((s,i)=>verifyBox('check-'+i,s)+area('check-note-'+i,'Evidence and resolution')).join('')+draft.sources.map(s=>verifyBox('source-'+s.key,'Verified: '+s.title)+area('source-note-'+s.key,'Verification evidence')).join('')+verifyBox('solo','Owner self-review acknowledgement (if you authored this revision)')+verifyBox('confirm','I personally completed this legal review')+'<label>Decision<select name="decision"><option value="blocked">Return for corrections</option><option value="approved">Approve exact revision</option></select></label>','Record review')+'</section>':'';
+   const reviewer=reviewable?'<section><h2>Legal review</h2><p>Review the exact saved version. Approval is not publication.</p>'+form(path(id)+'/review',versionFields+input('reviewerName','Actual reviewer name')+area('summary','Review summary')+plan.map((s,i)=>verifyBox('check-'+i,s)+area('check-note-'+i,'Evidence and resolution')).join('')+draft.sources.map(s=>verifyBox('source-'+s.key,'Verified: '+s.title)+area('source-note-'+s.key,'Verification evidence')).join('')+verifyBox('solo','Owner self-review acknowledgement (if you authored this revision)')+verifyBox('confirm','I personally completed this legal review')+verifyBox('publicReleaseApproved','I expressly approve this exact revision for public publication (leave unchecked for staging or private-only review)')+'<label>Decision<select name="decision"><option value="blocked">Return for corrections</option><option value="approved">Approve exact revision</option></select></label>','Record review')+'</section>':'';
    const reviewRows=await all(db,'SELECT decision,revision_hash,created_at,evidence_json FROM editorial_reviews WHERE document_id=? ORDER BY created_at DESC LIMIT 10',id);
    const history='<section><h2>Review history</h2>'+ (reviewRows.map(r=>'<div class="row"><strong>'+esc(r.decision)+'</strong><p>'+esc(JSON.parse(r.evidence_json).summary)+'</p><small>'+esc(r.revision_hash)+'</small></div>').join('')||'<p>No reviews.</p>')+'</section>';
    const revisions=await all(db,'SELECT sha256,created_at FROM editorial_revisions WHERE document_id=? ORDER BY created_at DESC LIMIT 20',id);
@@ -179,7 +179,7 @@ export async function editorialRoute(req,db,actor,now){
    if(!['approved','blocked'].includes(decision)||!clean(summary,4000)||!clean(reviewerName,200)||f.get('confirm')!=='yes')problem('Explicit named review and summary required',422);
    const self=d.author_id===actor.id||d.last_editor_id===actor.id;
    if(decision==='approved'&&self&&(actor.role!=='owner'||f.get('solo')!=='yes'))problem('Independent review required, except explicitly acknowledged owner self-review',422);
-   const evidence={reviewerName,summary,selfReview:self,...(decision==='approved'?validateEvidence(draft,plan,f):{checks:[],sources:[]})};
+   const evidence={reviewerName,summary,selfReview:self,releaseScope:decision==='approved'&&f.get('publicReleaseApproved')==='yes'?'public-release':'restricted',...(decision==='approved'?validateEvidence(draft,plan,f):{checks:[],sources:[]})};
    const reviewId=uuid();
    await mutation(db,actor,guard.sql,guard.args,[
     statement(db,'INSERT INTO editorial_reviews(id,document_id,revision_hash,reviewer_id,decision,evidence_json,review_plan_hash,created_at) VALUES (?,?,?,?,?,?,?,?)',reviewId,id,draft.hash,actor.id,decision,JSON.stringify(evidence),d.review_plan_hash,now),
@@ -195,14 +195,10 @@ export async function editorialRoute(req,db,actor,now){
    if(!draft.sources.some(source=>source.kind==='primary')||draft.sources.some(source=>source.kind==='primary'&&!source.pinpoint))problem('Primary sources and pinpoints required',422);
    const identity=releaseIdentity(d,draft,target);
    if(!canStaff(actor,'publication:request',{document:{id:d.id,status:d.status,currentRevisionHash:d.current_revision_hash},currentReviewPlanHash:d.review_plan_hash,review:{decision:r.decision,documentId:r.document_id,revisionHash:r.revision_hash,reviewPlanHash:r.review_plan_hash},reviewStillValid:true}))problem('Release approval invalid',403);
-   const day=seconds=>new Date(seconds*1000).toISOString().slice(0,10);
    if(r.created_at>now)problem('Invalid review date',422);
    let content=null,filename=null,candidateHash=null;
    if(target==='public'){
-    const data={...draft.data,draft:false,reviewer:ev.reviewerName,reviewedAt:day(r.created_at)};
-    if(d.kind!=='statute')data.publishedAt=day(now);
-    if(d.kind==='news')data.news={...data.news,verification:'verified'};
-    content=d.kind==='statute'?JSON.stringify(data,null,2)+'\n':'---\n'+stringify(data)+'---\n'+draft.body;
+    content=publicCandidate(d,draft,r,ev,now);
     filename=identity.slug+(d.kind==='statute'?'.json':'.md');
     candidateHash=await hash(content);
    }
