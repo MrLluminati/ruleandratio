@@ -1,8 +1,8 @@
 import {createHash} from 'node:crypto';
 import {resolve,relative,isAbsolute} from 'node:path';
-import {writeFileSync,realpathSync} from 'node:fs';
+import {writeFileSync,realpathSync,existsSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {git,run,ensure,bytes,sha,parseManifest,validatePublicRelease,liveRow,verifyOrigin,releaseBranch} from './public-release-bridge.mjs';
+import {git,run,ensure,bytes,sha,parseManifest,validatePublicRelease,liveRow,staffD1,verifyOrigin,releaseBranch} from './public-release-bridge.mjs';
 import {verifyCommit,verifyCI} from './public-release-handoff.mjs';
 import {proofPath} from './build-public-provenance.mjs';
 
@@ -61,6 +61,35 @@ export function privateReceiptPath(root,path){
  ensure(inside.startsWith('..'+(process.platform==='win32'?'\\':'/'))||isAbsolute(inside),'Receipt must be outside the repository');
  ensure(target.endsWith('.json'),'Receipt must be a JSON file');return target;
 }
+// Encode SQL literals, never interpolate raw strings or private review notes.
+const sqlText=value=>"CAST(X'"+Buffer.from(String(value),'utf8').toString('hex')+"' AS TEXT)";
+export function receiptInsertSQL(m,receipt,manifestBytes){
+ const raw=JSON.stringify(receipt),hash=sha(Buffer.from(raw)),observed=Math.floor(Date.parse(receipt.observedAt)/1000);
+ ensure(receipt.releaseId===m.releaseId&&receipt.contractSha256===sha(manifestBytes)&&receipt.artifactSha256===m.artifactSha256&&receipt.publicPath===m.publicPath&&oid(receipt.mergeCommit)&&Number.isSafeInteger(observed)&&Number.isSafeInteger(m.generation),'Receipt does not bind release');
+ const q=sqlText;
+ // The caller must have just verified the live deployment; this is not a receipt-import interface.
+ // Recheck all current approval references and active roles atomically with the audit insert.
+ return {hash,sql:`INSERT INTO editorial_public_deployment_receipts(receipt_sha256,release_id,deployment_id,merge_commit,observed_at,receipt_json)
+ SELECT ${q(hash)},c.id,${q(receipt.deployment.id)},${q(receipt.mergeCommit)},${observed},${q(raw)}
+ FROM editorial_release_contracts c
+ JOIN editorial_release_identities i ON i.document_id=c.document_id
+ JOIN editorial_documents d ON d.id=c.document_id
+ JOIN editorial_reviews r ON r.id=d.current_review_id AND r.document_id=d.id
+ JOIN staff_accounts a ON a.id=r.reviewer_id
+ JOIN staff_accounts b ON b.id=c.requested_by
+ WHERE c.id=${q(m.releaseId)} AND c.contract_sha256=${q(receipt.contractSha256)}
+ AND c.contract_json=${q(manifestBytes.toString('utf8'))} AND c.document_id=${q(m.documentId)}
+ AND c.generation=${m.generation} AND d.generation=c.generation
+ AND c.revision_hash=${q(m.revisionSha256)} AND d.current_revision_hash=c.revision_hash
+ AND c.review_id=${q(m.reviewId)} AND d.current_review_id=c.review_id
+ AND d.status='approved' AND r.decision='approved' AND r.revision_hash=c.revision_hash
+ AND d.review_plan_hash=${q(m.reviewPlanSha256)} AND r.review_plan_hash=d.review_plan_hash
+ AND json_extract(r.evidence_json,'$.releaseScope')='public-release'
+ AND i.target='public' AND i.slug=${q(m.slug)} AND i.content_key=${q(m.contentKey)} AND i.public_path=${q(m.publicPath)}
+ AND a.status='active' AND a.role IN ('owner','admin','reviewer')
+ AND b.status='active' AND b.role IN ('owner','admin')
+ RETURNING receipt_sha256`};
+}
 async function main(){
  const args=process.argv.slice(2);
  if(args[0]==='--check-site'){
@@ -76,11 +105,12 @@ async function main(){
   console.log('Production homepage provenance verified:',commit,'deployment:',deployment.id,'HTML SHA-256:',result.htmlSha256);
   return;
  }
- const [manifestPath,candidatePath,prArg,projectName,receiptPath,...extra]=args;
- ensure(manifestPath&&candidatePath&&/^[1-9][0-9]{0,9}$/.test(prArg??'')&&projectName&&receiptPath&&!extra.length,'Usage: node scripts/public-release-provenance.mjs <manifest> <candidate> <PR-number> <Pages-project> <private-receipt.json>');
+ const [manifestPath,candidatePath,prArg,projectName,receiptPath,recordFlag,...extra]=args;
+ ensure(manifestPath&&candidatePath&&/^[1-9][0-9]{0,9}$/.test(prArg??'')&&projectName&&receiptPath&&!extra.length&&(!recordFlag||recordFlag==='--record'),'Usage: node scripts/public-release-provenance.mjs <manifest> <candidate> <PR-number> <Pages-project> <private-receipt.json> [--record]');
  const root=git(process.cwd(),['rev-parse','--show-toplevel']),mbytes=bytes(resolve(manifestPath)),candidate=bytes(resolve(candidatePath)),m=parseManifest(mbytes);
  const verify=()=>validatePublicRelease(mbytes,candidate,liveRow(root,m.releaseId),{preparePR:true});
  const checked=await verify(),target=privateReceiptPath(root,receiptPath);
+ ensure(!existsSync(target),'Private receipt file already exists');
  verifyOrigin(root);
  const number=Number(prArg),branch=releaseBranch(checked.identity,m.artifactSha256),api='repos/'+repo;
  const pr=gh(root,api+'/pulls/'+number),{head,commit}=mergedPR(pr,{number,branch});
@@ -106,6 +136,12 @@ async function main(){
  ensure(JSON.stringify(deployment)===JSON.stringify(final),'Canonical deployment changed during verification');
  const receipt={schema:'rr.public-deployment-receipt.v1',state:'observed-deployed',releaseId:m.releaseId,contractSha256:sha(mbytes),artifactSha256:m.artifactSha256,publicPath:m.publicPath,prNumber:number,prHead:head,mergeCommit:commit,ciRun,ciAttempt:latest.run_attempt,project:projectName,deployment,...verified,observedAt:new Date().toISOString()};
  writeFileSync(target,JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o600});
- console.log('Verified production release; private receipt saved outside repository. No database or publication status changed.');
+ console.log('Verified production release; private receipt saved outside repository.');
+ if(recordFlag==='--record'){
+  const {sql,hash}=receiptInsertSQL(m,receipt,mbytes),rows=staffD1(root,sql);
+  ensure(rows.length===1&&rows[0].receipt_sha256===hash,'Audit insert rejected by current approval guard');
+  console.log('Private staff deployment receipt recorded:',hash);
+ }else console.log('No database changes requested.');
+ console.log('No editorial publication status or member catalogue changed.');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(e=>{console.error('Deployment provenance verification failed:',e.message);process.exitCode=1});
