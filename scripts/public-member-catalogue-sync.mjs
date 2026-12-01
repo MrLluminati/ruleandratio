@@ -15,7 +15,7 @@ const project='ruleandratio';
 export function memberConfig(config){
  ensure(config.name==='rr-members-staging'&&config.vars?.APP_MODE==='member'&&config.vars?.APP_ORIGIN==='https://account-staging.ruleandratio.in'&&config.vars?.PUBLIC_SITE_ORIGIN==='https://ruleandratio.in'&&config.d1_databases?.length===1&&config.d1_databases[0].binding==='DB'&&config.d1_databases[0].database_name==='rr-members-staging'&&config.d1_databases[0].database_id==='76ee8d45-b917-4b2b-81ac-acceb7c1b1b1','Expected pinned member staging configuration');
 }
-function memberD1(root,sql){
+export function memberD1(root,sql){
  memberConfig(parseLocalConfig(readFileSync(join(root,'studio/wrangler.member.jsonc'),'utf8')));
  const raw=npmRun('npx',['wrangler@4.169.1','d1','execute','DB','--remote','--config','studio/wrangler.member.jsonc','--json','--command',sql],root);
  let result;try{result=JSON.parse(raw)}catch{throw Error('Could not parse member D1 result')}
