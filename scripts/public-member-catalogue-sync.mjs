@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
-import {ensure,sha,git,npmRun,staffD1,liveRow,parseManifest,validatePublicRelease,verifyOrigin} from './public-release-bridge.mjs';
+import {ensure,sha,git,npmRun,staffD1,liveRow,parseManifest,validatePublicRelease,verifyOrigin,parseLocalConfig} from './public-release-bridge.mjs';
 import {inspectDraft} from '../studio/editorial-workspace.mjs';
 import {publicCandidate} from '../studio/release-contract.mjs';
 import {projectInfo,canonicalDeployment,verifyLive} from './public-release-provenance.mjs';
@@ -16,7 +16,7 @@ export function memberConfig(config){
  ensure(config.name==='rr-members-staging'&&config.vars?.APP_MODE==='member'&&config.vars?.APP_ORIGIN==='https://account-staging.ruleandratio.in'&&config.vars?.PUBLIC_SITE_ORIGIN==='https://ruleandratio.in'&&config.d1_databases?.length===1&&config.d1_databases[0].binding==='DB'&&config.d1_databases[0].database_name==='rr-members-staging'&&config.d1_databases[0].database_id==='76ee8d45-b917-4b2b-81ac-acceb7c1b1b1','Expected pinned member staging configuration');
 }
 function memberD1(root,sql){
- memberConfig(JSON.parse(readFileSync(join(root,'studio/wrangler.member.jsonc'),'utf8')));
+ memberConfig(parseLocalConfig(readFileSync(join(root,'studio/wrangler.member.jsonc'),'utf8')));
  const raw=npmRun('npx',['wrangler@4.169.1','d1','execute','DB','--remote','--config','studio/wrangler.member.jsonc','--json','--command',sql],root);
  let result;try{result=JSON.parse(raw)}catch{throw Error('Could not parse member D1 result')}
  ensure(Array.isArray(result)&&result.length===1&&result[0].success===true&&Array.isArray(result[0].results),'Member D1 operation failed');
