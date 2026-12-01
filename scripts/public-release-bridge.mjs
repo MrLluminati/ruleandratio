@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,existsSync,mkdtempSync,readdirSync,lstatSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {resolve,join,relative,sep} from 'node:path';
+import {resolve,join,sep} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {parseDocument} from 'yaml';
@@ -91,7 +91,7 @@ async function main(){
  git(root,['fetch','origin','main']);
  const base=git(root,['rev-parse','origin/main']);
  const scratch=mkdtempSync(join(tmpdir(),'rr-release-')),work=join(scratch,'work');
- let attached=false,preparedBranch=null;
+ let attached=false;
  const env={...process.env,PUBLIC_RR_INDEXING:'false',PUBLIC_RR_SITE_URL:'',RR_TEST_BROWSER:'0'};
  // Do not forward deployment credentials to the isolated build process.
  for(const key of Object.keys(env))if(/CLOUDFLARE|CF_API|GITHUB_TOKEN|GH_TOKEN|RAZORPAY|AUTH0|MEMBER_CLIENT_SECRET/i.test(key))delete env[key];
@@ -118,8 +118,9 @@ async function main(){
    git(work,['switch','-c',branch]);
    git(work,['add','--',checked.identity.destination]);
    ensure(git(work,['diff','--cached','--name-only'])===checked.identity.destination,'Unexpected staged files');
+   ensure(git(work,['rev-parse',':'+checked.identity.destination])===git(work,['hash-object','--no-filters','--',checked.identity.destination]),'Git filters changed candidate bytes');
    git(work,['commit','-m','Prepare public release '+m.releaseId]);
-   preparedBranch=branch;
+   ensure(git(work,['rev-parse','HEAD:'+checked.identity.destination])===git(work,['hash-object','--no-filters','--',checked.identity.destination]),'Committed bytes differ from candidate');
    console.log('Local release branch:',branch,'commit:',git(work,['rev-parse','HEAD']));
    console.log('Not pushed. Revalidate approval and base before any separately authorised push/PR. A preview deployment may be public.');
   }else console.log('Local-only preview validation passed; no release branch created.');
