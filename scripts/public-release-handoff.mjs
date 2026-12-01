@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {git,run,ensure,bytes,parseManifest,validatePublicRelease,liveRow,verifyOrigin,releaseBranch} from './public-release-bridge.mjs';
@@ -33,9 +34,10 @@ function remoteHead(root,ref){
  ensure(!extra.length&&name===ref&&oid(head),'Unexpected remote release ref');
  return head;
 }
-function checkLocal(root,branch,base,identity,candidatePath){
+function checkLocal(root,branch,base,identity,candidate){
  const head=git(root,['rev-parse','refs/heads/'+branch]);
- verifyCommit({base,head,parents:git(root,['rev-list','--parents','-n','1',head]),diff:git(root,['diff','--name-status','--no-renames',base,head,'--']),tree:git(root,['ls-tree',head,'--',identity.destination]),expectedBlob:git(root,['hash-object','--no-filters','--',candidatePath]),destination:identity.destination});
+ verifyCommit({base,head,parents:git(root,['rev-list','--parents','-n','1',head]),diff:git(root,['diff','--name-status','--no-renames',base,head,'--']),tree:git(root,['ls-tree',head,'--',identity.destination]),expectedBlob:createHash('sha1').update('blob '+candidate.length+'\0').update(candidate).digest('hex'),destination:identity.destination});
+ ensure(git(root,['show','-s','--format=%B',head])==='Prepare public release: '+identity.slug,'Unexpected release commit message');
  return head;
 }
 async function main(){
@@ -46,7 +48,7 @@ async function main(){
  const verify=()=>validatePublicRelease(mbytes,candidate,liveRow(root,m.releaseId),{preparePR:true});
  const checked=await verify();
  const branch=releaseBranch(checked.identity,m.artifactSha256),ref='refs/heads/'+branch;
- const base=refresh(root),head=checkLocal(root,branch,base,checked.identity,resolve(candidatePath));
+ const base=refresh(root),head=checkLocal(root,branch,base,checked.identity,candidate);
  // Authenticated GitHub CLI access; never read or print its token.
  run('gh',['auth','status','--hostname','github.com'],root);
  const expected={head,base,branch};
@@ -54,10 +56,10 @@ async function main(){
   const existing=remoteHead(root,ref);
   ensure(!existing||existing===head,'Remote branch exists with different bytes; no overwrite');
   await verify();
-  ensure(refresh(root)===base&&checkLocal(root,branch,base,checked.identity,resolve(candidatePath))===head,'Base or local branch changed');
+  ensure(refresh(root)===base&&checkLocal(root,branch,base,checked.identity,candidate)===head,'Base or local branch changed');
   if(!existing){
    // Empty expected ref is an atomic create-only lease; cannot replace an existing branch.
-   git(root,['push','--force-with-lease='+ref+':','origin',head+':'+ref]);
+   git(root,['push','--no-follow-tags','--force-with-lease='+ref+':','origin',head+':'+ref]);
   }
   ensure(remoteHead(root,ref)===head,'Remote branch does not match the approved candidate');
   await verify();
@@ -80,7 +82,7 @@ async function main(){
   const runs=gh(root,apiRoot+'/actions/workflows/build.yml/runs?event=pull_request&head_sha='+head+'&per_page=100').workflow_runs;
   ensure(Array.isArray(runs),'Build runs unavailable');
   const matching=runs.filter(r=>r.head_sha===head&&r.head_branch===branch&&r.event==='pull_request'&&r.pull_requests?.some(p=>p.number===prNumber)).sort((a,b)=>b.id-a.id)[0];
-  ensure(matching&&Number.isSafeInteger(matching.id),'No exact PR Build run');
+  ensure(matching&&Number.isSafeInteger(matching.id)&&Number.isSafeInteger(matching.run_attempt),'No exact PR Build run');
   const jobs=gh(root,apiRoot+'/actions/runs/'+matching.id+'/attempts/'+matching.run_attempt+'/jobs?per_page=100');
   ensure(jobs.total_count===jobs.jobs?.length,'Incomplete CI jobs response');
   const build=verifyCI(runs,jobs.jobs,{head,branch,prNumber});
