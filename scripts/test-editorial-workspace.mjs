@@ -38,7 +38,7 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   const plan=JSON.parse(doc().review_plan_json),draft=await inspectDraft('article',raw+'Change');
   for(let i=0;i<plan.length;i++){basic['check-'+i]='yes';basic['check-note-'+i]='Evidence'}
   for(const s of draft.sources){basic['source-'+s.key]='yes';basic['source-note-'+s.key]='Evidence'}
-  assert.equal((await call(p+'/review',actors.reviewer,basic)).status,303);assert.equal(doc().status,'approved');
+  assert.equal((await call(p+'/review',actors.reviewer,basic)).status,303);assert.equal(doc().status,'approved');assert.equal(JSON.parse(sql.prepare('SELECT evidence_json FROM editorial_reviews WHERE id=?').get(doc().current_review_id).evidence_json).releaseScope,'restricted');
   assert.equal((await call(p+'/candidate',actors.reviewer,{...version(),target:'public',publicCopy:'yes'})).status,403);
   assert.equal((await call(p+'/candidate',actors.owner,version())).status,403);
   const exported=await call(p+'/candidate',actors.owner,{...version(),target:'public',publicCopy:'yes'});
@@ -75,11 +75,12 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
    const current=()=>sql.prepare('SELECT * FROM editorial_documents WHERE id=?').get(newId);
    const v=()=>({hash:current().current_revision_hash,plan:current().review_plan_hash,status:current().status,generation:String(current().generation)});
    assert.equal((await call(route+'/submit',actors.owner,v())).status,303);
-   const review={...v(),reviewerName:'Synthetic owner',summary:'Verified privately',confirm:'yes',solo:'yes',decision:'approved'};
+   const review={...v(),reviewerName:'Synthetic owner',summary:'Verified privately',confirm:'yes',solo:'yes',decision:'approved',...(target==='public'?{publicReleaseApproved:'yes'}:{})};
    const issues=JSON.parse(current().review_plan_json),draft=await inspectDraft('article',draftRaw);
    for(let i=0;i<issues.length;i++){review['check-'+i]='yes';review['check-note-'+i]='Evidence'}
    for(const source of draft.sources){review['source-'+source.key]='yes';review['source-note-'+source.key]='Evidence'}
    assert.equal((await call(route+'/review',actors.owner,review)).status,303);
+   assert.equal(JSON.parse(sql.prepare('SELECT evidence_json FROM editorial_reviews WHERE id=?').get(current().current_review_id).evidence_json).releaseScope,target==='public'?'public-release':'restricted');
    const prepared=await call(route+'/candidate',actors.owner,{...v(),target,...(target==='public'?{publicCopy:'yes'}:{premiumCopy:'yes'})});
    assert.equal(prepared.status,expected);
    if(target==='premium'){
