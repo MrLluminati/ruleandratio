@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {sha} from './public-release-bridge.mjs';
+import {sha,parseLocalConfig} from './public-release-bridge.mjs';
 import {memberConfig,receiptBinding,catalogueRecord,insertSQL,existingState} from './public-member-catalogue-sync.mjs';
 const doc='11111111-1111-1111-1111-111111111111',id='22222222-2222-2222-2222-222222222222',deployment={id:'33333333-3333-3333-3333-333333333333'},commit='a'.repeat(40),artifact='b'.repeat(64),html='c'.repeat(64),proof='d'.repeat(64);
 const m={documentId:doc,releaseId:id,contentKey:'rr-'+doc,title:'Reviewed legal note',slug:'reviewed-note',kind:'article',target:'public',publicPath:'/education/reviewed-note/',artifactSha256:artifact,preparedAt:1700000000};
@@ -47,4 +47,14 @@ test('atomic initial insertion preserves bookmarks, collections and premium bodi
   assert.throws(()=>db.prepare(insertSQL(record)).get());
   assert.throws(()=>existingState(record,[{...current(),status:'published',managed_key:null}]));
  }finally{db.close()}
+});
+
+test('Windows UTF-8 BOM in local configuration is accepted without relaxing database identity checks',()=>{
+ const config={name:'rr-members-staging',vars:{APP_MODE:'member',APP_ORIGIN:'https://account-staging.ruleandratio.in',PUBLIC_SITE_ORIGIN:'https://ruleandratio.in'},d1_databases:[{binding:'DB',database_name:'rr-members-staging',database_id:'76ee8d45-b917-4b2b-81ac-acceb7c1b1b1'}]};
+ const raw=JSON.stringify(config);
+ assert.deepEqual(parseLocalConfig('\uFEFF'+raw),config);
+ assert.deepEqual(parseLocalConfig(raw),config);
+ assert.doesNotThrow(()=>memberConfig(parseLocalConfig('\uFEFF'+raw)));
+ assert.throws(()=>memberConfig(parseLocalConfig('\uFEFF'+JSON.stringify({...config,name:'wrong'}))));
+ assert.throws(()=>parseLocalConfig('\uFEFF{bad json}'));
 });
