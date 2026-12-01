@@ -1,6 +1,7 @@
 import {parseDocument,stringify} from 'yaml';
 import MarkdownIt from 'markdown-it';
 import {canStaff} from './permissions.mjs';
+import {releaseIdentity,releaseContract} from './release-contract.mjs';
 
 const md=new MarkdownIt({html:false,linkify:false}).disable('image');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -120,13 +121,22 @@ export async function editorialRoute(req,db,actor,now){
    ],'draft-created',id,draft.hash,now);
    return go(path(id));
   }
-  const match=url.pathname.match(/^\/studio\/doc\/([a-z0-9-]{1,80})(?:\/(edit|submit|review|reopen|assign|candidate))?$/);
+  const match=url.pathname.match(/^\/studio\/doc\/([a-z0-9-]{1,80})(?:\/(edit|submit|review|reopen|assign|candidate|contract))?$/);
   if(!match)problem('Not found',404);
   const [,id,action]=match,{d,ctx}=await getDoc(db,actor,id),draft=await inspectDraft(d.kind,d.content);
   const plan=JSON.parse(d.review_plan_json);
   if(!Array.isArray(plan)||!plan.length||await hash(JSON.stringify(plan))!==d.review_plan_hash||draft.hash!==d.current_revision_hash)problem('Stored revision or review plan failed integrity check',409);
   const editable=canStaff(actor,'document:edit',ctx),reviewable=canStaff(actor,'document:review',ctx);
   const versionFields=hidden('hash',d.current_revision_hash)+hidden('plan',d.review_plan_hash)+hidden('status',d.status)+hidden('generation',d.generation);
+  if(req.method==='GET'&&action==='contract'){
+   if(!boss(actor))problem('Administrator required',403);
+   const releaseId=url.searchParams.get('release');
+   if(!isId(releaseId))problem('Release not found',404);
+   const record=await first(db,'SELECT contract_json,contract_sha256 FROM editorial_release_contracts WHERE id=? AND document_id=? AND '+activeSQL,releaseId,id,actor.id,actor.role);
+   if(!record)problem('Release not found',404);
+   if(await hash(record.contract_json)!==record.contract_sha256)problem('Release manifest integrity failure',409);
+   return new Response(record.contract_json,{headers:{'content-type':'application/json; charset=utf-8','content-disposition':'attachment; filename="rr-release-'+releaseId+'.json"','cache-control':'no-store, private','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow','x-rr-contract-sha256':record.contract_sha256}});
+  }
   if(req.method==='GET'&&!action){
    const sourceList=draft.sources.map(s=>'<div class="row"><a href="'+esc(s.url)+'" target="_blank" rel="noopener noreferrer">'+esc(s.title)+'</a><br><small>'+esc(s.kind)+' · '+esc(s.pinpoint||'Missing pinpoint')+'</small></div>').join('');
    const preview=d.kind==='statute'?draft.data.provisions.map(p=>'<h3>'+esc(p.number)+' — '+esc(p.heading)+'</h3>'+ (p.versions??[]).map(v=>'<p class="muted">Recorded from: '+esc(v.effectiveFrom??'Undated')+'</p><pre>'+esc(v.text)+'</pre>').join('')+'<p>'+esc(p.commentary)+'</p>').join(''):md.render(draft.body);
@@ -140,7 +150,10 @@ export async function editorialRoute(req,db,actor,now){
    if(boss(actor)){
     const staff=await all(db,"SELECT id,role FROM staff_accounts WHERE status='active' AND role IN ('author','reviewer') ORDER BY id LIMIT 100");
     const assignments=await all(db,'SELECT staff_id,capability FROM editorial_assignments WHERE document_id=? ORDER BY staff_id',id);
-    admin=(d.status==='approved'&&d.current_review_id?'<section><h2>Publication candidate</h2><p>Download reviewed public copy for a separate release check. No GitHub write or deployment.</p>'+form(path(id)+'/candidate',versionFields+verifyBox('publicCopy','I have verified this copy is intended for public release and contains no confidential or premium-only material'),'Download publication candidate')+'</section>':'')+'<section><h2>Assignments</h2>'+assignments.map(a=>'<p>'+esc(a.staff_id)+' · '+esc(a.capability)+'</p>').join('')+(staff.length?form(path(id)+'/assign',versionFields+'<label>Staff identity<select name="staffId">'+staff.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.id)+' · '+esc(s.role)+'</option>').join('')+'</select></label><label>Action<select name="operation"><option value="grant">Assign role capability</option><option value="revoke">Remove assignment</option></select></label>','Update assignment'):'<p>No active authors or reviewers provisioned.</p>')+(d.status==='approved'?form(path(id)+'/reopen',versionFields+area('reason','Reason for reopening'),'Reopen approved draft'):'')+'</section>';
+    const reserved=await first(db,'SELECT content_key,slug,target,public_path FROM editorial_release_identities WHERE document_id=?',id);
+    const releases=await all(db,'SELECT id,revision_hash,review_id,generation,contract_sha256,created_at FROM editorial_release_contracts WHERE document_id=? ORDER BY created_at DESC,id LIMIT 10',id);
+    const releaseList=releases.length?'<section><h2>Release contracts</h2><p>Historical preparation records, not deployment authority.</p>'+releases.map(r=>'<div class="row"><a href="'+path(id)+'/contract?release='+esc(r.id)+'">Download private manifest</a><br><small>'+esc(r.review_id===d.current_review_id&&r.revision_hash===d.current_revision_hash&&r.generation===d.generation&&d.status==='approved'?'Current revision binding (revalidation required)':'Historical / stale binding')+' · '+esc(new Date(r.created_at*1000).toISOString())+'</small><br><code>'+esc(r.contract_sha256)+'</code></div>').join('')+'</section>':'';
+    admin=(d.status==='approved'&&d.current_review_id?'<section><h2>Prepare release</h2><p>Reserve a stable identity and bind the release to the exact approved revision. No publication or deployment.</p>'+(reserved?'<p>Reserved: '+esc(reserved.target)+' · '+esc(reserved.slug)+'</p>':'')+(!reserved||reserved.target==='public'?form(path(id)+'/candidate',versionFields+hidden('target','public')+verifyBox('publicCopy','I have verified this copy is intended for public release and contains no confidential or premium-only material'),'Prepare public candidate'):'')+(d.kind!=='statute'&&(!reserved||reserved.target==='premium')?form(path(id)+'/candidate',versionFields+hidden('target','premium')+verifyBox('premiumCopy','I have verified this copy is intended for private premium release only; do not export its body'),'Prepare private premium manifest'):'')+'</section>':'')+releaseList+'<section><h2>Assignments</h2>'+assignments.map(a=>'<p>'+esc(a.staff_id)+' · '+esc(a.capability)+'</p>').join('')+(staff.length?form(path(id)+'/assign',versionFields+'<label>Staff identity<select name="staffId">'+staff.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.id)+' · '+esc(s.role)+'</option>').join('')+'</select></label><label>Action<select name="operation"><option value="grant">Assign role capability</option><option value="revoke">Remove assignment</option></select></label>','Update assignment'):'<p>No active authors or reviewers provisioned.</p>')+(d.status==='approved'?form(path(id)+'/reopen',versionFields+area('reason','Reason for reopening'),'Reopen approved draft'):'')+'</section>';
    }
    return layout(d.title,'<p class="state">'+esc(d.kind)+' · '+esc(d.status)+'</p><p class="muted">Revision: <code>'+esc(d.current_revision_hash)+'</code></p><div class="warning">Private proof — not a public Astro rendering. Approval does not deploy content.</div><div class="grid"><div><article class="proof"><h2>'+esc(draft.data.title)+'</h2><p>'+esc(draft.data.description)+'</p>'+preview+'</article>'+editor+reviewer+history+'</div><aside><h2>Supporting authorities</h2>'+sourceList+'<h2>Review requirements</h2>'+plan.map(s=>'<p>'+esc(s)+'</p>').join('')+admin+revisionList+'</aside></div>');
   }
@@ -173,25 +186,40 @@ export async function editorialRoute(req,db,actor,now){
     statement(db,'UPDATE editorial_documents SET status=?,updated_at=?,generation=generation+1,current_review_id=? WHERE id=?',decision==='approved'?'approved':'draft',now,decision==='approved'?reviewId:null,id)
    ],'review-'+decision,id,draft.hash,now);
   }else if(action==='candidate'){
-   if(!boss(actor)||d.status!=='approved'||!d.current_review_id||f.get('publicCopy')!=='yes')problem('Administrator, current approval and public-copy confirmation required',403);
+   const target=f.get('target');
+   if(!boss(actor)||d.status!=='approved'||!d.current_review_id||!['public','premium'].includes(target)||(target==='public'?(f.get('publicCopy')!=='yes'||f.has('premiumCopy')):(f.get('premiumCopy')!=='yes'||f.has('publicCopy'))))problem('Administrator, current approval and explicit release-target confirmation required',403);
    const r=await first(db,"SELECT r.*,a.status AS reviewer_status,a.role AS reviewer_role FROM editorial_reviews r JOIN staff_accounts a ON a.id=r.reviewer_id WHERE r.id=? AND r.document_id=?",d.current_review_id,id);
    if(!r||r.decision!=='approved'||r.revision_hash!==draft.hash||r.review_plan_hash!==d.review_plan_hash||r.reviewer_status!=='active'||!['owner','admin','reviewer'].includes(r.reviewer_role))problem('Current review is unavailable or no longer valid',422);
    const ev=JSON.parse(r.evidence_json);
    if(!clean(ev.reviewerName,200)||!clean(ev.summary,4000)||!Array.isArray(ev.checks)||ev.checks.length!==plan.length||plan.some((label,i)=>ev.checks[i]?.label!==label||!clean(ev.checks[i]?.note,4000))||!Array.isArray(ev.sources)||ev.sources.length!==draft.sources.length||draft.sources.some(source=>!ev.sources.some(e=>e.key===source.key&&clean(e.note,4000))))problem('Review evidence is incomplete',422);
    if(!draft.sources.some(source=>source.kind==='primary')||draft.sources.some(source=>source.kind==='primary'&&!source.pinpoint))problem('Primary sources and pinpoints required',422);
+   const identity=releaseIdentity(d,draft,target);
+   if(!canStaff(actor,'publication:request',{document:{id:d.id,status:d.status,currentRevisionHash:d.current_revision_hash},currentReviewPlanHash:d.review_plan_hash,review:{decision:r.decision,documentId:r.document_id,revisionHash:r.revision_hash,reviewPlanHash:r.review_plan_hash},reviewStillValid:true}))problem('Release approval invalid',403);
    const day=seconds=>new Date(seconds*1000).toISOString().slice(0,10);
    if(r.created_at>now)problem('Invalid review date',422);
-   const data={...draft.data,draft:false,reviewer:ev.reviewerName,reviewedAt:day(r.created_at)};
-   if(d.kind!=='statute')data.publishedAt=day(now);
-   if(d.kind==='news')data.news={...data.news,verification:'verified'};
-   const slug=data.slug;
-   if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug))problem('Invalid publication slug',422);
-   const content=d.kind==='statute'?JSON.stringify(data,null,2)+'\n':'---\n'+stringify(data)+'---\n'+draft.body;
-   const filename=slug+(d.kind==='statute'?'.json':'.md');
-   const candidateHash=await hash(content);
-   // No write to GitHub. Evidence and staff identifiers stay private in the database.
-   await mutation(db,actor,guard.sql+" AND EXISTS(SELECT 1 FROM editorial_documents x JOIN editorial_reviews r ON r.id=x.current_review_id JOIN staff_accounts a ON a.id=r.reviewer_id WHERE x.id=? AND r.id=? AND a.status='active' AND a.role IN ('owner','admin','reviewer'))",[...guard.args,id,r.id],[],'candidate-exported',id,draft.hash,now,{candidateHash,reviewId:r.id,filename});
-   return new Response(content,{status:200,headers:{'content-type':'application/octet-stream','content-disposition':'attachment; filename="'+filename+'"','cache-control':'no-store, private','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow','x-rr-candidate-sha256':candidateHash}});
+   let content=null,filename=null,candidateHash=null;
+   if(target==='public'){
+    const data={...draft.data,draft:false,reviewer:ev.reviewerName,reviewedAt:day(r.created_at)};
+    if(d.kind!=='statute')data.publishedAt=day(now);
+    if(d.kind==='news')data.news={...data.news,verification:'verified'};
+    content=d.kind==='statute'?JSON.stringify(data,null,2)+'\n':'---\n'+stringify(data)+'---\n'+draft.body;
+    filename=identity.slug+(d.kind==='statute'?'.json':'.md');
+    candidateHash=await hash(content);
+   }
+   const releaseId=uuid(),evidenceHash=await hash(r.evidence_json);
+   const contract=releaseContract({releaseId,identity,document:d,draft,review:r,evidenceHash,candidateHash,actorId:actor.id,now});
+   const manifest=JSON.stringify(contract),manifestHash=await hash(manifest);
+   // No overwrite or target switching. Transactional constraints protect against concurrent reservations.
+   const reservation=await first(db,'SELECT content_key,slug,target,public_path FROM editorial_release_identities WHERE document_id=?',id);
+   if(reservation&&(reservation.content_key!==identity.contentKey||reservation.slug!==identity.slug||reservation.target!==target||reservation.public_path!==identity.publicPath))problem('Reserved release identity differs. Identity changes require a separate controlled process.',409);
+   const guardReview=guard.sql+" AND EXISTS(SELECT 1 FROM editorial_documents x JOIN editorial_reviews r ON r.id=x.current_review_id JOIN staff_accounts a ON a.id=r.reviewer_id WHERE x.id=? AND r.id=? AND r.document_id=x.id AND r.decision='approved' AND r.revision_hash=x.current_revision_hash AND r.review_plan_hash=x.review_plan_hash AND r.evidence_json=? AND r.created_at=? AND a.status='active' AND a.role IN ('owner','admin','reviewer'))";
+   const writes=[statement(db,'INSERT INTO editorial_release_identities(document_id,content_key,slug,target,public_path) VALUES (?,?,?,?,?) ON CONFLICT(document_id) DO NOTHING',id,identity.contentKey,identity.slug,target,identity.publicPath),
+    statement(db,'INSERT INTO editorial_release_contracts(id,document_id,revision_hash,review_id,generation,requested_by,created_at,contract_json,contract_sha256) SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM editorial_release_identities WHERE document_id=? AND content_key=? AND slug=? AND target=? AND public_path IS ?)',releaseId,id,draft.hash,r.id,d.generation,actor.id,now,manifest,manifestHash,id,identity.contentKey,identity.slug,target,identity.publicPath),
+    statement(db,'INSERT INTO studio_mutation_guards(id,allowed) VALUES (?,CASE WHEN EXISTS(SELECT 1 FROM editorial_release_contracts WHERE id=?) THEN 1 ELSE 0 END)',releaseId,releaseId),
+    statement(db,'DELETE FROM studio_mutation_guards WHERE id=?',releaseId)];
+   await mutation(db,actor,guardReview,[...guard.args,id,r.id,r.evidence_json,r.created_at],writes,'release-prepared',id,draft.hash,now,{releaseId,target,manifestHash,candidateHash,reviewId:r.id,filename});
+   return new Response(target==='public'?content:manifest,{status:200,headers:{'content-type':target==='public'?'application/octet-stream':'application/json; charset=utf-8','content-disposition':'attachment; filename="'+(filename??'rr-release-'+releaseId+'.json')+'"','cache-control':'no-store, private','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow','x-rr-release-id':releaseId,'x-rr-contract-sha256':manifestHash,...(candidateHash?{'x-rr-candidate-sha256':candidateHash}:{})}});
+
   }else if(action==='reopen'){
    if(!boss(actor)||d.status!=='approved'||!clean(f.get('reason'),4000))problem('Administrator and reason required',403);
    await mutation(db,actor,guard.sql,guard.args,[statement(db,"UPDATE editorial_documents SET status='draft',updated_at=?,generation=generation+1,current_review_id=NULL WHERE id=?",now,id)],'approval-reopened',id,draft.hash,now,{reason:f.get('reason')});
