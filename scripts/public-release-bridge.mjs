@@ -41,7 +41,10 @@ export async function validatePublicRelease(manifestBytes,candidateBytes,row,{pr
  ensure(artifact.equals(candidateBytes)&&sha(candidateBytes)===m.artifactSha256,'Candidate bytes do not match the reviewed artifact');
  const reconstructed=releaseContract({releaseId:m.releaseId,identity,document:d,draft,review:r,evidenceHash:sha(row.evidence_json),candidateHash:sha(artifact),actorId:row.release_actor,now:m.preparedAt});
  ensure(JSON.stringify(reconstructed)===JSON.stringify(m),'Release provenance mismatch');
- if(preparePR)ensure(ev.releaseScope==='public-release','This approval is restricted or legacy. A fresh explicit public-publication review is required for a PR branch.');
+ if(preparePR){
+  ensure(ev.releaseScope==='public-release','This approval is restricted or legacy. A fresh explicit public-publication review is required for a PR branch.');
+  ensure(!['editorial-workflow-test','premium-workflow-test'].includes(identity.slug)&&!identity.slug.startsWith('rr-test-'),'Reserved staging test content cannot be pushed or prepared for a public PR');
+ }
  return {manifest:m,identity,scope:ev.releaseScope==='public-release'?'public-release':'restricted'};
 }
 // Invoke the npm JavaScript entry point directly on Windows instead of shell-concatenating arguments.
