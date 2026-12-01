@@ -1,21 +1,21 @@
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,existsSync,mkdtempSync,readdirSync,lstatSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {resolve,join,sep} from 'node:path';
+import {resolve,join,sep,dirname} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {parseDocument} from 'yaml';
 import {inspectDraft} from '../studio/editorial-workspace.mjs';
 import {releaseIdentity,releaseContract,publicCandidate} from '../studio/release-contract.mjs';
 
-const sha=b=>createHash('sha256').update(b).digest('hex');
+export const sha=b=>createHash('sha256').update(b).digest('hex');
 const uuid=s=>typeof s==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(s);
-const ensure=(ok,msg)=>{if(!ok)throw Error(msg)};
+export const ensure=(ok,msg)=>{if(!ok)throw Error(msg)};
 const clean=(s,max)=>typeof s==='string'&&s.trim().length>0&&s.length<=max;
-const bytes=p=>{ensure(lstatSync(p).isFile()&&lstatSync(p).size<=1000000,'Input must be a regular file of at most 1 MB');return readFileSync(p)};
-const git=(cwd,args)=>run('git',args,cwd);
-function run(cmd,args,cwd,{inherit=false,env=process.env,shell=false}={}){
- const r=spawnSync(cmd,args,{cwd,env,shell,encoding:'utf8',stdio:inherit?'inherit':'pipe',maxBuffer:16*1024*1024});
+export const bytes=p=>{ensure(lstatSync(p).isFile()&&lstatSync(p).size<=1000000,'Input must be a regular file of at most 1 MB');return readFileSync(p)};
+export const git=(cwd,args)=>run('git',args,cwd);
+export function run(cmd,args,cwd,{inherit=false,env=process.env}={}){
+ const r=spawnSync(cmd,args,{cwd,env,shell:false,encoding:'utf8',stdio:inherit?'inherit':'pipe',maxBuffer:16*1024*1024});
  ensure(!r.error&&r.status===0,cmd+' operation failed');
  return r.stdout?.trim()??'';
 }
@@ -44,15 +44,31 @@ export async function validatePublicRelease(manifestBytes,candidateBytes,row,{pr
  if(preparePR)ensure(ev.releaseScope==='public-release','This approval is restricted or legacy. A fresh explicit public-publication review is required for a PR branch.');
  return {manifest:m,identity,scope:ev.releaseScope==='public-release'?'public-release':'restricted'};
 }
+// Invoke the npm JavaScript entry point directly on Windows instead of shell-concatenating arguments.
+export function npmRun(name,args,cwd,options={}){
+ if(process.platform!=='win32')return run(name,args,cwd,options);
+ ensure(['npm','npx'].includes(name),'Unexpected package manager');
+ const paths=run('where.exe',[name+'.cmd'],cwd).split(/\r?\n/);
+ const cli=paths.map(p=>join(dirname(p),'node_modules','npm','bin',name+'-cli.js')).find(p=>existsSync(p));
+ ensure(cli,'Cannot locate npm CLI beside Windows shim');
+ return run(process.execPath,[cli,...args],cwd,options);
+}
+export function releaseBranch(identity,artifactHash){
+ ensure(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(identity.slug)&&/^[a-f0-9]{64}$/.test(artifactHash),'Invalid public release identity');
+ return 'rr-release/'+identity.slug+'-'+artifactHash.slice(0,16);
+}
+export function verifyOrigin(root){
+ for(const args of [['remote','get-url','origin'],['remote','get-url','--push','origin']]){
+  ensure(/^https:\/\/github\.com\/MrLluminati\/ruleandratio(?:\.git)?$/i.test(git(root,args)),'Unexpected repository origin');
+ }
+}
 const query=id=>`SELECT c.id AS release_id,c.document_id,c.contract_json,c.contract_sha256,c.generation AS release_generation,c.revision_hash AS release_revision,c.review_id AS release_review,c.requested_by AS release_actor,c.created_at AS release_created,i.content_key AS reserved_key,i.slug AS reserved_slug,i.target AS reserved_target,i.public_path AS reserved_path,d.kind,d.status,d.generation,d.current_review_id,d.current_revision_hash,d.review_plan_hash,d.review_plan_json,v.content,r.id AS review_id,r.document_id AS review_document,r.decision,r.revision_hash AS review_revision,r.review_plan_hash AS review_plan,r.created_at AS review_created,r.evidence_json,a.status AS reviewer_status,a.role AS reviewer_role,b.status AS requester_status,b.role AS requester_role FROM editorial_release_contracts c JOIN editorial_release_identities i ON i.document_id=c.document_id JOIN editorial_documents d ON d.id=c.document_id JOIN editorial_revisions v ON v.document_id=d.id AND v.sha256=d.current_revision_hash JOIN editorial_reviews r ON r.id=d.current_review_id AND r.document_id=d.id JOIN staff_accounts a ON a.id=r.reviewer_id JOIN staff_accounts b ON b.id=c.requested_by WHERE c.id='${id}'`;
-function liveRow(root,id){
+export function liveRow(root,id){
  ensure(uuid(id),'Invalid release ID');
  const config=JSON.parse(readFileSync(join(root,'studio/wrangler.staff.jsonc'),'utf8'));
- ensure(config.name==='rr-staff-staging'&&config.vars?.APP_MODE==='staff'&&config.vars?.APP_ORIGIN==='https://admin-staging.ruleandratio.in'&&config.d1_databases?.length===1&&config.d1_databases[0].binding==='DB'&&config.d1_databases[0].database_name==='rr-staff-staging','Expected staff staging config');
+ ensure(config.name==='rr-staff-staging'&&config.vars?.APP_MODE==='staff'&&config.vars?.APP_ORIGIN==='https://admin-staging.ruleandratio.in'&&config.d1_databases?.length===1&&config.d1_databases[0].binding==='DB'&&config.d1_databases[0].database_name==='rr-staff-staging'&&config.d1_databases[0].database_id==='39ba5a22-af4f-4556-861d-2fc0514794d7','Expected staff staging config');
  const args=['wrangler@4.169.1','d1','execute','DB','--remote','--config','studio/wrangler.staff.jsonc','--json','--command'];
- // Windows .cmd requires a shell. The only interpolated SQL value is a validated UUID.
- const sql=query(id),win=process.platform==='win32';
- const output=run(win?'npx.cmd':'npx',[...args,win?'"'+sql+'"':sql],root,{shell:win});
+ const output=npmRun('npx',[...args,query(id)],root);
  let result;try{result=JSON.parse(output)}catch{throw Error('Could not parse private D1 verification result')}
  ensure(Array.isArray(result)&&result.length===1&&result[0].success===true&&result[0].results?.length===1,'Current release record unavailable');
  return result[0].results[0];
@@ -87,7 +103,7 @@ async function main(){
  const verify=()=>validatePublicRelease(manifestBytes,candidateBytes,liveRow(root,m.releaseId),{preparePR});
  const checked=await verify();
  // Use the configured origin only after verifying it is this project's repository.
- ensure(/^https:\/\/github\.com\/MrLluminati\/ruleandratio(?:\.git)?$/i.test(git(root,['remote','get-url','origin'])),'Unexpected repository origin');
+ verifyOrigin(root);
  git(root,['fetch','origin','main']);
  const base=git(root,['rev-parse','origin/main']);
  const scratch=mkdtempSync(join(tmpdir(),'rr-release-')),work=join(scratch,'work');
@@ -95,8 +111,7 @@ async function main(){
  const env={...process.env,PUBLIC_RR_INDEXING:'false',PUBLIC_RR_SITE_URL:'',RR_TEST_BROWSER:'0'};
  // Do not forward deployment credentials to the isolated build process.
  for(const key of Object.keys(env))if(/CLOUDFLARE|CF_API|GITHUB_TOKEN|GH_TOKEN|RAZORPAY|AUTH0|MEMBER_CLIENT_SECRET/i.test(key))delete env[key];
- const npm=process.platform==='win32'?'npm.cmd':'npm';
- const build=(...args)=>run(npm,args,work,{inherit:true,env,shell:process.platform==='win32'});
+ const build=(...args)=>npmRun('npm',args,work,{inherit:true,env});
  try{
   git(root,['worktree','add','--detach',work,base]);attached=true;
   checkCollision(work,checked.identity);
@@ -114,12 +129,12 @@ async function main(){
   git(root,['fetch','origin','main']);
   ensure(git(root,['rev-parse','origin/main'])===base,'Main changed during validation; rerun from latest base');
   if(preparePR){
-   const branch='rr-release/'+m.releaseId;
+   const branch=releaseBranch(checked.identity,m.artifactSha256);
    git(work,['switch','-c',branch]);
    git(work,['add','--',checked.identity.destination]);
    ensure(git(work,['diff','--cached','--name-only'])===checked.identity.destination,'Unexpected staged files');
    ensure(git(work,['rev-parse',':'+checked.identity.destination])===git(work,['hash-object','--no-filters','--',checked.identity.destination]),'Git filters changed candidate bytes');
-   git(work,['commit','-m','Prepare public release '+m.releaseId]);
+   git(work,['commit','-m','Prepare public release: '+checked.identity.slug]);
    ensure(git(work,['rev-parse','HEAD:'+checked.identity.destination])===git(work,['hash-object','--no-filters','--',checked.identity.destination]),'Committed bytes differ from candidate');
    console.log('Local release branch:',branch,'commit:',git(work,['rev-parse','HEAD']));
    console.log('Not pushed. Revalidate approval and base before any separately authorised push/PR. A preview deployment may be public.');
