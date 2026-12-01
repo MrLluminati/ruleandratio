@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build && pagefind --site dist && node scripts/seo.mjs",
+    "build": "astro build && pagefind --site dist && node scripts/seo.mjs && node scripts/build-public-provenance.mjs",
     "preview": "astro preview",
     "test:publishing": "node scripts/test-publishing.mjs && node scripts/test-studio-browser.mjs",
     "test:studio:browser": "node scripts/test-studio-browser.mjs --run",
@@ -22,7 +22,7 @@
     "editorial:queue": "node scripts/editorial.mjs queue",
     "editorial:template": "node scripts/editorial.mjs template",
     "editorial:prepare": "node scripts/editorial.mjs prepare",
-    "test:editorial": "node --test scripts/test-editorial.mjs scripts/test-editorial-cms.mjs scripts/test-public-release-bridge.mjs scripts/test-public-release-handoff.mjs",
+    "test:editorial": "node --test scripts/test-editorial.mjs scripts/test-editorial-cms.mjs scripts/test-public-release-bridge.mjs scripts/test-public-release-handoff.mjs scripts/test-public-release-provenance.mjs",
     "editorial:cms": "node scripts/editorial-cms.mjs",
     "test:statutes": "node --test scripts/test-statute-versions.mjs",
     "test:studio": "node --test scripts/test-studio.mjs scripts/test-auth-worker.mjs scripts/test-editorial-workspace.mjs scripts/test-member-workspace.mjs scripts/test-billing-sandbox.mjs scripts/test-studio-integration.mjs",
