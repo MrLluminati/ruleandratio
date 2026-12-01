@@ -68,6 +68,11 @@ async function main(){
   const rows=memberD1(root,"SELECT (SELECT COUNT(*) FROM member_premium_release_sync) AS managed_premium,(SELECT COUNT(*) FROM member_premium_release_ingress) AS pending_ingress,(SELECT COUNT(*) FROM member_content_catalog WHERE access_level='premium' AND status='published') AS premium_catalogue");
   console.log(JSON.stringify(rows[0]));return;
  }
+ if(args.length===2&&args[0]==='--withdraw-staging-test'&&args[1]==='--authorize-withdrawal'){
+  const key='rr-'+fixtureDocument;
+  const rows=memberD1(root,`UPDATE member_content_catalog SET status='withdrawn' WHERE content_key=${q(key)} AND access_level='premium' AND status='published' AND EXISTS(SELECT 1 FROM member_premium_release_sync WHERE content_key=${q(key)} AND staging_test=1 AND slug='premium-workflow-test') RETURNING content_key`);
+  console.log(rows.length===1?'Private staging fixture withdrawn from member access.':'No published managed staging fixture to withdraw.');return;
+ }
  const [id,mode,authorization,...extra]=args;
  ensure(uuid(id)&&!extra.length&&(['--check','--check-staging-test'].includes(mode)&&!authorization||mode==='--apply'&&authorization==='--authorize-private-release'||mode==='--apply-staging-test'&&authorization==='--authorize-private-staging-test'),'Usage: node scripts/private-premium-release.mjs <release-id> --check | --apply --authorize-private-release | --check-staging-test | --apply-staging-test --authorize-private-staging-test OR --inventory');
  const stagingTest=mode.endsWith('-staging-test'),verify=()=>validatePremium(liveRow(root,id),{stagingTest});
@@ -81,4 +86,4 @@ async function main(){
  }else console.log(state==='already-synced'?'Exact private release already synced; no changes.':'Private premium release verified; eligible for staging insertion. No changes.');
  console.log('No public repository, deployment, entitlement or billing changes.');
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(()=>{console.error('Private premium release verification or transfer failed. No private content is printed. Inspect current approval, release scope, staging database/configuration and existing catalogue before retrying.');process.exitCode=1});
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(e=>{const safe=['Fresh explicit premium-publication approval required; restricted and public reviews are not accepted','Only private premium release contracts are eligible','Reserved test content requires the dedicated private staging-test mode','Release approval is stale or invalid','Premium copy exceeds the initial private transfer size limit'];console.error('Private premium release failed:',safe.includes(e.message)?e.message:'Verification or transfer failed. Inspect current approval, staging database/configuration and existing catalogue before retrying.');process.exitCode=1});
