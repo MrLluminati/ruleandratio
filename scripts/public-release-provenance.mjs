@@ -37,13 +37,13 @@ async function fetchBytes(url,{token,json=false}={}){
 }
 const json=raw=>JSON.parse(raw.toString('utf8'));
 function gh(root,route){return JSON.parse(run('gh',['api','--hostname','github.com',route],root))}
-async function projectInfo(name,token){
+export async function projectInfo(name,token){
  ensure(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)&&name.length<=63,'Invalid Pages project name');
  ensure(typeof token==='string'&&token.length>0,'Set RR_PAGES_READ_TOKEN locally (Pages Read only)');
  const r=json(await fetchBytes('https://api.cloudflare.com/client/v4/accounts/'+account+'/pages/projects/'+name,{token,json:true}));
  ensure(r.success===true&&r.result,'Pages API verification failed');return r.result;
 }
-async function verifyLive(deployment,commit,path,artifactSha256){
+export async function verifyLive(deployment,commit,path,artifactSha256){
  const proofA=await fetchBytes(deployment.url+proofPath,{json:true}),proofB=await fetchBytes(origin+proofPath,{json:true});
  ensure(proofA.equals(proofB),'Production and immutable deployment provenance differ');
  const pageA=await fetchBytes(deployment.url+path),pageB=await fetchBytes(origin+path);
