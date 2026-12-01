@@ -12,7 +12,7 @@ test('draft source guard',async()=>{
 });
 test('private workflow: assignments, immutable revisions, stale writes, review, reopening and audit',async()=>{
  const sql=new DatabaseSync(':memory:');
- for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
  const actors={};for(const role of ['owner','admin','author','reviewer']){actors[role]={id:role,role,status:'active',kind:'staff'};sql.prepare("INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,?,?,?,?,?)").run(role,'issuer',role,role,'active',1)}
  const call=(p,actor,body,origin=site)=>editorialRoute(new Request(site+p,body?{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)}:{}),DB,actor,1700000000);
@@ -39,19 +39,58 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   for(let i=0;i<plan.length;i++){basic['check-'+i]='yes';basic['check-note-'+i]='Evidence'}
   for(const s of draft.sources){basic['source-'+s.key]='yes';basic['source-note-'+s.key]='Evidence'}
   assert.equal((await call(p+'/review',actors.reviewer,basic)).status,303);assert.equal(doc().status,'approved');
-  assert.equal((await call(p+'/candidate',actors.reviewer,{...version(),publicCopy:'yes'})).status,403);
+  assert.equal((await call(p+'/candidate',actors.reviewer,{...version(),target:'public',publicCopy:'yes'})).status,403);
   assert.equal((await call(p+'/candidate',actors.owner,version())).status,403);
-  const exported=await call(p+'/candidate',actors.owner,{...version(),publicCopy:'yes'});
+  const exported=await call(p+'/candidate',actors.owner,{...version(),target:'public',publicCopy:'yes'});
   assert.equal(exported.status,200);assert.match(exported.headers.get('content-disposition'),/test-note\.md/);
+  const releaseId=exported.headers.get('x-rr-release-id'),manifestHash=exported.headers.get('x-rr-contract-sha256');
+  assert.match(manifestHash,/^[a-f0-9]{64}$/);
+  const manifestResponse=await call(p+'/contract?release='+releaseId,actors.owner);
+  assert.equal(manifestResponse.status,200);assert.equal(manifestResponse.headers.get('x-rr-contract-sha256'),manifestHash);
+  const manifest=await manifestResponse.json();
+  assert.equal(manifest.state,'prepared-not-published');assert.equal(manifest.target,'public');assert.equal(manifest.publicPath,'/education/test-note/');assert.equal(manifest.destination,'src/content/articles/test-note.md');
+  assert.equal(manifest.artifactSha256,exported.headers.get('x-rr-candidate-sha256'));
+  assert.equal(manifest.revisionSha256,doc().current_revision_hash);assert.equal(manifest.reviewId,doc().current_review_id);
+  assert.equal((await call(p+'/contract?release='+releaseId,actors.reviewer)).status,403);
+  assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'premium',premiumCopy:'yes'})).status,409);
+  assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'public',publicCopy:'yes',premiumCopy:'yes'})).status,403);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM editorial_release_contracts').get().n,1);
   const candidate=await exported.text();assert.match(candidate,/draft: false/);assert.match(candidate,/reviewer: Synthetic reviewer/);assert.ok(!candidate.includes('Verified for test'));
   assert.equal((await call(p+'/edit',actors.owner,{...version(),raw:raw+'Edit locked'})).status,403);
   assert.equal((await call(p+'/reopen',actors.owner,{...version(),reason:'Correction'})).status,303);assert.equal(doc().status,'draft');
-  assert.equal((await call(p+'/candidate',actors.owner,{...version(),publicCopy:'yes'})).status,403);
+  assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'public',publicCopy:'yes'})).status,403);
   assert.equal((await call(p+'/submit',actors.author,version())).status,303);
   assert.equal((await call(p+'/review',actors.reviewer,basic)).status,409,'Earlier review form must fail after reopening and resubmission');
   sql.exec("UPDATE staff_accounts SET status='disabled' WHERE id='author'");
   assert.equal((await call(p+'/edit',actors.author,{...version(),raw:raw+'Disabled'})).status,409);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM editorial_reviews').get().n,1);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM publication_requests').get().n,0);
+  // Prepare a separate private-only document and reject a duplicate reserved slug.
+  const originalId=doc().id;
+  for(const [slug,target,expected] of [['test-note','public',409],['private-note','premium',200]]){
+   const draftRaw=raw.replace('slug: test-note','slug: '+slug);
+   const made=await call('/studio/create',actors.owner,{kind:'article',raw:draftRaw,issues:''});
+   assert.equal(made.status,303);
+   const route=made.headers.get('location'),newId=route.split('/').pop();
+   const current=()=>sql.prepare('SELECT * FROM editorial_documents WHERE id=?').get(newId);
+   const v=()=>({hash:current().current_revision_hash,plan:current().review_plan_hash,status:current().status,generation:String(current().generation)});
+   assert.equal((await call(route+'/submit',actors.owner,v())).status,303);
+   const review={...v(),reviewerName:'Synthetic owner',summary:'Verified privately',confirm:'yes',solo:'yes',decision:'approved'};
+   const issues=JSON.parse(current().review_plan_json),draft=await inspectDraft('article',draftRaw);
+   for(let i=0;i<issues.length;i++){review['check-'+i]='yes';review['check-note-'+i]='Evidence'}
+   for(const source of draft.sources){review['source-'+source.key]='yes';review['source-note-'+source.key]='Evidence'}
+   assert.equal((await call(route+'/review',actors.owner,review)).status,303);
+   const prepared=await call(route+'/candidate',actors.owner,{...v(),target,...(target==='public'?{publicCopy:'yes'}:{premiumCopy:'yes'})});
+   assert.equal(prepared.status,expected);
+   if(target==='premium'){
+    const body=await prepared.text(),record=JSON.parse(body);
+    assert.equal(record.target,'premium');assert.equal(record.publicPath,null);assert.equal(record.destination,null);assert.equal(record.artifactSha256,null);assert.doesNotMatch(body,/alert\(1\)|Verified privately|Synthetic source/);
+    assert.equal((await call(route+'/candidate',actors.owner,{...v(),target:'public',publicCopy:'yes'})).status,409);
+    assert.equal((await call(p+'/contract?release='+record.releaseId,actors.owner)).status,404);
+   }
+  }
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM editorial_release_contracts').get().n,2);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM editorial_release_identities').get().n,2);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM publication_requests').get().n,0);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM studio_mutation_guards').get().n,0);
   assert.ok(sql.prepare('SELECT COUNT(*) n FROM audit_events').get().n>=7);
