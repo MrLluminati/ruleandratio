@@ -66,8 +66,11 @@ export function verifyOrigin(root){
  }
 }
 const query=id=>`SELECT c.id AS release_id,c.document_id,c.contract_json,c.contract_sha256,c.generation AS release_generation,c.revision_hash AS release_revision,c.review_id AS release_review,c.requested_by AS release_actor,c.created_at AS release_created,i.content_key AS reserved_key,i.slug AS reserved_slug,i.target AS reserved_target,i.public_path AS reserved_path,d.kind,d.status,d.generation,d.current_review_id,d.current_revision_hash,d.review_plan_hash,d.review_plan_json,v.content,r.id AS review_id,r.document_id AS review_document,r.decision,r.revision_hash AS review_revision,r.review_plan_hash AS review_plan,r.created_at AS review_created,r.evidence_json,a.status AS reviewer_status,a.role AS reviewer_role,b.status AS requester_status,b.role AS requester_role FROM editorial_release_contracts c JOIN editorial_release_identities i ON i.document_id=c.document_id JOIN editorial_documents d ON d.id=c.document_id JOIN editorial_revisions v ON v.document_id=d.id AND v.sha256=d.current_revision_hash JOIN editorial_reviews r ON r.id=d.current_review_id AND r.document_id=d.id JOIN staff_accounts a ON a.id=r.reviewer_id JOIN staff_accounts b ON b.id=c.requested_by WHERE c.id='${id}'`;
+// Windows PowerShell 5.1 may prepend a UTF-8 BOM to local JSON config files.
+// Do not normalize signed manifests, candidate bytes, or stored receipt JSON.
+export function parseLocalConfig(raw){return JSON.parse(raw.replace(/^\uFEFF/,''))}
 export function staffD1(root,sql){
- const config=JSON.parse(readFileSync(join(root,'studio/wrangler.staff.jsonc'),'utf8'));
+ const config=parseLocalConfig(readFileSync(join(root,'studio/wrangler.staff.jsonc'),'utf8'));
  ensure(config.name==='rr-staff-staging'&&config.vars?.APP_MODE==='staff'&&config.vars?.APP_ORIGIN==='https://admin-staging.ruleandratio.in'&&config.d1_databases?.length===1&&config.d1_databases[0].binding==='DB'&&config.d1_databases[0].database_name==='rr-staff-staging'&&config.d1_databases[0].database_id==='39ba5a22-af4f-4556-861d-2fc0514794d7','Expected staff staging config');
  const args=['wrangler@4.169.1','d1','execute','DB','--remote','--config','studio/wrangler.staff.jsonc','--json','--command'];
  const output=npmRun('npx',[...args,sql],root);
