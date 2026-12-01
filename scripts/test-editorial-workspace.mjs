@@ -84,7 +84,7 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   // Prepare a separate private-only document and reject a duplicate reserved slug.
   const originalId=doc().id;
   for(const [slug,target,expected] of [['test-note','public',409],['private-note','premium',200]]){
-   const draftRaw=raw.replace('slug: test-note','slug: '+slug);
+   const draftRaw=raw.replace('slug: test-note','slug: '+slug).replace('title: Synthetic note','title: Separate '+slug);
    const made=await call('/studio/create',actors.owner,{kind:'article',raw:draftRaw,issues:''});
    assert.equal(made.status,303);
    const route=made.headers.get('location'),newId=route.split('/').pop();
@@ -107,7 +107,8 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
     assert.equal((await call(p+'/contract?release='+record.releaseId,actors.owner)).status,404);
    }
   }
-  assert.doesNotMatch(await (await call('/studio/documents',actors.reviewer)).text(),/private-note|Download private manifest/);
+  assert.doesNotMatch(await (await call('/studio/documents',actors.reviewer)).text(),/Separate private-note|Separate test-note|Download private manifest/);
+  assert.match(await (await call('/studio/documents',actors.owner)).text(),/Separate private-note/);
   assert.equal((await call('/studio/documents?q=%3Cscript%3E',actors.owner)).status,200);
   assert.doesNotMatch(await (await call('/studio/documents?q=%3Cscript%3E',actors.owner)).text(),/<script>/);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM editorial_release_contracts').get().n,2);
