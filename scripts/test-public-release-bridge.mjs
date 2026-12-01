@@ -9,8 +9,9 @@ import {releaseIdentity,releaseContract,publicCandidate} from '../studio/release
 import {parseManifest,validatePublicRelease,checkCollision} from './public-release-bridge.mjs';
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const raw='---\ntitle: Synthetic public release\ndescription: Test only\nslug: bridge-fixture\ntype: education\nareas: [constitutional-law]\nauthor: Synthetic author\njurisdiction: TEST ONLY\ndraft: true\nsources:\n  - title: Synthetic source\n    url: https://example.invalid/source\n    kind: primary\n    pinpoint: Test paragraph\n---\nSynthetic content.\n';
-async function fixture(scope='restricted'){
- const draft=await inspectDraft('article',raw),plan=['Primary source'],now=1700000000;
+async function fixture(scope='restricted',slug='bridge-fixture'){
+ const content=raw.replace('slug: bridge-fixture','slug: '+slug);
+ const draft=await inspectDraft('article',content),plan=['Primary source'],now=1700000000;
  const d={id:'test-document',kind:'article',status:'approved',generation:3,current_review_id:'test-review',current_revision_hash:draft.hash,review_plan_hash:sha(JSON.stringify(plan))};
  const review={id:'test-review',document_id:d.id,decision:'approved',revision_hash:draft.hash,review_plan_hash:d.review_plan_hash,created_at:now-60};
  const evidence={reviewerName:'Synthetic reviewer',summary:'Test only',releaseScope:scope,checks:[{label:plan[0],note:'Test evidence'}],sources:draft.sources.map(s=>({key:s.key,note:'Test source evidence'}))};
@@ -18,7 +19,7 @@ async function fixture(scope='restricted'){
  const candidate=Buffer.from(publicCandidate(d,draft,review,evidence,now));
  const manifest=releaseContract({releaseId:'11111111-2222-4333-8444-555555555555',identity,document:d,draft,review,evidenceHash:sha(JSON.stringify(evidence)),candidateHash:sha(candidate),actorId:'test-owner',now});
  const mb=Buffer.from(JSON.stringify(manifest));
- const row={release_id:manifest.releaseId,document_id:d.id,contract_json:mb.toString(),contract_sha256:sha(mb),release_generation:d.generation,release_revision:draft.hash,release_review:review.id,release_actor:'test-owner',release_created:now,reserved_key:identity.contentKey,reserved_slug:identity.slug,reserved_target:'public',reserved_path:identity.publicPath,kind:d.kind,status:d.status,generation:d.generation,current_review_id:review.id,current_revision_hash:draft.hash,review_plan_hash:d.review_plan_hash,review_plan_json:JSON.stringify(plan),content:raw,review_id:review.id,review_document:d.id,decision:'approved',review_revision:draft.hash,review_plan:d.review_plan_hash,review_created:review.created_at,evidence_json:JSON.stringify(evidence),reviewer_status:'active',reviewer_role:'reviewer',requester_status:'active',requester_role:'owner'};
+ const row={release_id:manifest.releaseId,document_id:d.id,contract_json:mb.toString(),contract_sha256:sha(mb),release_generation:d.generation,release_revision:draft.hash,release_review:review.id,release_actor:'test-owner',release_created:now,reserved_key:identity.contentKey,reserved_slug:identity.slug,reserved_target:'public',reserved_path:identity.publicPath,kind:d.kind,status:d.status,generation:d.generation,current_review_id:review.id,current_revision_hash:draft.hash,review_plan_hash:d.review_plan_hash,review_plan_json:JSON.stringify(plan),content,review_id:review.id,review_document:d.id,decision:'approved',review_revision:draft.hash,review_plan:d.review_plan_hash,review_created:review.created_at,evidence_json:JSON.stringify(evidence),reviewer_status:'active',reviewer_role:'reviewer',requester_status:'active',requester_role:'owner'};
  return {mb,candidate,row,identity,now};
 }
 test('bridge validates exact public bytes against current stored approval and blocks restricted PRs',async()=>{
@@ -27,6 +28,10 @@ test('bridge validates exact public bytes against current stored approval and bl
  await assert.rejects(()=>validatePublicRelease(mb,candidate,row,{now,preparePR:true}),/fresh explicit/);
  const approved=await fixture('public-release');
  assert.equal((await validatePublicRelease(approved.mb,approved.candidate,approved.row,{now,preparePR:true})).scope,'public-release');
+ for(const slug of ['editorial-workflow-test','premium-workflow-test','rr-test-fixture']){
+  const reserved=await fixture('public-release',slug);
+  await assert.rejects(()=>validatePublicRelease(reserved.mb,reserved.candidate,reserved.row,{now,preparePR:true}),/Reserved staging test/);
+ }
  const legacy=await fixture(undefined); // default restricted remains fail closed
  await assert.rejects(()=>validatePublicRelease(legacy.mb,legacy.candidate,legacy.row,{now,preparePR:true}));
  await assert.rejects(()=>validatePublicRelease(mb,Buffer.concat([candidate,Buffer.from('changed')]),row,{now}),/Candidate bytes/);
