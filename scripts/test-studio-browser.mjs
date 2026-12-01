@@ -7,6 +7,7 @@ import {createServer} from 'node:https';
 import {DatabaseSync} from 'node:sqlite';
 import {chromium} from 'playwright';
 import {makeWorker} from '../studio/auth-worker.mjs';
+import {editorialRoute} from '../studio/editorial-workspace.mjs';
 
 if(process.env.RR_TEST_BROWSER!=='1'&&!process.argv.includes('--run')){
  console.log('Studio browser tests skipped (opt in with npm run test:studio:browser).');
@@ -28,8 +29,8 @@ try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
   return 'https://127.0.0.1:'+server.address().port;
  };
- for(const name of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0005_member_workspace.sql','0006_billing_sandbox.sql','0007_current_review.sql','0008_member_verified_email.sql','0013_member_profile_details.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+name,import.meta.url),'utf8'));
- const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}}};
+ for(const name of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0005_member_workspace.sql','0006_billing_sandbox.sql','0007_current_review.sql','0008_member_verified_email.sql','0013_member_profile_details.sql','0014_publication_release_contract.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+name,import.meta.url),'utf8'));
+ const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
  sql.prepare('INSERT INTO member_profiles(id,issuer,subject,created_at) VALUES (?,?,?,?)').run('m','synthetic','synthetic',now);
  const createSession=()=>sql.prepare('INSERT INTO member_sessions(token_hash,member_id,created_at,expires_at) VALUES (?,?,?,?)').run(hash,'m',now,now+600);
  const worker=makeWorker({clock:()=>now,diagnostic:()=>{}});
@@ -118,6 +119,46 @@ try{
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM member_sessions').get().n,0);
   assert.equal((await context.request.get(site+'/api/session')).status(),401);
  }
+ // Direct presentation/form test with a synthetic server-loaded owner on a separate loopback origin.
+ // This is not a test of Cloudflare Access itself; authentication is exercised in the Worker tests.
+ const owner={id:'browser-owner',kind:'staff',role:'owner',status:'active'};
+ sql.prepare("INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,?,?,'owner','active',?)").run(owner.id,'synthetic','browser-owner',now);
+ let studio;
+ studio=await listen(async(req,res)=>{
+  try{
+   const chunks=[];for await(const chunk of req)chunks.push(chunk);
+   const request=new Request(new URL(req.url,studio),{method:req.method,headers:req.headers,...(req.method==='POST'?{body:Buffer.concat(chunks)}:{})});
+   const result=await editorialRoute(request,DB,owner,now);
+   res.writeHead(result.status,Object.fromEntries(result.headers)).end(Buffer.from(await result.arrayBuffer()));
+  }catch{res.writeHead(500).end()}
+ });
+ await page.setViewportSize({width:1440,height:850});
+ await page.goto(studio+'/studio');
+ await page.getByRole('navigation',{name:'Studio navigation'}).getByRole('link',{name:'New publication'}).click();
+ await page.getByLabel('Draft Markdown with YAML front matter, or statutory JSON').fill('---\ntitle: Browser editorial note\ndescription: Synthetic browser test\nslug: browser-editorial-note\ntype: education\nareas: [constitutional-law]\nauthor: Test author\njurisdiction: India\ndraft: true\nsources:\n  - title: Primary source\n    url: https://example.invalid/authority\n    kind: primary\n    pinpoint: Section 1\n---\n## Test\n\nSynthetic body.\n');
+ await page.getByRole('button',{name:'Create draft'}).click();
+ await page.getByRole('heading',{name:'Browser editorial note',exact:true,level:1}).waitFor();
+ const docURL=page.url();
+ await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
+ await page.getByRole('button',{name:'Submit for legal review'}).click();
+ await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Legal review'}).click();
+ await page.getByLabel('Actual reviewer name').fill('Synthetic reviewer');
+ assert.equal(await page.getByRole('button',{name:'Record review'}).count(),1);
+ assert.equal(await page.getByRole('button',{name:'Prepare public candidate'}).count(),0);
+ for(const width of [1440,1024,740,390,320]){
+  await page.setViewportSize({width,height:850});
+  for(const url of [studio+'/studio',studio+'/studio/documents',studio+'/studio/create',docURL,docURL+'?view=edit',docURL+'?view=review',docURL+'?view=release',docURL+'?view=history',docURL+'?view=settings']){
+   const response=await page.goto(url);
+   assert.equal(response.status(),200,url);
+   assert.match(response.headers()['cache-control'],/no-store/);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Studio horizontal overflow at '+width+' '+url);
+  }
+ }
+ await page.goto(studio+'/studio/documents');
+ await page.getByLabel('Search titles').fill('Browser editorial');
+ await page.getByLabel('Editorial status').selectOption('in-review');
+ await page.getByRole('button',{name:'Filter',exact:true}).click();
+ await page.getByText('1 matching publication · Page 1',{exact:true}).waitFor();
  await context.close();
  console.log('Studio Chromium tests passed: native same-origin profile/logout POST, OIDC redirect, referrer suppression and session revocation.');
 }finally{

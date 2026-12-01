@@ -26,12 +26,24 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   const p=made.headers.get('location');assert.equal((await call(p,actors.author)).status,404);
   assert.equal((await call(p+'/assign',actors.owner,{...version(),staffId:'author',operation:'grant'})).status,303);
   assert.equal((await call(p+'/assign',actors.owner,{...version(),staffId:'reviewer',operation:'grant'})).status,303);
-  const preview=await (await call(p,actors.author)).text();assert.ok(preview.includes('&lt;script&gt;'));assert.ok(!preview.includes('<script>'));
+  const preview=await (await call(p,actors.author)).text();assert.match(preview,/Publication sections/);assert.doesNotMatch(preview,/name="raw"|Record review|Prepare public candidate/);
+  assert.equal((await call(p+'?view=review',actors.author)).status,404);
+  assert.equal((await call(p+'?view=release',actors.reviewer)).status,404);
+  assert.equal((await call(p+'?view=settings',actors.author)).status,404);
+  assert.match(await (await call(p+'?view=edit',actors.author)).text(),/Save new revision/);
+  assert.match(await (await call('/studio',actors.owner)).text(),/Recent publications/);
+  assert.match(await (await call('/studio/documents?q=Synthetic&kind=article&status=draft',actors.author)).text(),/1 matching publication/);
+  assert.match(await (await call('/studio/documents?q=NoSuchTitle',actors.owner)).text(),/0 matching publications/);
+  assert.equal((await call('/studio/documents?status=unknown',actors.owner)).status,400);
+  assert.equal((await call('/studio/create',actors.author)).status,403);
+  assert.equal((await call('/studio/create',actors.owner)).status,200);assert.ok(preview.includes('&lt;script&gt;'));assert.ok(!preview.includes('<script>'));
   assert.equal((await call(p+'/edit',actors.reviewer,{...version(),raw:raw+'Change'})).status,403);
   const stale=version();assert.equal((await call(p+'/edit',actors.author,{...stale,raw:raw+'Change'})).status,303);
   assert.equal((await call(p+'/edit',actors.author,{...stale,raw:raw+'Other'})).status,409);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM editorial_revisions').get().n,2);
   assert.equal((await call(p+'/submit',actors.author,version())).status,303);
+  assert.match(await (await call(p+'?view=review',actors.reviewer)).text(),/premiumReleaseApproved/);
+  assert.doesNotMatch(await (await call(p+'?view=review',actors.reviewer)).text(),/Prepare private premium manifest/);
   const basic={...version(),reviewerName:'Synthetic reviewer',summary:'Verified for test',confirm:'yes',decision:'approved'};
   assert.equal((await call(p+'/review',actors.author,basic)).status,403);
   assert.equal((await call(p+'/review',actors.reviewer,basic)).status,422);
@@ -55,6 +67,10 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'premium',premiumCopy:'yes'})).status,409);
   assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'public',publicCopy:'yes',premiumCopy:'yes'})).status,403);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM editorial_release_contracts').get().n,1);
+  assert.match(await (await call(p+'?view=release',actors.owner)).text(),/Download private manifest/);
+  assert.match(await (await call(p+'?view=history',actors.owner)).text(),/Current review/);
+  assert.match(await (await call(p+'?view=settings',actors.owner)).text(),/Reopen approved draft/);
+  assert.equal((await call(p+'?view=edit',actors.owner)).status,404);
   const candidate=await exported.text();assert.match(candidate,/draft: false/);assert.match(candidate,/reviewer: Synthetic reviewer/);assert.ok(!candidate.includes('Verified for test'));
   assert.equal((await call(p+'/edit',actors.owner,{...version(),raw:raw+'Edit locked'})).status,403);
   assert.equal((await call(p+'/reopen',actors.owner,{...version(),reason:'Correction'})).status,303);assert.equal(doc().status,'draft');
@@ -68,7 +84,7 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   // Prepare a separate private-only document and reject a duplicate reserved slug.
   const originalId=doc().id;
   for(const [slug,target,expected] of [['test-note','public',409],['private-note','premium',200]]){
-   const draftRaw=raw.replace('slug: test-note','slug: '+slug);
+   const draftRaw=raw.replace('slug: test-note','slug: '+slug).replace('title: Synthetic note','title: Separate '+slug);
    const made=await call('/studio/create',actors.owner,{kind:'article',raw:draftRaw,issues:''});
    assert.equal(made.status,303);
    const route=made.headers.get('location'),newId=route.split('/').pop();
@@ -91,6 +107,10 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
     assert.equal((await call(p+'/contract?release='+record.releaseId,actors.owner)).status,404);
    }
   }
+  assert.doesNotMatch(await (await call('/studio/documents',actors.reviewer)).text(),/Separate private-note|Separate test-note|Download private manifest/);
+  assert.match(await (await call('/studio/documents',actors.owner)).text(),/Separate private-note/);
+  assert.equal((await call('/studio/documents?q=%3Cscript%3E',actors.owner)).status,200);
+  assert.doesNotMatch(await (await call('/studio/documents?q=%3Cscript%3E',actors.owner)).text(),/<script>/);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM editorial_release_contracts').get().n,2);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM editorial_release_identities').get().n,2);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM publication_requests').get().n,0);
