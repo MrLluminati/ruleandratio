@@ -85,7 +85,7 @@ async function mutation(db,actor,guard,params,writes,action,id,revision,now,deta
 }
 const form=(action,body,button)=>'<form method="post" action="'+esc(action)+'">'+body+'<button type="submit">'+esc(button)+'</button></form>';
 const input=(name,label,value='',type='text')=>'<label>'+esc(label)+'<input type="'+esc(type)+'" name="'+esc(name)+'" value="'+esc(value)+'" required></label>';
-const area=(name,label,value='')=>'<label>'+esc(label)+'<textarea name="'+esc(name)+'" rows="5">'+esc(value)+'</textarea></label>';
+const area=(name,label,value='')=>'<label for="field-'+esc(name)+'">'+esc(label)+'</label><textarea id="field-'+esc(name)+'" name="'+esc(name)+'" rows="5">\n'+esc(value)+'</textarea>';
 const hidden=(name,value)=>'<input type="hidden" name="'+esc(name)+'" value="'+esc(value)+'">';
 const verifyBox=(name,label)=>'<label class="check"><input type="checkbox" name="'+esc(name)+'" value="yes"> '+esc(label)+'</label>';
 const path=id=>'/studio/doc/'+id;
