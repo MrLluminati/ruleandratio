@@ -190,6 +190,18 @@ const css=`
 @media(min-width:901px){.authoring-shell .sidebar{padding-top:10px}.authoring-shell.navigation-collapsed .sidebar{padding-top:10px}}
 @media(max-width:690px){.profile-fields{grid-template-columns:1fr;gap:0}.authoring-shell .structured-editor-section .editorial-actionbar small{text-align:left}.authoring-shell .topbar .actions{margin-left:0}}
 
+/* A shared desktop header height prevents independently sized flex rows from drifting. */
+@media(min-width:901px){
+ .authoring-shell{--workspace-header-height:58px}
+ .authoring-shell .topbar,.authoring-shell .settings-heading{height:var(--workspace-header-height);min-height:var(--workspace-header-height);max-height:var(--workspace-header-height);flex-shrink:0}
+ .authoring-shell .topbar{flex-wrap:nowrap;padding-block:8px}
+ .authoring-shell .topbar .context{flex:1 1 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .authoring-shell .topbar .actions{flex:0 0 auto;flex-wrap:nowrap;white-space:nowrap}
+ .authoring-shell .sidebar{padding-top:0}
+ .authoring-shell .sidebar-heading{height:var(--workspace-header-height);min-height:var(--workspace-header-height);flex-shrink:0}
+ .authoring-shell.navigation-collapsed .sidebar{padding-top:0}
+}
+
 `;
 export const sidebarIcon=(name)=>'<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+({left:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/>',right:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16m-7-11 3 3-3 3"/>',home:'<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>',documents:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',add:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M12 8v8m-4-4h8"/>',review:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>',account:'<circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',team:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5v2"/>',chevron:'<path d="m7 10 5 5 5-5"/>'}[name]??'')+'</svg>';
 const sidebarLink=(url,label,active,icon)=>'<a href="'+esc(url)+'"'+(active?' aria-current="page"':'')+' title="'+esc(label)+'" aria-label="'+esc(label)+'">'+sidebarIcon(icon)+'<span class="sidebar-link-label">'+esc(label)+'</span></a>';
