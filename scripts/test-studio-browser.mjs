@@ -139,7 +139,12 @@ try{
  assert.equal(await page.getByLabel('URL slug').inputValue(),'browser-editorial-note');
  await page.getByLabel('Description',{exact:true}).fill('Synthetic browser test');
  await page.getByLabel('Author',{exact:true}).fill('Test author');
+ await page.getByRole('searchbox',{name:'Find legal subjects'}).fill('constitutional');
+ assert.equal(await page.getByLabel('Criminal law',{exact:true}).isVisible(),false);
  await page.getByLabel('Constitutional law',{exact:true}).check();
+ await page.getByRole('searchbox',{name:'Find legal subjects'}).fill('criminal');
+ assert.equal(await page.getByLabel('Constitutional law',{exact:true}).isVisible(),true);
+ await page.getByRole('searchbox',{name:'Find legal subjects'}).fill('');
  await page.getByRole('button',{name:'Markdown',exact:true}).click();
  await page.getByLabel('Article content (Markdown)',{exact:true}).fill('\n## Test\n\nSynthetic body.\n');
  await page.getByLabel('Source 1 title',{exact:true}).fill('Primary source');
@@ -165,6 +170,17 @@ try{
  await selectVisualText();
  await page.getByRole('button',{name:'Bold',exact:true}).click();
  assert.match(await rich.innerHTML(),/<(?:b|strong)>|font-weight:\s*(?:bold|700)/i,'Bold toolbar must visibly apply emphasis before saving');
+ // Synthetic Word-like clipboard content with an event attribute that must not survive.
+ await selectVisualText();
+ await rich.evaluate(box=>{
+  const data=new DataTransfer();
+  data.setData('text/html','<p><b>Synthetic visual body</b></p><p><span style="font-weight:700" onclick="alert(1)">Pasted bold</span> <s>obsolete</s></p><table><thead><tr><th>Provision</th><th>Effect</th></tr></thead><tbody><tr><td>Section 1</td><td>Applies</td></tr></tbody></table>');
+  data.setData('text/plain','Synthetic visual body Pasted bold obsolete Provision Effect Section 1 Applies');
+  box.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+ });
+ assert.match(await rich.innerHTML(),/<(?:b|strong)>Pasted bold|font-weight:\s*(?:bold|700)[^>]*>Pasted bold/i);
+ assert.equal(await rich.locator('table').count(),1);
+ assert.equal(await rich.locator('[onclick]').count(),0);
  for(let i=2;i<=6;i++){
   if(i>2)await page.getByRole('button',{name:'Add source'}).click();
   await page.getByLabel('Source '+i+' title',{exact:true}).fill('Additional authority '+i);
@@ -186,6 +202,9 @@ try{
  assert.match(source,/Updated description/);
  assert.match(source,/Additional authority 6/);
  assert.match(source,/\*\*Synthetic visual body/);
+ assert.match(source,/\*\*Pasted bold\*\*/);
+ assert.match(source,/~~obsolete~~/);
+ assert.match(source,/\| Provision \| Effect \|/);
  assert.doesNotMatch(source,/authority-7/);
  await page.getByRole('link',{name:'Structured article editor',exact:true}).click();
  await page.getByRole('button',{name:'Submit for legal review'}).click();
