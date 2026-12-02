@@ -51,6 +51,13 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   assert.doesNotMatch(await (await call('/studio/accounts',actors.author)).text(),/Test Owner/);
   assert.equal((await call('/studio/accounts',actors.author,{...profile,fullName:'Test Author',designation:'Research associate'})).status,303);
   assert.equal(sql.prepare('SELECT full_name FROM staff_profile_details WHERE staff_id=?').get('author').full_name,'Test Author');
+  // Optional professional fields may be omitted without affecting account access.
+  assert.equal((await call('/studio/accounts',actors.reviewer,{action:'save-profile',fullName:'Test Reviewer'})).status,303);
+  const minimal=sql.prepare('SELECT full_name,designation,biography FROM staff_profile_details WHERE staff_id=?').get('reviewer');
+  assert.equal(minimal.full_name,'Test Reviewer');assert.equal(minimal.designation,'');assert.equal(minimal.biography,'');
+  const minimalHtml=await (await call('/studio/accounts',actors.reviewer)).text();
+  assert.match(minimalHtml,/Test Reviewer/);assert.equal((minimalHtml.match(/href="\/cdn-cgi\/access\/logout"/g)??[]).length,1);
+  assert.equal(sql.prepare('SELECT role FROM staff_accounts WHERE id=?').get('reviewer').role,'reviewer');
   assert.equal((await call('/studio/accounts?view=staff&page=0',actors.owner)).status,400);
   assert.equal((await call('/studio/create',actors.author,{kind:'article',raw})).status,403);
   assert.equal((await call('/studio/create',actors.owner,{kind:'article',raw},'https://other.invalid')).status,403);
