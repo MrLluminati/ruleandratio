@@ -23,7 +23,7 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   const accountOwner=await call('/studio/accounts',{...actors.owner,accessEmail:'self@example.invalid'});
   assert.equal(accountOwner.status,200);assert.match(accountOwner.headers.get('cache-control'),/no-store/);
   const ownerAccountHtml=await accountOwner.text();
-  assert.match(ownerAccountHtml,/My staff account/);assert.match(ownerAccountHtml,/Role and permissions/);assert.match(ownerAccountHtml,/Editorial activity/);assert.match(ownerAccountHtml,/self@example\.invalid/);
+  assert.match(ownerAccountHtml,/My staff account/);assert.match(ownerAccountHtml,/Account information/);assert.match(ownerAccountHtml,/<details class="account-disclosure"><summary>Role and permissions/);assert.match(ownerAccountHtml,/<details class="account-disclosure"><summary>Technical account details/);assert.match(ownerAccountHtml,/Editorial activity/);assert.match(ownerAccountHtml,/self@example\.invalid/);
   const staff=await call('/studio/accounts?view=staff',actors.owner);assert.equal(staff.status,200);
   const staffHtml=await staff.text();assert.match(staffHtml,/4 staff accounts/);assert.doesNotMatch(staffHtml,/self@example\.invalid/);
   assert.match(await (await call('/studio/accounts?view=staff&role=reviewer&status=active',actors.owner)).text(),/1 staff accounts/);
@@ -46,7 +46,7 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   assert.equal(sql.prepare('SELECT designation FROM staff_profile_details WHERE staff_id=?').get('owner').designation,'Editor-in-Chief');
   assert.equal(sql.prepare('SELECT role FROM staff_accounts WHERE id=?').get('owner').role,'owner');
   const updatedProfile=await (await call('/studio/accounts',actors.owner)).text();
-  assert.match(updatedProfile,/Test Owner/);assert.match(updatedProfile,/Editor-in-Chief/);assert.ok(updatedProfile.includes('&lt;script&gt;test&lt;/script&gt;'));
+  assert.match(updatedProfile,/Test Owner/);assert.match(updatedProfile,/Editor-in-Chief/);assert.doesNotMatch(updatedProfile,/<dt>Full name<\/dt>|<dt>Designation<\/dt>/);assert.ok(updatedProfile.includes('&lt;script&gt;test&lt;/script&gt;'));
   assert.match(await (await call('/studio/accounts?view=staff',actors.owner)).text(),/Editor-in-Chief/);
   assert.doesNotMatch(await (await call('/studio/accounts',actors.author)).text(),/Test Owner/);
   assert.equal((await call('/studio/accounts',actors.author,{...profile,fullName:'Test Author',designation:'Research associate'})).status,303);
