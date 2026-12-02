@@ -39,3 +39,17 @@ test('structured edit preserves exact no-op bytes, unrelated metadata and source
  assert.equal(canStructure('article',{...draft,data:{...draft.data,sources:[{...draft.data.sources[0],extra:'preserve me'}]}}),false);
  assert.equal(canStructure('article',{...draft,data:{...draft.data,areas:['unknown']}}),false);
 });
+
+test('dynamic authority rows accept sparse new indices, enforce 100 slots and preserve existing rows',async()=>{
+ const f=form();
+ for(let i=0;i<5;i++)for(const k of ['title','url','kind','pinpoint'])f.delete('authority-'+i+'-'+k);
+ const add=(i)=>{for(const [k,v] of Object.entries({title:'Source '+i,url:'https://example.invalid/'+i,kind:'primary',pinpoint:'Paragraph '+i}))f.set('authority-'+i+'-'+k,v)};
+ for(const i of [0,2,4,6,8,99])add(i);
+ const result=await inspectDraft('article',structuredSource(f,{kind:'article'}));
+ assert.equal(result.sources.length,6);assert.equal(result.sources[5].title,'Source 99');
+ f.set('authority-100-title','Too many');assert.throws(()=>structuredSource(f,{kind:'article'}));f.delete('authority-100-title');
+ f.delete('authority-99-url');assert.throws(()=>structuredSource(f,{kind:'article'}));
+ const draft=await inspectDraft('article',raw),edit=form(draft);
+ for(const k of ['title','url','kind','pinpoint'])edit.delete('authority-0-'+k);
+ assert.throws(()=>structuredSource(edit,{kind:'article',draft,raw}),'Missing existing row must not remove its authority');
+});
