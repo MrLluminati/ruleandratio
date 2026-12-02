@@ -20,19 +20,23 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
  const version=()=>({hash:doc().current_revision_hash,plan:doc().review_plan_hash,status:doc().status,generation:String(doc().generation)});
  try{
   assert.equal((await call('/studio',{kind:'member',id:'m',status:'active'})).status,403);
-  const accountOwner=await call('/studio/accounts',actors.owner);
+  const accountOwner=await call('/studio/accounts',{...actors.owner,accessEmail:'self@example.invalid'});
   assert.equal(accountOwner.status,200);assert.match(accountOwner.headers.get('cache-control'),/no-store/);
   const ownerAccountHtml=await accountOwner.text();
-  assert.match(ownerAccountHtml,/My staff account/);assert.match(ownerAccountHtml,/Staff accounts/);assert.match(ownerAccountHtml,/4 staff accounts/);
+  assert.match(ownerAccountHtml,/My staff account/);assert.match(ownerAccountHtml,/Role and permissions/);assert.match(ownerAccountHtml,/Editorial activity/);assert.match(ownerAccountHtml,/self@example\.invalid/);
+  const staff=await call('/studio/accounts?view=staff',actors.owner);assert.equal(staff.status,200);
+  const staffHtml=await staff.text();assert.match(staffHtml,/4 staff accounts/);assert.doesNotMatch(staffHtml,/self@example\.invalid/);
+  assert.match(await (await call('/studio/accounts?view=staff&role=reviewer&status=active',actors.owner)).text(),/1 staff accounts/);
   assert.match(ownerAccountHtml,/href="\/studio\/accounts" aria-current="page"/);
   for(const role of ['admin','author','reviewer']){
    const ownAccount=await call('/studio/accounts',actors[role]);assert.equal(ownAccount.status,200);
-   const html=await ownAccount.text();assert.match(html,/My staff account/);assert.doesNotMatch(html,/Owner-only directory|class="account-directory"/);
+   const html=await ownAccount.text();assert.match(html,/My staff account/);assert.doesNotMatch(html,/Owner-only directory|class="account-directory"|self@example\.invalid/);
+   assert.equal((await call('/studio/accounts?view=staff',actors[role])).status,403);
   }
   assert.equal((await call('/studio/accounts',{kind:'member',id:'m',status:'active'})).status,403);
   assert.equal((await call('/studio/accounts',{...actors.owner,id:'unknown'})).status,403);
   assert.equal((await call('/studio/accounts',actors.owner,{role:'admin'})).status,405);
-  assert.equal((await call('/studio/accounts?page=0',actors.owner)).status,400);
+  assert.equal((await call('/studio/accounts?view=staff&page=0',actors.owner)).status,400);
   assert.equal((await call('/studio/create',actors.author,{kind:'article',raw})).status,403);
   assert.equal((await call('/studio/create',actors.owner,{kind:'article',raw},'https://other.invalid')).status,403);
   const made=await call('/studio/create',actors.owner,{kind:'article',raw,issues:'Verify savings'});assert.equal(made.status,303);
