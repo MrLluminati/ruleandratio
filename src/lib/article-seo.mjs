@@ -2,7 +2,7 @@
 export const seoTextLimits={title:120,description:320,focusKeyword:120,socialTitle:150,socialDescription:320};
 export function validArticleSeo(value){
  if(value===undefined)return true;
- if(!value||typeof value!=='object'||Array.isArray(value))return false;
+ if(!value||typeof value!=='object'||![Object.prototype,null].includes(Object.getPrototypeOf(value)))return false;
  return Object.entries(value).every(([key,v])=>key==='noindex'?typeof v==='boolean':Object.hasOwn(seoTextLimits,key)&&typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=seoTextLimits[key]&&!/[\u0000-\u001f\u007f]/u.test(v));
 }
 export function resolveArticleSeo(title,description,seo){
