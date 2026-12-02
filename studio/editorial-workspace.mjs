@@ -115,18 +115,33 @@ export async function editorialRoute(req,db,actor,now){
    if(req.method!=='GET')problem('Method not allowed',405);
    const self=await first(db,"SELECT id,role,status,created_at FROM staff_accounts WHERE id=? AND role=? AND status='active'",actor.id,actor.role);
    if(!self)problem('Access denied',403);
+   const owner=canStaff(actor,'staff:manage'),view=url.searchParams.get('view')??'profile';
+   if(!['profile','staff'].includes(view))problem('Unknown account section',404);
+   if(view==='staff'&&!owner)problem('Access denied',403);
    const fact=(label,value)=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>';
-   let directory='';
-   if(canStaff(actor,'staff:manage')){
-    const pageRaw=url.searchParams.get('page')??'1';
-    if(!/^[1-9][0-9]{0,5}$/.test(pageRaw))problem('Invalid page');
+   const metric=(label,value)=>'<div><strong>'+esc(value)+'</strong><span>'+esc(label)+'</span></div>';
+   const tabs='<nav class="tabs" aria-label="Account sections"><a href="/studio/accounts"'+(view==='profile'?' aria-current="page"':'')+'>My account</a>'+(owner?'<a href="/studio/accounts?view=staff"'+(view==='staff'?' aria-current="page"':'')+'>Staff accounts</a>':'')+'</nav>';
+   if(view==='staff'){
+    const pageRaw=url.searchParams.get('page')??'1',role=url.searchParams.get('role')??'all',status=url.searchParams.get('status')??'all';
+    if(!/^[1-9][0-9]{0,5}$/.test(pageRaw)||!['all','owner','admin','author','reviewer'].includes(role)||!['all','active','disabled'].includes(status))problem('Invalid staff filter');
     const page=Number(pageRaw),limit=30;
-    const total=Number((await first(db,'SELECT COUNT(*) AS n FROM staff_accounts'))?.n??0);
-    const rows=await all(db,'SELECT id,role,status,created_at FROM staff_accounts ORDER BY created_at DESC,id LIMIT ? OFFSET ?',limit,(page-1)*limit);
-    const cells=rows.map(r=>'<tr><td>'+esc(r.id)+(r.id===self.id?' (you)':'')+'</td><td>'+esc(r.role)+'</td><td><span class="status">'+esc(r.status)+'</span></td><td>'+esc(date(r.created_at))+'</td></tr>').join('');
-    directory='<section><h2>Staff accounts</h2><p class="muted">Owner-only directory of provisioned staff accounts. Account access changes remain in the existing identity-provisioning workflow; this view is read-only.</p><div class="actions"><span class="muted">'+esc(total)+' staff accounts · Page '+esc(page)+'</span>'+(page>1?link('/studio/accounts?page='+(page-1),'Previous','button secondary'):'')+(page*limit<total?link('/studio/accounts?page='+(page+1),'Next','button secondary'):'')+'</div><div class="account-directory"><table><thead><tr><th scope="col">Staff ID</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Created (UTC)</th></tr></thead><tbody>'+cells+'</tbody></table></div></section>';
+    const totals=await first(db,"SELECT COUNT(*) AS n,SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active,SUM(CASE WHEN status='disabled' THEN 1 ELSE 0 END) AS disabled FROM staff_accounts");
+    const where="(?='all' OR role=?) AND (?='all' OR status=?)",params=[role,role,status,status];
+    const total=Number((await first(db,'SELECT COUNT(*) AS n FROM staff_accounts WHERE '+where,...params))?.n??0);
+    const rows=await all(db,'SELECT id,role,status,created_at FROM staff_accounts WHERE '+where+' ORDER BY created_at DESC,id LIMIT ? OFFSET ?',...params,limit,(page-1)*limit);
+    const cells=rows.map(r=>'<tr><td>'+esc(r.id)+(r.id===self.id?' (you)':'')+'</td><td>'+esc(r.role)+'</td><td><span class="status '+esc(r.status)+'">'+esc(r.status)+'</span></td><td>'+esc(date(r.created_at))+'</td></tr>').join('')||'<tr><td colspan="4">No matching staff accounts.</td></tr>';
+    const options=(values,selected)=>values.map(v=>'<option value="'+esc(v)+'"'+(v===selected?' selected':'')+'>'+esc(v==='all'?'All':v.charAt(0).toUpperCase()+v.slice(1))+'</option>').join('');
+    const filters='<form class="filters" method="get" action="/studio/accounts">'+hidden('view','staff')+'<label>Role<select name="role">'+options(['all','owner','admin','author','reviewer'],role)+'</select></label><label>Status<select name="status">'+options(['all','active','disabled'],status)+'</select></label><button type="submit">Filter</button></form>';
+    const pageLink=n=>'/studio/accounts?'+new URLSearchParams({view:'staff',role,status,page:String(n)});
+    const directory='<section><h2>Staff accounts</h2><p class="muted">Owner-only directory. Access changes remain in the identity-provisioning workflow; this view is read-only.</p><div class="account-summary">'+metric('Total staff',totals.n)+metric('Active',totals.active??0)+metric('Disabled',totals.disabled??0)+'</div>'+filters+'<div class="actions"><span class="muted">'+esc(total)+' staff accounts · Page '+esc(page)+'</span>'+(page>1?link(pageLink(page-1),'Previous','button secondary'):'')+(page*limit<total?link(pageLink(page+1),'Next','button secondary'):'')+'</div><div class="account-directory"><table><thead><tr><th scope="col">Staff ID</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Created (UTC)</th></tr></thead><tbody>'+cells+'</tbody></table></div></section>';
+    return layout('Accounts',tabs+directory,200,{actor,active:'staff-accounts',breadcrumb:'Accounts / Staff accounts'});
    }
-   return layout('Accounts','<section><h2>My staff account</h2><dl class="account-facts">'+fact('Staff ID',self.id)+fact('Role',self.role)+fact('Status',self.status)+fact('Created (UTC)',date(self.created_at))+'</dl><p class="muted">Staff identity is verified through the configured access provider. Member identities and subscriptions are separate from this workspace.</p>'+link('/cdn-cgi/access/logout','Sign out','button secondary')+'</section>'+directory,200,{actor,active:'accounts',breadcrumb:'Account settings'});
+   const counts=await first(db,'SELECT (SELECT COUNT(*) FROM editorial_revisions WHERE author_id=?) AS revisions,(SELECT COUNT(*) FROM editorial_reviews WHERE reviewer_id=?) AS reviews,(SELECT COUNT(DISTINCT document_id) FROM editorial_assignments WHERE staff_id=?) AS assigned',actor.id,actor.id,actor.id);
+   const privileges=[['Create publications',canStaff(actor,'document:create')?'Allowed':'Not allowed'],['Edit and review',boss(actor)?'Workspace-wide, subject to document state':self.role==='author'?'Edit assigned drafts only':'Review assigned documents only'],['Prepare releases',boss(actor)?'Approved revisions only':'Not allowed'],['Manage staff access',owner?'Owner authority; provisioning outside this page':'Not allowed'],['Member support',canStaff(actor,'member:support')?'Policy permits; management UI not connected':'Not allowed']];
+   const permissions='<section><h2>Role and permissions</h2><div class="account-permissions">'+privileges.map(([label,value])=>'<div><strong>'+esc(label)+'</strong><small>'+esc(value)+'</small></div>').join('')+'</div></section>';
+   const profile='<section><h2>My staff account</h2><dl class="account-facts">'+fact('Sign-in email',actor.accessEmail??'Not available in this session')+fact('Role',self.role)+fact('Account status',self.status)+fact('Created (UTC)',date(self.created_at))+fact('Authentication','Cloudflare Access')+fact('Staff ID',self.id)+'</dl><p class="muted">The sign-in email is taken from the authenticated access token, not stored or used to link accounts. Member identities and subscriptions are separate.</p>'+link('/cdn-cgi/access/logout','Sign out','button secondary')+'</section>';
+   const activity='<section><h2>Editorial activity</h2><div class="account-summary">'+metric('Saved revisions',counts.revisions)+metric('Completed reviews',counts.reviews)+metric('Assigned publications',counts.assigned)+'</div><p class="muted">Counts reflect records in this private editorial workspace.</p></section>';
+   return layout('Accounts',tabs+profile+permissions+activity,200,{actor,active:'accounts',breadcrumb:'Accounts / My account'});
   }
   if(url.pathname==='/studio'||url.pathname==='/studio/documents'){
    if(req.method!=='GET')problem('Method not allowed',405);
