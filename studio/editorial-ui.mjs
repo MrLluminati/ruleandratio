@@ -202,6 +202,23 @@ const css=`
  .authoring-shell.navigation-collapsed .sidebar{padding-top:0}
 }
 
+/* Personal account: readable identity, less duplicate information. */
+.account-profile-header{display:flex;align-items:center;gap:14px;padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid #dce3e9}
+.account-avatar{display:grid;place-items:center;flex:0 0 52px;width:52px;height:52px;border-radius:50%;background:#eaf0f5;color:#173b5c;font-size:20px;font-weight:650}
+.account-profile-identity{min-width:0;flex:1}
+.account-profile-identity h2{margin:0;font-size:23px}
+.account-profile-identity p{margin:4px 0 0;color:#52677a}
+.account-profile-header .status.active{background:#e5f2eb;color:#236044}
+.account-profile h3{margin:0 0 8px}
+.account-profile label small{font-weight:400}
+.account-additional{padding-block:4px}
+.account-disclosure{padding:12px 0}
+.account-disclosure+.account-disclosure{border-top:1px solid #dce3e9}
+.account-disclosure>summary{cursor:pointer;font-weight:650;color:#173b5c;padding:4px 0}
+.account-disclosure[open]>summary{margin-bottom:12px}
+.account-disclosure .account-facts{padding-top:4px}
+@media(max-width:690px){.account-profile-header{gap:10px}.account-avatar{width:42px;height:42px;flex-basis:42px;font-size:17px}.account-profile-identity h2{font-size:19px}}
+
 `;
 export const sidebarIcon=(name)=>'<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+({left:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/>',right:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16m-7-11 3 3-3 3"/>',home:'<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>',documents:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',add:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M12 8v8m-4-4h8"/>',review:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>',account:'<circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',team:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5v2"/>',chevron:'<path d="m7 10 5 5 5-5"/>'}[name]??'')+'</svg>';
 const sidebarLink=(url,label,active,icon)=>'<a href="'+esc(url)+'"'+(active?' aria-current="page"':'')+' title="'+esc(label)+'" aria-label="'+esc(label)+'">'+sidebarIcon(icon)+'<span class="sidebar-link-label">'+esc(label)+'</span></a>';
