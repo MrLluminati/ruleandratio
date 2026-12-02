@@ -5,6 +5,7 @@ import {areas} from './data/areas';
 import {types,slugPattern} from './data/publication';
 import {digestPeriod} from './lib/digests.mjs';
 import {newsKinds} from './lib/news.mjs';
+import {validArticleSeo,seoTextLimits} from './lib/article-seo.mjs';
 
 const nonempty=z.string().trim().min(1);
 const url=z.string().url().refine(value=>/^https?:\/\//i.test(value),'Only HTTP(S) source links are allowed');
@@ -33,10 +34,18 @@ const news=z.object({
  digest:z.object({frequency:z.enum(['daily','weekly']),start:date,end:date,reportSlugs:z.array(z.string().regex(slugPattern)).min(1)}).optional(),
  corrections:z.array(z.object({date,summary:nonempty})).default([]),
 });
+const seo=z.object({
+ title:z.string().max(seoTextLimits.title).optional(),
+ description:z.string().max(seoTextLimits.description).optional(),
+ focusKeyword:z.string().max(seoTextLimits.focusKeyword).optional(),
+ socialTitle:z.string().max(seoTextLimits.socialTitle).optional(),
+ socialDescription:z.string().max(seoTextLimits.socialDescription).optional(),
+ noindex:z.boolean().optional(),
+}).strict().refine(validArticleSeo,'Invalid SEO metadata');
 const articles=defineCollection({
  loader:glob({base:'./src/content/articles',pattern:'**/*.md'}),
  schema:z.object({
- title:nonempty,description:nonempty,
+ title:nonempty,description:nonempty,seo:seo.optional(),
  slug:z.string().regex(slugPattern).optional(),
  type:z.enum(types),
  areas:z.array(nonempty.refine(v=>areas.some(a=>a.slug===v),'Unknown area of law')).min(1),
