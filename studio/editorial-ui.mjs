@@ -137,12 +137,42 @@ const css=`
 .account-directory .status{text-transform:capitalize}
 @media(max-width:690px){.authoring-shell .editorial-actionbar .actions{margin-left:0}.authoring-shell .editorial-actionbar small{flex-basis:100%}.account-facts{grid-template-columns:1fr}.authoring-shell .sidebar-heading .brand{font-size:19px}}
 
+/* Native disclosure navigation works without scripts. */
+.sidebar-group{min-width:0}
+.sidebar-group>summary{display:flex;align-items:center;gap:10px;min-height:42px;padding:10px 12px;border-radius:5px;color:#e7edf2;cursor:pointer;list-style:none}
+.sidebar-group>summary::-webkit-details-marker{display:none}
+.sidebar-group>summary:hover{background:#26445f}
+.sidebar-group>summary>svg{flex:none;width:18px;height:18px}
+.sidebar-chevron{margin-left:auto;display:flex}
+.sidebar-chevron svg{width:14px;height:14px}
+.sidebar-group[open] .sidebar-chevron{transform:rotate(180deg)}
+.sidebar-group:has(a[aria-current=page])>summary{font-weight:650;color:white}
+.sidebar-children{display:grid;gap:3px;padding-left:9px;margin:3px 0 4px 20px;border-left:1px solid #38536a}
+.sidebar .sidebar-children a{font-size:12px;padding:7px 8px;min-height:35px}
+.sidebar .sidebar-children a svg{width:15px;height:15px}
+.authoring-shell.navigation-collapsed .sidebar-group>summary{justify-content:center;padding:8px 4px}
+.authoring-shell.navigation-collapsed .sidebar-chevron{display:none}
+.authoring-shell.navigation-collapsed .sidebar-children{margin:3px 0;padding:0;border:0}
+.authoring-shell.navigation-collapsed .sidebar-children a{justify-content:center;padding:7px 4px}
+.account-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 14px}
+.account-summary>div{background:#f6f8fa;border:1px solid #dce3e9;border-radius:5px;padding:12px;min-width:0}
+.account-summary strong{display:block;font-size:23px;color:#173b5c}
+.account-summary span{font-size:12px;color:#52677a}
+.account-permissions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.account-permissions>div{border-bottom:1px solid #e2e8ee;padding:8px 0}
+.account-permissions strong{display:block;font-size:13px}
+.account-permissions small{display:block}
+.account-directory .status.active{background:#e5f2eb;color:#236044}
+.account-directory .status.disabled{background:#f0e9e7;color:#754f48}
+@media(max-width:690px){.sidebar-group>summary{min-height:35px;padding:7px 9px;font-size:12px}.sidebar-children{margin-left:7px}.account-summary{grid-template-columns:1fr}.account-permissions{grid-template-columns:1fr}}
+
 `;
-export const sidebarIcon=(name)=>'<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+({left:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/>',right:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16m-7-11 3 3-3 3"/>',home:'<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>',documents:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',add:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M12 8v8m-4-4h8"/>',review:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>',account:'<circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>'}[name]??'')+'</svg>';
+export const sidebarIcon=(name)=>'<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+({left:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/>',right:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16m-7-11 3 3-3 3"/>',home:'<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>',documents:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',add:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M12 8v8m-4-4h8"/>',review:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>',account:'<circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',team:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5v2"/>',chevron:'<path d="m7 10 5 5 5-5"/>'}[name]??'')+'</svg>';
 const sidebarLink=(url,label,active,icon)=>'<a href="'+esc(url)+'"'+(active?' aria-current="page"':'')+' title="'+esc(label)+'" aria-label="'+esc(label)+'">'+sidebarIcon(icon)+'<span class="sidebar-link-label">'+esc(label)+'</span></a>';
+const sidebarGroup=(label,icon,open,children)=>'<details class="sidebar-group"'+(open?' open':'')+'><summary aria-label="'+esc(label)+'" title="'+esc(label)+'">'+sidebarIcon(icon)+'<span class="sidebar-link-label">'+esc(label)+'</span><span class="sidebar-chevron">'+sidebarIcon('chevron')+'</span></summary><div class="sidebar-children">'+children+'</div></details>';
 export function studioLayout(title,body,status=200,{actor,active='documents',breadcrumb='Editorial workspace',client=null}={}){
  const admin=actor?.role==='owner'||actor?.role==='admin';
- const nav=sidebarLink('/studio','Dashboard',active==='dashboard','home')+sidebarLink('/studio/documents','Publications',active==='documents','documents')+(admin?sidebarLink('/studio/create','New publication',active==='create','add'):'')+sidebarLink('/studio/documents?status=in-review','Review queue',active==='reviews','review')+(actor?sidebarLink('/studio/accounts','Accounts',active==='accounts','account'):'');
+ const nav=sidebarLink('/studio','Dashboard',active==='dashboard','home')+sidebarGroup('Publications','documents',['documents','create','reviews'].includes(active),sidebarLink('/studio/documents','All publications',active==='documents','documents')+(admin?sidebarLink('/studio/create','New publication',active==='create','add'):'')+sidebarLink('/studio/documents?status=in-review','Review queue',active==='reviews','review'))+(actor?sidebarGroup('Accounts','account',active==='accounts'||active==='staff-accounts',sidebarLink('/studio/accounts','My account',active==='accounts','account')+(actor.role==='owner'?sidebarLink('/studio/accounts?view=staff','Staff accounts',active==='staff-accounts','team'):'')):'');
  const nonce=client?crypto.randomUUID().replaceAll('-',''):null;
  const script=client?'<script nonce="'+nonce+'">('+client+')();</script>':'';
  const navigationControl=client?'<button type="button" class="sidebar-toggle navigation-toggle" hidden data-toggle-navigation aria-controls="studio-sidebar" aria-expanded="true" aria-label="Hide navigation" title="Hide navigation">'+sidebarIcon('left')+'</button>':'';
