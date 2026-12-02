@@ -198,6 +198,15 @@ try{
  assert.equal(await page.locator('#publication-settings .references-panel').count(),0);
  assert.equal(await page.locator('[data-seo-preview-title]').innerText(),'Browser editorial note | Rule & Ratio');
  assert.equal(await page.locator('[data-seo-preview-description]').innerText(),'Synthetic browser test');
+ await page.getByLabel('SEO title (optional)',{exact:true}).fill('Search optimized headline');
+ await page.getByLabel('Meta description (optional)',{exact:true}).fill('Search metadata summary');
+ await page.getByLabel('Focus keyword (optional)',{exact:true}).fill('headline');
+ await page.getByLabel('Social title (optional)',{exact:true}).fill('Social headline');
+ await page.getByLabel('Exclude from search engine indexing',{exact:true}).check();
+ assert.equal(await page.locator('[data-seo-preview-title]').innerText(),'Search optimized headline | Rule & Ratio');
+ assert.equal(await page.locator('[data-seo-preview-description]').innerText(),'Search metadata summary');
+ assert.equal(await page.locator('[data-social-title]').innerText(),'Social headline');
+ assert.match(await page.locator('[data-seo-analysis]').innerText(),/exclusion requested/);
  await page.getByRole('button',{name:'Hide settings',exact:true}).click();
  assert.equal(await page.locator('.seo-panel').isVisible(),true);
  assert.equal(await page.locator('.references-panel').isVisible(),false);
@@ -253,6 +262,9 @@ try{
  await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
  assert.equal(sql.prepare("SELECT current_revision_hash FROM editorial_documents WHERE title='Browser editorial note'").get().current_revision_hash,originalRevision);
  await page.getByRole('tab',{name:'SEO',exact:true}).click();
+ assert.equal(await page.getByLabel('SEO title (optional)',{exact:true}).inputValue(),'Search optimized headline');
+ assert.equal(await page.getByLabel('Meta description (optional)',{exact:true}).inputValue(),'Search metadata summary');
+ assert.equal(await page.getByLabel('Exclude from search engine indexing',{exact:true}).isChecked(),true);
  await page.getByLabel('Description',{exact:true}).fill('Updated description');
  await page.getByRole('tab',{name:'References',exact:true}).click();
  const rich=page.getByRole('textbox',{name:'Visual article content'});

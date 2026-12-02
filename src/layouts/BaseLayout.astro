@@ -2,18 +2,21 @@
 import '../styles/global.css';
 import Masthead from '../components/Masthead.astro';
 import { indexing, siteOrigin, absolute } from '../lib/site.mjs';
+import {resolveArticleSeo} from '../lib/article-seo.mjs';
 interface Props {
  title:string; description:string; eligible?:boolean; searchType?:string; searchSubjects?:string[];
  breadcrumbs?:{name:string;path:string}[];
+ seo?:{title?:string;description?:string;socialTitle?:string;socialDescription?:string;noindex?:boolean};
  article?:{type:'Article'|'NewsArticle';author:string;authorType:'Person'|'Organization';published:string;modified?:string;feed?:boolean};
 }
-const {title,description,eligible=false,searchType,searchSubjects=[],breadcrumbs=[],article}=Astro.props;
-const pageTitle=title==='Home'?'Rule & Ratio | Indian Law, Judgments & Research':title+' | Rule & Ratio';
-const indexable=indexing&&eligible;
-const canonical=title==='Page not found'||title==='Search'?undefined:absolute(Astro.url.pathname);
+const {title,description,eligible=false,searchType,searchSubjects=[],breadcrumbs=[],article,seo}=Astro.props;
+const metadata=resolveArticleSeo(title,description,article?seo:undefined);
+const pageTitle=!article&&title==='Home'?'Rule & Ratio | Indian Law, Judgments & Research':metadata.pageTitle;
+const indexable=indexing&&eligible&&!metadata.noindex;
+const canonical=!article&&(title==='Page not found'||title==='Search')?undefined:absolute(Astro.url.pathname);
 const jsonLd:Record<string,unknown>[]=[];
 if(indexable&&canonical){
- if(title==='Home')jsonLd.push({'@context':'https://schema.org','@type':'WebSite',name:'Rule & Ratio',url:siteOrigin,inLanguage:'en-IN'});
+ if(!article&&title==='Home')jsonLd.push({'@context':'https://schema.org','@type':'WebSite',name:'Rule & Ratio',url:siteOrigin,inLanguage:'en-IN'});
  if(breadcrumbs.length>1)jsonLd.push({'@context':'https://schema.org','@type':'BreadcrumbList',itemListElement:breadcrumbs.map((item,i)=>({'@type':'ListItem',position:i+1,name:item.name,item:absolute(item.path)}))});
  if(article)jsonLd.push({'@context':'https://schema.org','@type':article.type,headline:title,description,mainEntityOfPage:canonical,url:canonical,inLanguage:'en-IN',author:{'@type':article.authorType,name:article.author},publisher:{'@type':'Organization',name:'Rule & Ratio',url:siteOrigin},datePublished:article.published,...(article.modified?{dateModified:article.modified}:{})});
 }
@@ -25,21 +28,21 @@ const safeJson=(v:unknown)=>JSON.stringify(v).replace(/</g,'\\u003c');
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>{pageTitle}</title>
-<meta name="description" content={description} />
+<meta name="description" content={metadata.metaDescription} />
 <meta name="robots" content={indexable?'index, follow, max-image-preview:large':'noindex, follow'} />
 {canonical&&<link rel="canonical" href={canonical}/>}
 <meta property="og:site_name" content="Rule &amp; Ratio"/>
 <meta property="og:locale" content="en_IN"/>
-<meta property="og:title" content={pageTitle}/>
-<meta property="og:description" content={description}/>
+<meta property="og:title" content={article?metadata.socialTitle:pageTitle}/>
+<meta property="og:description" content={metadata.socialDescription}/>
 <meta property="og:type" content={article?'article':'website'}/>
 {canonical&&<meta property="og:url" content={canonical}/>}
 <meta name="twitter:card" content="summary"/>
-<meta name="twitter:title" content={pageTitle}/>
-<meta name="twitter:description" content={description}/>
+<meta name="twitter:title" content={article?metadata.socialTitle:pageTitle}/>
+<meta name="twitter:description" content={metadata.socialDescription}/>
 {article&&<meta property="article:published_time" content={article.published}/>}
 {article?.modified&&<meta property="article:modified_time" content={article.modified}/>}
-{article?.feed&&<meta name="rr:feed" content="article"/>}
+{article?.feed&&!metadata.noindex&&<meta name="rr:feed" content="article"/>}
 {indexing&&<link rel="alternate" type="application/rss+xml" title="Rule &amp; Ratio" href={absolute('/rss.xml')}/>}
 {jsonLd.map(data=><script type="application/ld+json" set:html={safeJson(data)}/>)}
 <meta name="theme-color" content="#ffffff" />

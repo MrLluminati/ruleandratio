@@ -5,6 +5,8 @@ import {canStructure,structuredSource,structuredFields,subjects} from '../studio
 import {visualBody,authoringClient} from '../studio/visual-authoring.mjs';
 import {studioLayout} from '../studio/editorial-ui.mjs';
 import {inspectDraft} from '../studio/editorial-workspace.mjs';
+import {publicCandidate} from '../studio/release-contract.mjs';
+import {parseDocument} from 'yaml';
 const raw='---\r\ntitle: Test article\r\ndescription: Test description\r\nslug: stable-note\r\ntype: research\r\nauthor: Test author\r\njurisdiction: India\r\nareas: [general, constitutional-law]\r\nstatuteRefs:\r\n  - act: constitution-of-india\r\n    provision: article-14\r\nsources:\r\n  - title: Constitution\r\n    url: https://example.invalid/constitution\r\n    kind: primary\r\n    pinpoint: Article 14\r\ndraft: true\r\n---\r\n\r\n## Test body\r\n\r\nReviewed text.\r\n';
 function form(draft=null){
  const d=draft?.data??{},f=new URLSearchParams({mode:'structured',title:d.title??'New article',description:d.description??'Description',slug:d.slug??'new-article',type:d.type??'education',author:d.author??'Test author',authorType:d.authorType??'Person',jurisdiction:d.jurisdiction??'India',body:draft?.body??'New body'});
@@ -70,4 +72,29 @@ test('visual editor is limited to safely supported content and trusted nonce scr
  const html=await response.text(),nonce=html.match(/<script nonce="([a-f0-9]+)">/)?.[1];
  assert.ok(nonce);assert.ok(response.headers.get('content-security-policy').includes("script-src 'nonce-"+nonce+"'"));
  assert.doesNotMatch(studioLayout('Other','Content').headers.get('content-security-policy'),/script-src/);
+});
+
+test('SEO overrides are revision-bound, optional, validated and removable',async()=>{
+ const draft=await inspectDraft('article',raw),f=form(draft);
+ const values={title:'Search title',description:'Search summary',focusKeyword:'constitutional law',socialTitle:'Social headline',socialDescription:'Social summary'};
+ for(const [k,v] of Object.entries(values))f.set('seo-'+k,v);
+ f.set('seo-noindex','yes');
+ const edited=structuredSource(f,{kind:'article',draft,raw}),next=await inspectDraft('article',edited);
+ assert.deepEqual(next.data.seo,{...values,noindex:true});
+ assert.equal(next.data.title,draft.data.title);assert.equal(next.data.description,draft.data.description);
+ assert.notEqual(next.hash,draft.hash);
+ const candidate=publicCandidate({kind:'article'},next,{created_at:1700000000},{reviewerName:'Synthetic reviewer'},1700000000);
+ const published=parseDocument(candidate.split('---\n')[1]).toJS();
+ assert.deepEqual(published.seo,next.data.seo);assert.equal(published.draft,false);
+ const same=form(next);for(const [k,v] of Object.entries(values))same.set('seo-'+k,v);same.set('seo-noindex','yes');
+ assert.equal(structuredSource(same,{kind:'article',draft:next,raw:edited}),edited);
+ for(const [key,value] of [['seo-title','x'.repeat(121)],['seo-description','x'.repeat(321)],['seo-noindex','false'],['seo-canonical','https://evil.invalid/']]){
+  const bad=new URLSearchParams(same);bad.set(key,value);assert.throws(()=>structuredSource(bad,{kind:'article',draft:next,raw:edited}));
+ }
+ const partial=new URLSearchParams(same);partial.delete('seo-title');assert.throws(()=>structuredSource(partial,{kind:'article',draft:next,raw:edited}));
+ for(const k of Object.keys(values))same.set('seo-'+k,'');same.delete('seo-noindex');
+ const cleared=await inspectDraft('article',structuredSource(same,{kind:'article',draft:next,raw:edited}));assert.equal(cleared.data.seo,undefined);
+ for(const invalid of ['seo: {noindex: "true"}','seo: {canonical: "https://evil.invalid/"}','seo: {title: ""}']){
+  await assert.rejects(()=>inspectDraft('article',raw.replace('draft: true',invalid+'\r\ndraft: true')));
+ }
 });
