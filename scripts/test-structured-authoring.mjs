@@ -71,3 +71,25 @@ test('visual editor is limited to safely supported content and trusted nonce scr
  assert.ok(nonce);assert.ok(response.headers.get('content-security-policy').includes("script-src 'nonce-"+nonce+"'"));
  assert.doesNotMatch(studioLayout('Other','Content').headers.get('content-security-policy'),/script-src/);
 });
+
+test('SEO overrides are revision-bound, optional, validated and removable',async()=>{
+ const draft=await inspectDraft('article',raw),f=form(draft);
+ const values={title:'Search title',description:'Search summary',focusKeyword:'constitutional law',socialTitle:'Social headline',socialDescription:'Social summary'};
+ for(const [k,v] of Object.entries(values))f.set('seo-'+k,v);
+ f.set('seo-noindex','yes');
+ const edited=structuredSource(f,{kind:'article',draft,raw}),next=await inspectDraft('article',edited);
+ assert.deepEqual(next.data.seo,{...values,noindex:true});
+ assert.equal(next.data.title,draft.data.title);assert.equal(next.data.description,draft.data.description);
+ assert.notEqual(next.hash,draft.hash);
+ const same=form(next);for(const [k,v] of Object.entries(values))same.set('seo-'+k,v);same.set('seo-noindex','yes');
+ assert.equal(structuredSource(same,{kind:'article',draft:next,raw:edited}),edited);
+ for(const [key,value] of [['seo-title','x'.repeat(121)],['seo-description','x'.repeat(321)],['seo-noindex','false'],['seo-canonical','https://evil.invalid/']]){
+  const bad=new URLSearchParams(same);bad.set(key,value);assert.throws(()=>structuredSource(bad,{kind:'article',draft:next,raw:edited}));
+ }
+ const partial=new URLSearchParams(same);partial.delete('seo-title');assert.throws(()=>structuredSource(partial,{kind:'article',draft:next,raw:edited}));
+ for(const k of Object.keys(values))same.set('seo-'+k,'');same.delete('seo-noindex');
+ const cleared=await inspectDraft('article',structuredSource(same,{kind:'article',draft:next,raw:edited}));assert.equal(cleared.data.seo,undefined);
+ for(const invalid of ['seo: {noindex: "true"}','seo: {canonical: "https://evil.invalid/"}','seo: {title: ""}']){
+  await assert.rejects(()=>inspectDraft('article',raw.replace('draft: true',invalid+'\r\ndraft: true')));
+ }
+});
