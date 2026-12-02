@@ -11,12 +11,12 @@ interface Props {
 }
 const {title,description,eligible=false,searchType,searchSubjects=[],breadcrumbs=[],article,seo}=Astro.props;
 const metadata=resolveArticleSeo(title,description,article?seo:undefined);
-const pageTitle=title==='Home'?'Rule & Ratio | Indian Law, Judgments & Research':metadata.pageTitle;
+const pageTitle=!article&&title==='Home'?'Rule & Ratio | Indian Law, Judgments & Research':metadata.pageTitle;
 const indexable=indexing&&eligible&&!metadata.noindex;
-const canonical=title==='Page not found'||title==='Search'?undefined:absolute(Astro.url.pathname);
+const canonical=!article&&(title==='Page not found'||title==='Search')?undefined:absolute(Astro.url.pathname);
 const jsonLd:Record<string,unknown>[]=[];
 if(indexable&&canonical){
- if(title==='Home')jsonLd.push({'@context':'https://schema.org','@type':'WebSite',name:'Rule & Ratio',url:siteOrigin,inLanguage:'en-IN'});
+ if(!article&&title==='Home')jsonLd.push({'@context':'https://schema.org','@type':'WebSite',name:'Rule & Ratio',url:siteOrigin,inLanguage:'en-IN'});
  if(breadcrumbs.length>1)jsonLd.push({'@context':'https://schema.org','@type':'BreadcrumbList',itemListElement:breadcrumbs.map((item,i)=>({'@type':'ListItem',position:i+1,name:item.name,item:absolute(item.path)}))});
  if(article)jsonLd.push({'@context':'https://schema.org','@type':article.type,headline:title,description,mainEntityOfPage:canonical,url:canonical,inLanguage:'en-IN',author:{'@type':article.authorType,name:article.author},publisher:{'@type':'Organization',name:'Rule & Ratio',url:siteOrigin},datePublished:article.published,...(article.modified?{dateModified:article.modified}:{})});
 }
