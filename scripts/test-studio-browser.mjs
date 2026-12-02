@@ -137,6 +137,21 @@ try{
  await page.getByRole('navigation',{name:'Studio navigation'}).getByRole('link',{name:'New publication'}).click();
  await page.getByLabel('Publication title').fill('Browser editorial note');
  assert.equal(await page.getByLabel('URL slug').inputValue(),'browser-editorial-note');
+ // Both sidebars collapse independently; hidden fields still participate in form validation.
+ const writingWidth=()=>page.locator('.writing-column').evaluate(el=>el.getBoundingClientRect().width);
+ const initialWidth=await writingWidth();
+ await page.getByRole('button',{name:'Hide navigation',exact:true}).click();
+ assert.equal(await page.locator('#studio-sidebar').isVisible(),false);
+ assert.ok(await writingWidth()>initialWidth);
+ const navHiddenWidth=await writingWidth();
+ await page.getByRole('button',{name:'Hide settings',exact:true}).click();
+ assert.equal(await page.locator('#publication-settings').isVisible(),false);
+ assert.ok(await writingWidth()>navHiddenWidth);
+ await page.getByRole('button',{name:'Show navigation',exact:true}).click();
+ assert.equal(await page.locator('#publication-settings').isVisible(),false);
+ await page.getByRole('button',{name:'Create draft'}).click();
+ assert.equal(await page.locator('#publication-settings').isVisible(),true,'Required metadata must reopen the settings panel');
+ assert.equal(await page.getByLabel('Publication title').inputValue(),'Browser editorial note');
  await page.getByLabel('Description',{exact:true}).fill('Synthetic browser test');
  await page.getByLabel('Author',{exact:true}).fill('Test author');
  await page.getByRole('searchbox',{name:'Find legal subjects'}).fill('constitutional');
@@ -155,6 +170,16 @@ try{
  const docURL=page.url();
  await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
  assert.match(page.url(),/view=edit/);
+ assert.equal(await page.locator('.authoring').count(),1);
+ assert.equal(await page.getByRole('heading',{name:'Publication details',exact:true}).count(),0,'Structured edit must not duplicate read-only metadata');
+ const widths=await page.locator('.authoring').evaluate(el=>({writing:el.querySelector('.writing-column').getBoundingClientRect().width,settings:el.querySelector('.settings-column').getBoundingClientRect().width,writingTop:el.querySelector('.writing-column').getBoundingClientRect().top,settingsTop:el.querySelector('.settings-column').getBoundingClientRect().top}));
+ assert.ok(widths.writing>=widths.settings*2,'Desktop writing area should occupy most of the editor');
+ assert.equal(widths.writingTop,widths.settingsTop,'Desktop settings must sit alongside the writing area');
+ const savedTitle=await page.getByLabel('Publication title').inputValue();
+ await page.getByRole('button',{name:'Hide settings',exact:true}).click();
+ await page.getByRole('button',{name:'Show settings',exact:true}).click();
+ assert.equal(await page.getByLabel('Publication title').inputValue(),savedTitle);
+
  assert.equal(await page.locator('textarea[name="body"]').count(),1,'Expected structured editor after creation; heading: '+await page.locator('h1').innerText());
  const originalRevision=sql.prepare("SELECT current_revision_hash FROM editorial_documents WHERE title='Browser editorial note'").get().current_revision_hash;
  assert.equal(await page.getByLabel('Article content (Markdown)',{exact:true}).inputValue(),'\n## Test\n\nSynthetic body.\n');
