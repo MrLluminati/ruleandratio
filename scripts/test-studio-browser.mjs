@@ -135,11 +135,33 @@ try{
  await page.setViewportSize({width:1440,height:850});
  await page.goto(studio+'/studio');
  await page.getByRole('navigation',{name:'Studio navigation'}).getByRole('link',{name:'New publication'}).click();
- await page.getByLabel('Draft Markdown with YAML front matter, or statutory JSON').fill('---\ntitle: Browser editorial note\ndescription: Synthetic browser test\nslug: browser-editorial-note\ntype: education\nareas: [constitutional-law]\nauthor: Test author\njurisdiction: India\ndraft: true\nsources:\n  - title: Primary source\n    url: https://example.invalid/authority\n    kind: primary\n    pinpoint: Section 1\n---\n## Test\n\nSynthetic body.\n');
+ await page.getByLabel('Publication title').fill('Browser editorial note');
+ await page.getByLabel('URL slug').fill('browser-editorial-note');
+ await page.getByLabel('Description',{exact:true}).fill('Synthetic browser test');
+ await page.getByLabel('Author',{exact:true}).fill('Test author');
+ await page.getByLabel('Constitutional law',{exact:true}).check();
+ await page.getByLabel('Article content (Markdown)',{exact:true}).fill('\n## Test\n\nSynthetic body.\n');
+ await page.getByLabel('Source 1 title',{exact:true}).fill('Primary source');
+ await page.getByLabel('Source 1 URL',{exact:true}).fill('https://example.invalid/authority');
+ await page.getByLabel('Source 1 pinpoint',{exact:true}).fill('Section 1');
  await page.getByRole('button',{name:'Create draft'}).click();
  await page.getByRole('heading',{name:'Browser editorial note',exact:true,level:1}).waitFor();
  const docURL=page.url();
  await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
+ assert.match(page.url(),/view=edit/);
+ assert.equal(await page.locator('textarea[name="body"]').count(),1,'Expected structured editor after creation; heading: '+await page.locator('h1').innerText());
+ const originalRevision=sql.prepare("SELECT current_revision_hash FROM editorial_documents WHERE title='Browser editorial note'").get().current_revision_hash;
+ assert.equal(await page.getByLabel('Article content (Markdown)',{exact:true}).inputValue(),'\n## Test\n\nSynthetic body.\n');
+ await page.getByRole('button',{name:'Save new revision'}).click();
+ await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
+ assert.equal(sql.prepare("SELECT current_revision_hash FROM editorial_documents WHERE title='Browser editorial note'").get().current_revision_hash,originalRevision);
+ await page.getByLabel('Description',{exact:true}).fill('Updated description');
+ await page.getByRole('button',{name:'Save new revision'}).click();
+ await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
+ assert.notEqual(sql.prepare("SELECT current_revision_hash FROM editorial_documents WHERE title='Browser editorial note'").get().current_revision_hash,originalRevision);
+ await page.getByRole('link',{name:'Advanced source editor',exact:true}).click();
+ assert.match(await page.getByLabel('Draft source',{exact:true}).inputValue(),/Updated description/);
+ await page.getByRole('link',{name:'Structured article editor',exact:true}).click();
  await page.getByRole('button',{name:'Submit for legal review'}).click();
  await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Legal review'}).click();
  await page.getByLabel('Actual reviewer name').fill('Synthetic reviewer');
@@ -147,7 +169,7 @@ try{
  assert.equal(await page.getByRole('button',{name:'Prepare public candidate'}).count(),0);
  for(const width of [1440,1024,740,390,320]){
   await page.setViewportSize({width,height:850});
-  for(const url of [studio+'/studio',studio+'/studio/documents',studio+'/studio/create',docURL,docURL+'?view=edit',docURL+'?view=review',docURL+'?view=release',docURL+'?view=history',docURL+'?view=settings']){
+  for(const url of [studio+'/studio',studio+'/studio/documents',studio+'/studio/create',studio+'/studio/create?mode=source',docURL,docURL+'?view=edit',docURL+'?view=review',docURL+'?view=release',docURL+'?view=history',docURL+'?view=settings']){
    const response=await page.goto(url);
    assert.equal(response.status(),200,url);
    assert.match(response.headers()['cache-control'],/no-store/);

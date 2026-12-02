@@ -1,0 +1,41 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {canStructure,structuredSource,structuredFields,subjects} from '../studio/structured-authoring.mjs';
+import {inspectDraft} from '../studio/editorial-workspace.mjs';
+const raw='---\r\ntitle: Test article\r\ndescription: Test description\r\nslug: stable-note\r\ntype: research\r\nauthor: Test author\r\njurisdiction: India\r\nareas: [general, constitutional-law]\r\nstatuteRefs:\r\n  - act: constitution-of-india\r\n    provision: article-14\r\nsources:\r\n  - title: Constitution\r\n    url: https://example.invalid/constitution\r\n    kind: primary\r\n    pinpoint: Article 14\r\ndraft: true\r\n---\r\n\r\n## Test body\r\n\r\nReviewed text.\r\n';
+function form(draft=null){
+ const d=draft?.data??{},f=new URLSearchParams({mode:'structured',title:d.title??'New article',description:d.description??'Description',slug:d.slug??'new-article',type:d.type??'education',author:d.author??'Test author',authorType:d.authorType??'Person',jurisdiction:d.jurisdiction??'India',body:draft?.body??'New body'});
+ if(!draft)f.set('kind','article');
+ for(const a of d.areas??['general'])f.set('subject-'+a,'yes');
+ for(let i=0;i<Math.min(100,(d.sources?.length??0)+5);i++){const s=d.sources?.[i]??{};for(const k of ['title','url','kind','pinpoint'])f.set('authority-'+i+'-'+k,s[k]??(k==='kind'?'primary':''))}
+ return f;
+}
+test('structured taxonomy matches the public legal subject registry',()=>{
+ const text=readFileSync(new URL('../src/data/areas.ts',import.meta.url),'utf8'),keys=[...text.matchAll(/slug:'([^']+)',title:'([^']+)'/g)].map(m=>[m[1],m[2]]);
+ assert.deepEqual(Object.entries(subjects),keys);
+});
+test('structured create builds draft-only Markdown and validates source rows',async()=>{
+ const f=form();
+ f.set('authority-0-title','Primary source');f.set('authority-0-url','https://example.invalid/law');f.set('authority-0-pinpoint','Section 1');
+ const draft=await inspectDraft('article',structuredSource(f,{kind:'article'}));
+ assert.equal(draft.data.draft,true);assert.equal(draft.data.authorType,'Person');assert.equal(draft.sources.length,1);assert.equal(draft.sources[0].pinpoint,'Section 1');
+ for(const [key,value] of [['draft','false'],['reviewer','Fake'],['raw','fake'],['subject-invented','yes'],['authority-0-url','javascript:alert(1)'],['authority-0-url','https://user:secret@example.invalid'],['authority-0-title',''],['slug','../escape'],['type','judgment']]){
+  const bad=new URLSearchParams(f);bad.set(key,value);assert.throws(()=>structuredSource(bad,{kind:'article'}));
+ }
+ assert.throws(()=>structuredSource(f,{kind:'judgment'}));
+ assert.match(structuredFields(),/name="subject-constitutional-law"/);
+});
+test('structured edit preserves exact no-op bytes, unrelated metadata and source order',async()=>{
+ const draft=await inspectDraft('article',raw),f=form(draft);
+ f.set('body',draft.body.replace(/\r\n/g,'\n'));
+ assert.equal(structuredSource(f,{kind:'article',draft,raw}),raw);
+ f.set('title','Updated title');
+ const next=await inspectDraft('article',structuredSource(f,{kind:'article',draft,raw}));
+ assert.equal(next.data.title,'Updated title');assert.equal(next.data.slug,draft.data.slug);assert.deepEqual(next.data.statuteRefs,draft.data.statuteRefs);assert.deepEqual(next.data.sources,draft.data.sources);assert.deepEqual(next.data.areas,draft.data.areas);assert.equal(next.body,draft.body);assert.notEqual(next.hash,draft.hash);
+ f.set('authority-0-remove','yes');assert.equal((await inspectDraft('article',structuredSource(f,{kind:'article',draft,raw}))).sources.length,0);
+ f.set('slug','different');assert.throws(()=>structuredSource(f,{kind:'article',draft,raw}));
+ assert.equal(canStructure('judgment',draft),false);assert.equal(canStructure('statute',draft),false);
+ assert.equal(canStructure('article',{...draft,data:{...draft.data,sources:[{...draft.data.sources[0],extra:'preserve me'}]}}),false);
+ assert.equal(canStructure('article',{...draft,data:{...draft.data,areas:['unknown']}}),false);
+});

@@ -2,6 +2,7 @@ import {parseDocument} from 'yaml';
 import MarkdownIt from 'markdown-it';
 import {canStaff} from './permissions.mjs';
 import {releaseIdentity,releaseContract,publicCandidate} from './release-contract.mjs';
+import {canStructure,structuredFields,structuredSource} from './structured-authoring.mjs';
 import {studioLayout as layout,esc,statusNames,kindNames,state,date,shortHash,link,documentRows,documentTabs} from './editorial-ui.mjs';
 
 const md=new MarkdownIt({html:false,linkify:false}).disable('image');
@@ -84,7 +85,7 @@ async function mutation(db,actor,guard,params,writes,action,id,revision,now,deta
 }
 const form=(action,body,button)=>'<form method="post" action="'+esc(action)+'">'+body+'<button type="submit">'+esc(button)+'</button></form>';
 const input=(name,label,value='',type='text')=>'<label>'+esc(label)+'<input type="'+esc(type)+'" name="'+esc(name)+'" value="'+esc(value)+'" required></label>';
-const area=(name,label,value='')=>'<label>'+esc(label)+'<textarea name="'+esc(name)+'" rows="5">'+esc(value)+'</textarea></label>';
+const area=(name,label,value='')=>'<label for="field-'+esc(name)+'">'+esc(label)+'</label><textarea id="field-'+esc(name)+'" name="'+esc(name)+'" rows="5">\n'+esc(value)+'</textarea>';
 const hidden=(name,value)=>'<input type="hidden" name="'+esc(name)+'" value="'+esc(value)+'">';
 const verifyBox=(name,label)=>'<label class="check"><input type="checkbox" name="'+esc(name)+'" value="yes"> '+esc(label)+'</label>';
 const path=id=>'/studio/doc/'+id;
@@ -129,11 +130,19 @@ export async function editorialRoute(req,db,actor,now){
   }
   if(url.pathname==='/studio/create'&&req.method==='GET'){
    if(!canStaff(actor,'document:create'))problem('Access denied',403);
-   return layout('New publication','<p class="muted">Create a private draft. No content is distributed by saving.</p><section><h2>Draft source</h2>'+form('/studio/create','<label>Document kind<select name="kind"><option value="article">Article</option><option value="judgment">Judgment</option><option value="statute">Bare act</option><option value="news">Legal news</option></select></label>'+area('raw','Draft Markdown with YAML front matter, or statutory JSON')+area('issues','Additional verification issues, one per line'),'Create draft')+'</section>',200,{actor,active:'create'});
+   const mode=url.searchParams.get('mode')??'structured';
+   if(!['structured','source'].includes(mode))problem('Unknown authoring mode');
+   if(mode==='source'){
+   return layout('New publication','<p class="muted">Create a private draft. No content is distributed by saving.</p><p>'+link('/studio/create','Use structured article editor')+'</p><section><h2>Draft source</h2>'+form('/studio/create','<label>Document kind<select name="kind"><option value="article">Article</option><option value="judgment">Judgment</option><option value="statute">Bare act</option><option value="news">Legal news</option></select></label>'+area('raw','Draft Markdown with YAML front matter, or statutory JSON')+area('issues','Additional verification issues, one per line'),'Create draft')+'</section>',200,{actor,active:'create'});
+   }
+   return layout('New publication','<p class="muted">Create a private article or research draft. Saving never publishes it.</p><p>'+link('/studio/create?mode=source','Advanced source editor — judgments, legal news and bare acts')+'</p><section>'+form('/studio/create',structuredFields()+area('issues','Additional verification issues, one per line'),'Create draft')+'</section>',200,{actor,active:'create'});
+
   }
   if(url.pathname==='/studio/create'&&req.method==='POST'){
    if(!canStaff(actor,'document:create'))problem('Access denied',403);
-   const f=await readForm(req),kind=f.get('kind'),raw=f.get('raw'),draft=await inspectDraft(kind,raw),p=await planFor(kind,f.get('issues')??''),id=uuid();
+   const f=await readForm(req),kind=f.get('kind');
+   if(f.has('mode')&&f.get('mode')!=='structured')problem('Unknown authoring mode');
+   const raw=f.get('mode')==='structured'?structuredSource(f,{kind}):f.get('raw'),draft=await inspectDraft(kind,raw),p=await planFor(kind,f.get('issues')??''),id=uuid();
    await mutation(db,actor,"? IN ('owner','admin')",[actor.role],[
     statement(db,'INSERT INTO editorial_documents(id,kind,current_revision_hash,created_at,updated_at,title,review_plan_json,review_plan_hash,last_editor_id) VALUES (?,?,?,?,?,?,?,?,?)',id,kind,draft.hash,now,now,draft.data.title,JSON.stringify(p.plan),p.hash,actor.id),
     statement(db,'INSERT INTO editorial_revisions(document_id,sha256,content,author_id,created_at) VALUES (?,?,?,?,?)',id,draft.hash,raw,actor.id,now)
@@ -162,7 +171,11 @@ export async function editorialRoute(req,db,actor,now){
    const allowed=['overview',...(editable?['edit']:[]),...(reviewable?['review']:[]),...(boss(actor)?['release']:[]),'history',...(boss(actor)?['settings']:[])];
    const view=url.searchParams.get('view')??'overview';
    if(!allowed.includes(view))problem('Publication section unavailable',404);
-   const editor=editable?'<section><h2>Edit saved draft</h2>'+form(path(id)+'/edit',versionFields+area('raw','Draft source',d.content),'Save new revision')+(d.status==='draft'?form(path(id)+'/submit',versionFields,'Submit for legal review'):'')+'</section>':'';
+   const structured=canStructure(d.kind,draft),editMode=url.searchParams.get('mode')??(structured?'structured':'source');
+   if(view==='edit'&&(!['structured','source'].includes(editMode)||editMode==='structured'&&!structured))problem('Authoring mode unavailable',404);
+   const editLink=structured?'<p>'+link(path(id)+'?view=edit&mode='+(editMode==='structured'?'source':'structured'),editMode==='structured'?'Advanced source editor':'Structured article editor')+'</p>':'<p class="muted">This document requires specialised source metadata. Use the advanced source editor.</p>';
+   const editor=editable?'<section><h2>Edit saved draft</h2>'+editLink+form(path(id)+'/edit',versionFields+(editMode==='structured'?structuredFields(draft):area('raw','Draft source',d.content)),'Save new revision')+(d.status==='draft'?'<div class="warning">Save any changes before submitting the saved revision for legal review.</div>'+form(path(id)+'/submit',versionFields,'Submit for legal review'):'')+'</section>':'';
+
    const reviewer=reviewable?'<section><h2>Legal review</h2><p>Review the exact saved version. Approval is not publication.</p>'+form(path(id)+'/review',versionFields+input('reviewerName','Actual reviewer name')+area('summary','Review summary')+'<h3>Verification checklist</h3>'+plan.map((s,i)=>'<div class="review-item">'+verifyBox('check-'+i,s)+area('check-note-'+i,'Evidence and resolution')+'</div>').join('')+'<h3>Source verification</h3>'+draft.sources.map(s=>'<div class="review-item">'+verifyBox('source-'+s.key,'Verified: '+s.title)+area('source-note-'+s.key,'Verification evidence')+'</div>').join('')+verifyBox('solo','Owner self-review acknowledgement (if you authored this revision)')+verifyBox('confirm','I personally completed this legal review')+verifyBox('publicReleaseApproved','I expressly approve this exact revision for public publication')+verifyBox('premiumReleaseApproved','I expressly approve this exact revision for entitled premium members only (select neither for restricted review)')+'<label>Decision<select name="decision"><option value="blocked">Return for corrections</option><option value="approved">Approve exact revision</option></select></label>','Record review')+'</section>':'';
    const reviewRows=await all(db,'SELECT id,decision,revision_hash,created_at,evidence_json FROM editorial_reviews WHERE document_id=? ORDER BY created_at DESC,id LIMIT 10',id);
    const history='<section><h2>Review history</h2>'+ (reviewRows.map(r=>{const ev=JSON.parse(r.evidence_json);return '<div class="row"><strong>'+esc(r.decision)+'</strong> · <small>'+esc(date(r.created_at))+' UTC · '+esc(ev.releaseScope??'restricted (legacy)')+(r.id===d.current_review_id?' · Current review':'')+'</small><p>'+esc(ev.summary)+'</p>'+shortHash(r.revision_hash)+'</div>'}).join('')||'<p>No reviews.</p>')+'</section>';
@@ -192,7 +205,8 @@ export async function editorialRoute(req,db,actor,now){
   const guard=docGuard(d,actor,action==='review'?'review':'edit');
   if(action==='edit'){
    if(!editable)problem('Access denied',403);
-   const raw=f.get('raw'),next=await inspectDraft(d.kind,raw);
+   if(f.has('mode')&&f.get('mode')!=='structured')problem('Unknown authoring mode');
+   const raw=f.get('mode')==='structured'?structuredSource(f,{kind:d.kind,draft,raw:d.content}):f.get('raw'),next=await inspectDraft(d.kind,raw);
    if(next.data.slug!==draft.data.slug)problem('Stable slug cannot be changed');
    if(next.hash===draft.hash)return go(path(id));
    await mutation(db,actor,guard.sql,guard.args,[
