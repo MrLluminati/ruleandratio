@@ -40,3 +40,15 @@ export function analyzeSeo({title='',description='',keyword='',slug='',text='',h
  const scored=checks.filter(c=>c.status!=='info'),passed=scored.filter(c=>c.status==='pass').length;
  return {checks,passed,total:scored.length,score:scored.length?Math.round(100*passed/scored.length):0,linkedPaths:[...linkedPaths]};
 }
+
+export function suggestSeoLinks(catalogue,{areas=[],keyword='',currentPath='',linkedPaths=[]}={}){
+ if(catalogue?.schema!=='rr.seo-catalogue.v1'||!Array.isArray(catalogue.articles)||catalogue.articles.length>1000)throw Error('Invalid public catalogue');
+ const phrase=keyword.trim().toLowerCase(),seen=new Set([currentPath,...linkedPaths]),results=[];
+ for(const a of catalogue.articles){
+  if(!a||typeof a.path!=='string'||!/^\/(?:news|judgments|bare-acts|procedures|research|education|institutions)\/[a-z0-9]+(?:-[a-z0-9]+)*\/$/.test(a.path)||a.path.length>160||typeof a.title!=='string'||!a.title.trim()||a.title.length>300||!Array.isArray(a.areas)||a.areas.length>50||!a.areas.every(v=>typeof v==='string'))continue;
+  if(seen.has(a.path))continue;seen.add(a.path);
+  const shared=a.areas.filter(v=>v!=='general'&&areas.includes(v)).length,match=Boolean(phrase)&&a.title.toLowerCase().includes(phrase);
+  if(shared||match)results.push({path:a.path,title:a.title,score:shared*2+Number(match)*3,reason:match?'Matching focus phrase':'Shared legal subject'});
+ }
+ return results.sort((a,b)=>b.score-a.score||a.title.localeCompare(b.title)).slice(0,5);
+}
