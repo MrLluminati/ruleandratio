@@ -150,8 +150,10 @@ try{
  assert.equal(await page.getByRole('cell').filter({hasText:'Editor-in-Chief'}).count(),1);
  await navigationMenu.locator('summary[aria-label="Publications"]').click();
  await navigationMenu.getByRole('link',{name:'New publication'}).click();
- const headerAlignment=await page.evaluate(()=>{const a=document.querySelector('.topbar').getBoundingClientRect(),b=document.querySelector('.settings-heading').getBoundingClientRect();return Math.abs(a.bottom-b.bottom)});
- assert.ok(headerAlignment<=2,'Workspace and settings header baselines align');
+ await page.locator('[data-settings-heading]').waitFor({state:'visible'});
+ await page.evaluate(()=>window.scrollTo(0,0));
+ const headerAlignment=await page.evaluate(()=>{const a=document.querySelector('.topbar').getBoundingClientRect(),b=document.querySelector('.settings-heading').getBoundingClientRect(),l=document.querySelector('.sidebar-heading').getBoundingClientRect();return {workspace:a.bottom,settings:b.bottom,navigation:l.bottom,scroll:window.scrollY}});
+ assert.ok(Math.abs(headerAlignment.workspace-headerAlignment.settings)<=2&&Math.abs(headerAlignment.workspace-headerAlignment.navigation)<=2,'Workspace and sidebar header baselines align: '+JSON.stringify(headerAlignment));
  await page.getByLabel('Publication title').fill('Browser editorial note');
  assert.equal(await page.getByLabel('URL slug').inputValue(),'browser-editorial-note');
  // Both sidebars collapse independently; hidden fields still participate in form validation.
