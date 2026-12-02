@@ -80,7 +80,7 @@ export function makeWorker({keyset=keys,fetchToken=nativeTokenFetch,clock=nowSec
     const claims=await verifyStaffToken(req.headers.get('cf-access-jwt-assertion'),issuer,env.ACCESS_AUDIENCE,keyset(issuer+'/cdn-cgi/access/certs'));
     if(!claims)return unauthorized();
     const row=await first(db,'SELECT id,role,status FROM staff_accounts WHERE issuer=? AND subject=?',issuer,claims.sub);
-    const actor=row&&{...row,kind:'staff'};
+    const actor=row&&{...row,kind:'staff',accessEmail:validEmail(claims.email)?claims.email:undefined};
     if(!canStaff(actor,'studio:read'))return forbidden();
     if(env.STUDIO_ENABLED==='true'&&(u.pathname==='/studio'||u.pathname.startsWith('/studio/')))return editorialRoute(req,db,actor,now);
     if(req.method!=='GET')return response('Method not allowed',405,{allow:'GET'});

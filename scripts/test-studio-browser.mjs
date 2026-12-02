@@ -134,10 +134,15 @@ try{
  });
  await page.setViewportSize({width:1440,height:850});
  await page.goto(studio+'/studio');
- await page.getByRole('navigation',{name:'Studio navigation'}).getByRole('link',{name:'Accounts',exact:true}).click();
+ const navigationMenu=page.getByRole('navigation',{name:'Studio navigation'});
+ await navigationMenu.locator('summary[aria-label="Accounts"]').click();
+ await navigationMenu.getByRole('link',{name:'My account',exact:true}).click();
  await page.getByRole('heading',{name:'My staff account'}).waitFor();
+ await page.getByRole('heading',{name:'Role and permissions'}).waitFor();
+ await navigationMenu.getByRole('link',{name:'Staff accounts',exact:true}).click();
  await page.getByRole('heading',{name:'Staff accounts',exact:true}).waitFor();
- await page.getByRole('navigation',{name:'Studio navigation'}).getByRole('link',{name:'New publication'}).click();
+ await navigationMenu.locator('summary[aria-label="Publications"]').click();
+ await navigationMenu.getByRole('link',{name:'New publication'}).click();
  await page.getByLabel('Publication title').fill('Browser editorial note');
  assert.equal(await page.getByLabel('URL slug').inputValue(),'browser-editorial-note');
  // Both sidebars collapse independently; hidden fields still participate in form validation.
@@ -148,7 +153,10 @@ try{
  assert.equal(await page.locator('.shell').evaluate(el=>el.classList.contains('navigation-collapsed')),true);
  assert.equal(await page.getByRole('navigation',{name:'Studio navigation'}).getByRole('link',{name:'Dashboard'}).isVisible(),true);
  assert.equal(await page.locator('#studio-sidebar .sidebar-link-label').first().isVisible(),false);
- assert.equal(await page.getByRole('navigation',{name:'Studio navigation'}).getByRole('link',{name:'Accounts',exact:true}).isVisible(),true);
+ assert.equal(await navigationMenu.locator('summary[aria-label="Accounts"]').isVisible(),true);
+ await navigationMenu.locator('summary[aria-label="Accounts"]').click();
+ assert.equal(await navigationMenu.getByRole('link',{name:'My account',exact:true}).isVisible(),true);
+ await navigationMenu.locator('summary[aria-label="Accounts"]').click();
  assert.equal(await page.locator('[data-toggle-navigation] svg').count(),1);
  assert.equal(await page.locator('#studio-sidebar [data-toggle-navigation]').count(),1);
  assert.equal(await page.locator('[data-settings-dock] [data-toggle-settings]').count(),1);
@@ -280,7 +288,7 @@ try{
  assert.equal(await page.getByRole('button',{name:'Prepare public candidate'}).count(),0);
  for(const width of [1440,1024,740,390,320]){
   await page.setViewportSize({width,height:850});
-  for(const url of [studio+'/studio',studio+'/studio/documents',studio+'/studio/accounts',studio+'/studio/create',studio+'/studio/create?mode=source',docURL,docURL+'?view=edit',docURL+'?view=review',docURL+'?view=release',docURL+'?view=history',docURL+'?view=settings']){
+  for(const url of [studio+'/studio',studio+'/studio/documents',studio+'/studio/accounts',studio+'/studio/accounts?view=staff',studio+'/studio/create',studio+'/studio/create?mode=source',docURL,docURL+'?view=edit',docURL+'?view=review',docURL+'?view=release',docURL+'?view=history',docURL+'?view=settings']){
    const response=await page.goto(url);
    assert.equal(response.status(),200,url);
    assert.match(response.headers()['cache-control'],/no-store/);
