@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {load} from 'cheerio';
 import {mkdtempSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {testSearch} from './test-search.mjs';
@@ -111,7 +112,13 @@ draft: false
 `;
 try{
  writeFileSync(statuteFixture,JSON.stringify(statute));
- writeFileSync(join(fixture,'article.md'),basic('research','rr-test-article','RR TEST ARTICLE')+`statuteRefs:
+ writeFileSync(join(fixture,'article.md'),basic('research','rr-test-article','RR TEST ARTICLE')+`seo:
+  title: Search fixture headline
+  description: Search fixture description
+  focusKeyword: private-focus-token
+  socialTitle: Social fixture headline
+  socialDescription: Social fixture description
+statuteRefs:
   - act: rr-test-act
     provision: section-1
 ---
@@ -198,6 +205,11 @@ Test only. No real legal development.
 Synthetic digest, not legal information.
 `;
  writeFileSync(join(fixture,'digest.md'),digestFixture);
+ writeFileSync(join(fixture,'noindex.md'),basic('research','rr-test-noindex','RR TEST NOINDEX')+`seo:
+  noindex: true
+---
+Synthetic noindex fixture, not confidential.
+`);
  expectBuild(true);
  assert.match(html('news/digests'),/RR TEST DIGEST/);
  assert.match(html('news/rr-test-digest'),/Developments in this edition/);
@@ -267,6 +279,18 @@ Synthetic digest, not legal information.
  const sitemap=readFileSync('dist/sitemap.xml','utf8');
  const rss=readFileSync('dist/rss.xml','utf8');
  const prodArticle=html('research/rr-test-article');
+ const $article=load(prodArticle),$noindex=load(html('research/rr-test-noindex'));
+ assert.equal($article('title').text(),'Search fixture headline | Rule & Ratio');
+ assert.equal($article('h1').first().text(),'RR TEST ARTICLE');
+ assert.equal($article('meta[name="description"]').attr('content'),'Search fixture description');
+ assert.equal($article('meta[property="og:title"]').attr('content'),'Social fixture headline');
+ assert.equal($article('meta[name="twitter:description"]').attr('content'),'Social fixture description');
+ assert.equal($article('link[rel="canonical"]').attr('href'),'https://example.invalid/research/rr-test-article/');
+ assert.equal($article('meta[name="keywords"]').length,0);
+ assert.doesNotMatch(prodArticle,/private-focus-token/);
+ assert.equal($noindex('meta[name="robots"]').attr('content'),'noindex, follow');
+ assert.ok(!sitemap.includes('/research/rr-test-noindex/'));
+ assert.ok(!rss.includes('/research/rr-test-noindex/'));
  assert.ok(sitemap.includes('https://example.invalid/research/rr-test-article/'));
  assert.ok(sitemap.includes('https://example.invalid/bare-acts/acts/rr-test-act/provisions/section-1/'));
  assert.ok(sitemap.includes('https://example.invalid/areas-of-law/msme-law/'));
