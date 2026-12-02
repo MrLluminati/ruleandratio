@@ -24,13 +24,13 @@ export function analyzeSeo({title='',description='',keyword='',slug='',text='',h
  const long=sentenceCounts.filter(n=>n>35).length;
  note('Readability',sentenceCounts.length?long+' of '+sentenceCounts.length+' estimated sentences exceed 35 words. Review long sentences where clarity permits; citations and abbreviations can affect this estimate.':'Not enough prose to estimate sentence length.');
  let internal=0,external=0,other=0;
- const linkedPaths=new Set();
+ const linkedPaths=new Set(),normalizedLinks=new Set();
  for(const href of new Set(links)){
   try{
    if(!/^https?:\/\//i.test(href)&&!/^\/(?!\/)/.test(href)){other++;continue}
    const u=new URL(href,'https://ruleandratio.in');
    if(!['https:','http:'].includes(u.protocol)||u.username||u.password){other++;continue}
-   if(['ruleandratio.in','www.ruleandratio.in'].includes(u.hostname)&&!u.port){internal++;linkedPaths.add(u.pathname.replace(/\/?$/,'/'))}else external++;
+   if(['ruleandratio.in','www.ruleandratio.in'].includes(u.hostname)&&!u.port){const path=u.pathname.replace(/\/?$/,'/');const key='internal:'+path+u.search+u.hash;if(normalizedLinks.has(key))continue;normalizedLinks.add(key);internal++;linkedPaths.add(path)}else{if(normalizedLinks.has(u.href))continue;normalizedLinks.add(u.href);external++;}
   }catch{other++}
  }
  note('Links in article',internal+' internal, '+external+' external, '+other+' other/unclassified unique targets. Link only where useful; this does not check whether destinations are reachable.');
