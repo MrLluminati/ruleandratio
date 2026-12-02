@@ -1,4 +1,5 @@
 import {parseDocument} from 'yaml';
+import {validArticleSeo} from '../src/lib/article-seo.mjs';
 import MarkdownIt from 'markdown-it';
 import {canStaff} from './permissions.mjs';
 import {releaseIdentity,releaseContract,publicCandidate} from './release-contract.mjs';
@@ -36,6 +37,7 @@ export async function inspectDraft(kind,raw){
  if(data.reviewer!==undefined||data.reviewedAt!==undefined||data.publishedAt!==undefined)problem('Approval/publication metadata belongs in the review workflow');
  if(kind!=='statute'&&(!clean(data.description,1500)||!clean(data.author,300)||!clean(data.jurisdiction,200)||!Array.isArray(data.areas)||!data.areas.length||!clean(body,350000)))problem('Description, author, jurisdiction, subjects and article body required');
  if(kind==='judgment'&&data.type!=='judgment'||kind==='news'&&data.type!=='news'||kind==='article'&&!['education','research','legislation','procedure','institution'].includes(data.type))problem('Content type must match document kind');
+ if(kind!=='statute'&&!validArticleSeo(data.seo))problem('Invalid article SEO metadata',422);
  if(kind==='news'&&data.news?.verification==='verified')problem('News verification belongs in the review workflow');
  let entries;
  if(kind==='statute'){
