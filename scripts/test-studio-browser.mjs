@@ -162,7 +162,7 @@ try{
  await page.evaluate(()=>{const box=document.querySelector('[data-visual-content]'),r=document.createRange();r.selectNodeContents(box);const selection=getSelection();selection.removeAllRanges();selection.addRange(r);document.dispatchEvent(new Event('selectionchange'))});
  await page.getByRole('button',{name:'Bold',exact:true}).click();
  for(let i=2;i<=6;i++){
-  await page.getByRole('button',{name:'Add source'}).click();
+  if(i>2)await page.getByRole('button',{name:'Add source'}).click();
   await page.getByLabel('Source '+i+' title',{exact:true}).fill('Additional authority '+i);
   await page.getByLabel('Source '+i+' URL',{exact:true}).fill('https://example.invalid/authority-'+i);
   await page.getByLabel('Source '+i+' pinpoint',{exact:true}).fill('Paragraph '+i);
