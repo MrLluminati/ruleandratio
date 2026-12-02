@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {canStructure,structuredSource,structuredFields,subjects} from '../studio/structured-authoring.mjs';
+import {visualBody,authoringClient} from '../studio/visual-authoring.mjs';
+import {studioLayout} from '../studio/editorial-ui.mjs';
 import {inspectDraft} from '../studio/editorial-workspace.mjs';
 const raw='---\r\ntitle: Test article\r\ndescription: Test description\r\nslug: stable-note\r\ntype: research\r\nauthor: Test author\r\njurisdiction: India\r\nareas: [general, constitutional-law]\r\nstatuteRefs:\r\n  - act: constitution-of-india\r\n    provision: article-14\r\nsources:\r\n  - title: Constitution\r\n    url: https://example.invalid/constitution\r\n    kind: primary\r\n    pinpoint: Article 14\r\ndraft: true\r\n---\r\n\r\n## Test body\r\n\r\nReviewed text.\r\n';
 function form(draft=null){
@@ -38,4 +40,31 @@ test('structured edit preserves exact no-op bytes, unrelated metadata and source
  assert.equal(canStructure('judgment',draft),false);assert.equal(canStructure('statute',draft),false);
  assert.equal(canStructure('article',{...draft,data:{...draft.data,sources:[{...draft.data.sources[0],extra:'preserve me'}]}}),false);
  assert.equal(canStructure('article',{...draft,data:{...draft.data,areas:['unknown']}}),false);
+});
+
+test('dynamic authority rows accept sparse new indices, enforce 100 slots and preserve existing rows',async()=>{
+ const f=form();
+ for(let i=0;i<5;i++)for(const k of ['title','url','kind','pinpoint'])f.delete('authority-'+i+'-'+k);
+ const add=(i)=>{for(const [k,v] of Object.entries({title:'Source '+i,url:'https://example.invalid/'+i,kind:'primary',pinpoint:'Paragraph '+i}))f.set('authority-'+i+'-'+k,v)};
+ for(const i of [0,2,4,6,8,99])add(i);
+ const result=await inspectDraft('article',structuredSource(f,{kind:'article'}));
+ assert.equal(result.sources.length,6);assert.equal(result.sources[5].title,'Source 99');
+ f.set('authority-100-title','Too many');assert.throws(()=>structuredSource(f,{kind:'article'}));f.delete('authority-100-title');
+ f.delete('authority-99-url');assert.throws(()=>structuredSource(f,{kind:'article'}));
+ const draft=await inspectDraft('article',raw),edit=form(draft);
+ for(const k of ['title','url','kind','pinpoint'])edit.delete('authority-0-'+k);
+ assert.throws(()=>structuredSource(edit,{kind:'article',draft,raw}),'Missing existing row must not remove its authority');
+});
+
+test('visual editor is limited to safely supported content and trusted nonce script',async()=>{
+ assert.match(visualBody('## Heading\n\n**Bold** and *italic*.\n'),/data-supported="yes"/);
+ for(const value of ['# Unsupported heading','![Image](https://example.invalid/a.png)','<script>alert(1)</script>','| A | B |\n|---|---|\n| 1 | 2 |','- Item\n  - Nested','`code`']){
+  const html=visualBody(value);assert.match(html,/data-supported="no"/);assert.doesNotMatch(html,/<script>/);
+ }
+ assert.doesNotThrow(()=>new Function('('+authoringClient+')'));
+ assert.doesNotMatch(authoringClient,/<\/script/i);
+ const response=studioLayout('Editor',visualBody('Text'),200,{client:authoringClient});
+ const html=await response.text(),nonce=html.match(/<script nonce="([a-f0-9]+)">/)?.[1];
+ assert.ok(nonce);assert.ok(response.headers.get('content-security-policy').includes("script-src 'nonce-"+nonce+"'"));
+ assert.doesNotMatch(studioLayout('Other','Content').headers.get('content-security-policy'),/script-src/);
 });

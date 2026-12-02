@@ -1,5 +1,6 @@
 import {stringify} from 'yaml';
 import {esc} from './editorial-ui.mjs';
+import {visualBody} from './visual-authoring.mjs';
 
 export const subjects={
  'constitutional-law':'Constitutional law','criminal-law':'Criminal law','civil-procedure':'Civil procedure','commercial-law':'Commercial law','arbitration':'Arbitration & ADR','msme-law':'MSME law','property-rera':'Property & RERA','consumer-protection':'Consumer protection','corporate-law':'Corporate law','labour-employment':'Labour & employment','family-law':'Family law','taxation':'Taxation','administrative-law':'Administrative law','service-law':'Service law','banking-finance':'Banking & finance','insolvency':'Insolvency & bankruptcy','intellectual-property':'Intellectual property','technology-law':'Cyber & technology law','environmental-law':'Environmental law','human-rights':'Human rights','insurance-law':'Insurance law','competition-law':'Competition law','international-law':'International law','election-law':'Election law','education-law':'Education law','health-law':'Medical & healthcare law','trusts-societies':'Trusts & societies','legal-ethics':'Legal ethics','general':'General legal studies'
@@ -25,17 +26,17 @@ const select=(name,label,values,selected)=>'<label>'+esc(label)+'<select name="'
 const hidden=(n,v)=>'<input type="hidden" name="'+esc(n)+'" value="'+esc(v)+'">';
 export function structuredFields(draft=null){
  const d=draft?.data??{},existing=d.sources??[];
- const sources=Array.from({length:sourceSlots(draft)},(_,i)=>{
-  const s=existing[i]??{},prefix='authority-'+i+'-';
-  return '<details class="authority-row"'+(i<existing.length||i===0?' open':'')+'><summary>Source '+(i+1)+(s.title?' — '+esc(s.title):' (optional)')+'</summary>'+field(prefix+'title','Source '+(i+1)+' title',s.title,500)+field(prefix+'url','Source '+(i+1)+' URL',s.url,4000,'type="url"')+select(prefix+'kind','Source '+(i+1)+' type',{primary:'Primary authority',secondary:'Secondary source'},s.kind??'primary')+field(prefix+'pinpoint','Source '+(i+1)+' pinpoint',s.pinpoint,1000)+(i<existing.length?'<label class="check"><input type="checkbox" name="'+prefix+'remove" value="yes"> Remove this source</label>':'')+'</details>';
- }).join('');
- return hidden('mode','structured')+(!draft?hidden('kind','article'):'')+'<div class="authoring"><h2>Publication details</h2>'+field('title','Publication title',d.title,300,'required')+field('slug','URL slug',d.slug,80,'required pattern="[a-z0-9]+(-[a-z0-9]+)*"'+(draft?' readonly':''))+'<p class="muted">Use lowercase words separated by hyphens. The slug is fixed after creation.</p><div class="meta-grid">'+select('type','Publication type',types,d.type??'education')+field('jurisdiction','Jurisdiction',d.jurisdiction??'India',200,'required')+field('author','Author',d.author,300,'required')+select('authorType','Author type',authors,d.authorType??'Person')+'</div>'+area('description','Description',d.description,1500,4)+'<fieldset class="subject-picker"><legend>Legal subjects</legend><p class="muted">Select one or more.</p><div class="subject-grid">'+Object.entries(subjects).map(([v,l])=>'<label class="check"><input type="checkbox" name="subject-'+v+'" value="yes"'+(d.areas?.includes(v)?' checked':'')+'> '+esc(l)+'</label>').join('')+'</div></fieldset><h2>Article content</h2><p class="muted">Write the article in Markdown. Visual formatting controls will follow in RR-018.2.</p><label for="structured-body">Article content (Markdown)</label><textarea id="structured-body" class="article-body" name="body" maxlength="350000" rows="18" required>'+'\n'+esc(draft?.body??'')+'</textarea><h2>Supporting authorities</h2><p class="muted">Blank new rows are ignored. Open additional source rows as needed. Save and reopen to add more, up to 100. Legal approval still requires primary sources and pinpoints.</p>'+sources+'</div>';
+ const sourceRow=(i,s={},isNew=true)=>{const prefix='authority-'+i+'-',num=typeof i==='number'?i+1:'INDEX';
+  return '<details class="authority-row" data-source-index="'+esc(i)+'"'+(isNew?' data-new':'')+(!isNew||i===0?' open':'')+'><summary>Source '+num+(s.title?' — '+esc(s.title):' (optional)')+'</summary>'+field(prefix+'title','Source '+num+' title',s.title,500)+field(prefix+'url','Source '+num+' URL',s.url,4000,'type="url"')+select(prefix+'kind','Source '+num+' type',{primary:'Primary authority',secondary:'Secondary source'},s.kind??'primary')+field(prefix+'pinpoint','Source '+num+' pinpoint',s.pinpoint,1000)+(!isNew?'<label class="check"><input type="checkbox" name="'+prefix+'remove" value="yes"> Remove this source</label>':'')+'<button type="button" class="button secondary" data-remove-source hidden>Remove source</button></details>';
+ };
+ const sources=Array.from({length:sourceSlots(draft)},(_,i)=>sourceRow(i,existing[i],i>=existing.length)).join('');
+ return hidden('mode','structured')+(!draft?hidden('kind','article'):'')+'<div class="authoring"><h2>Publication details</h2>'+field('title','Publication title',d.title,300,'required')+field('slug','URL slug',d.slug,80,'required pattern="[a-z0-9]+(-[a-z0-9]+)*"'+(draft?' readonly':''))+'<p class="muted">Use lowercase words separated by hyphens. The slug is fixed after creation.</p><div class="meta-grid">'+select('type','Publication type',types,d.type??'education')+field('jurisdiction','Jurisdiction',d.jurisdiction??'India',200,'required')+field('author','Author',d.author,300,'required')+select('authorType','Author type',authors,d.authorType??'Person')+'</div>'+area('description','Description',d.description,1500,4)+'<fieldset class="subject-picker"><legend>Legal subjects</legend><p class="muted">Select one or more.</p><div class="subject-grid">'+Object.entries(subjects).map(([v,l])=>'<label class="check"><input type="checkbox" name="subject-'+v+'" value="yes"'+(d.areas?.includes(v)?' checked':'')+'> '+esc(l)+'</label>').join('')+'</div></fieldset><h2>Article content</h2>'+visualBody(draft?.body??'')+'<h2>Supporting authorities</h2><p class="muted">Add sources as needed, up to 100. Blank new rows are ignored. Legal approval still requires primary sources and pinpoints.</p><div data-source-list>'+sources+'</div><template data-source-template>'+sourceRow('INDEX')+'</template><div class="actions"><button type="button" class="button secondary" data-add-source hidden>+ Add source</button><span class="muted" data-source-count></span></div></div>';
 }
 export function structuredSource(form,{kind,draft=null,raw=null}={}){
  if(!canStructure(kind,draft)||form.get('mode')!=='structured'||form.has('raw'))invalid('Structured editing is unavailable for this document');
  const allowed=new Set(['mode','title','slug','type','author','authorType','jurisdiction','description','body',...(draft?['hash','plan','status','generation']:['kind','issues'])]);
  for(const v of Object.keys(subjects))allowed.add('subject-'+v);
- for(let i=0;i<sourceSlots(draft);i++){for(const k of rowKeys)allowed.add('authority-'+i+'-'+k);if(i<(draft?.data.sources?.length??0))allowed.add('authority-'+i+'-remove')}
+ for(let i=0;i<100;i++){for(const k of rowKeys)allowed.add('authority-'+i+'-'+k);if(i<(draft?.data.sources?.length??0))allowed.add('authority-'+i+'-remove')}
  for(const k of form.keys())if(!allowed.has(k))invalid('Unexpected structured authoring field');
  const d=draft?.data??{},values={};
  for(const [k,n] of [['title',300],['description',1500],['author',300],['jurisdiction',200]]){
@@ -49,8 +50,9 @@ export function structuredSource(form,{kind,draft=null,raw=null}={}){
  const orderedAreas=draft&&areas.length===d.areas.length&&areas.every(v=>d.areas.includes(v))?d.areas:areas;
  const body=form.get('body');if(!clean(body,350000))invalid('Article content is required');
  const sources=[];
- for(let i=0;i<sourceSlots(draft);i++){
+ for(let i=0;i<100;i++){
   const prefix='authority-'+i+'-',old=d.sources?.[i],remove=form.get(prefix+'remove'),s=Object.fromEntries(rowKeys.map(k=>[k,form.get(prefix+k)]));
+  if(!old&&remove===null&&rowKeys.every(k=>s[k]===null))continue;
   if(rowKeys.some(k=>typeof s[k]!=='string')||!['primary','secondary'].includes(s.kind))invalid('Incomplete source row');
   if(remove!==null){if(remove!=='yes'||!old)invalid('Invalid source removal');continue}
   if(!old&&!s.title.trim()&&!s.url.trim()&&!s.pinpoint.trim())continue;

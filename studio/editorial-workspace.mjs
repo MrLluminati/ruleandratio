@@ -3,6 +3,7 @@ import MarkdownIt from 'markdown-it';
 import {canStaff} from './permissions.mjs';
 import {releaseIdentity,releaseContract,publicCandidate} from './release-contract.mjs';
 import {canStructure,structuredFields,structuredSource} from './structured-authoring.mjs';
+import {authoringClient} from './visual-authoring.mjs';
 import {studioLayout as layout,esc,statusNames,kindNames,state,date,shortHash,link,documentRows,documentTabs} from './editorial-ui.mjs';
 
 const md=new MarkdownIt({html:false,linkify:false}).disable('image');
@@ -135,7 +136,7 @@ export async function editorialRoute(req,db,actor,now){
    if(mode==='source'){
    return layout('New publication','<p class="muted">Create a private draft. No content is distributed by saving.</p><p>'+link('/studio/create','Use structured article editor')+'</p><section><h2>Draft source</h2>'+form('/studio/create','<label>Document kind<select name="kind"><option value="article">Article</option><option value="judgment">Judgment</option><option value="statute">Bare act</option><option value="news">Legal news</option></select></label>'+area('raw','Draft Markdown with YAML front matter, or statutory JSON')+area('issues','Additional verification issues, one per line'),'Create draft')+'</section>',200,{actor,active:'create'});
    }
-   return layout('New publication','<p class="muted">Create a private article or research draft. Saving never publishes it.</p><p>'+link('/studio/create?mode=source','Advanced source editor — judgments, legal news and bare acts')+'</p><section>'+form('/studio/create',structuredFields()+area('issues','Additional verification issues, one per line'),'Create draft')+'</section>',200,{actor,active:'create'});
+   return layout('New publication','<p class="muted">Create a private article or research draft. Saving never publishes it.</p><p>'+link('/studio/create?mode=source','Advanced source editor — judgments, legal news and bare acts')+'</p><section>'+form('/studio/create',structuredFields()+area('issues','Additional verification issues, one per line'),'Create draft')+'</section>',200,{actor,active:'create',client:authoringClient});
 
   }
   if(url.pathname==='/studio/create'&&req.method==='POST'){
@@ -196,7 +197,7 @@ export async function editorialRoute(req,db,actor,now){
    const metadata='<section><h2>Publication details</h2><dl class="meta-grid"><div><dt>Document kind</dt><dd>'+esc(kindNames[d.kind]??d.kind)+'</dd></div><div><dt>Slug</dt><dd>'+esc(draft.data.slug)+'</dd></div><div><dt>Author</dt><dd>'+esc(draft.data.author??'Not specified')+'</dd></div><div><dt>Jurisdiction</dt><dd>'+esc(draft.data.jurisdiction??'Not specified')+'</dd></div><div><dt>Updated (UTC)</dt><dd>'+esc(date(d.updated_at))+'</dd></div>'+(boss(actor)?'<div><dt>Reserved target</dt><dd>'+esc(reserved?.target??'Not reserved')+'</dd></div>':'')+'</dl>'+shortHash(d.current_revision_hash)+'</section>';
    const actions='<div class="actions">'+(editable?link(path(id)+'?view=edit','Edit content','button'):'')+(reviewable?link(path(id)+'?view=review','Review revision','button'):'')+(boss(actor)&&d.status==='approved'?link(path(id)+'?view=release','Prepare release','button')+link(path(id)+'?view=settings','Reopen draft','button secondary'):'')+'</div>';
    const content={overview:actions+'<div class="grid"><div>'+proof+'</div><div>'+metadata+authorities+'</div></div>',edit:'<div class="grid"><div>'+editor+'</div><div>'+metadata+authorities+'</div></div>',review:'<div class="grid"><div>'+proof+reviewer+'</div><div>'+metadata+authorities+'</div></div>',release:'<div class="grid"><div>'+releasePanel+releaseHistory+'</div><div>'+metadata+'<section><h2>Publication safeguards</h2><p>Preparation creates a private contract, not a live publication. Explicit distribution scope and verification are required before transfer.</p></section></div></div>',history:'<div class="grid"><div>'+history+releaseHistory+'</div><div>'+revisionList+'</div></div>',settings:'<div class="grid"><div>'+settingsPanel+'</div><div>'+metadata+'</div></div>'};
-   return layout(d.title,'<div class="doc-meta">'+state(d.status)+'<span class="muted">'+esc(kindNames[d.kind]??d.kind)+'</span>'+link('/studio/documents','All publications')+'</div>'+documentTabs(id,view,allowed)+'<div class="warning">Private workspace — approval and release preparation do not deploy content.</div>'+content[view],200,{actor,active:'documents',breadcrumb:'Publications / '+(d.title||d.id)});
+   return layout(d.title,'<div class="doc-meta">'+state(d.status)+'<span class="muted">'+esc(kindNames[d.kind]??d.kind)+'</span>'+link('/studio/documents','All publications')+'</div>'+documentTabs(id,view,allowed)+'<div class="warning">Private workspace — approval and release preparation do not deploy content.</div>'+content[view],200,{actor,active:'documents',breadcrumb:'Publications / '+(d.title||d.id),client:view==='edit'&&editMode==='structured'?authoringClient:null});
 
   }
   if(req.method!=='POST'||!action)problem('Method not allowed',405);
