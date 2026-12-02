@@ -86,7 +86,7 @@ async function mutation(db,actor,guard,params,writes,action,id,revision,now,deta
 }
 const form=(action,body,button)=>'<form method="post" action="'+esc(action)+'">'+body+'<button type="submit">'+esc(button)+'</button></form>';
 const namedForm=(id,action,body)=>'<form id="'+esc(id)+'" method="post" action="'+esc(action)+'">'+body+'</form>';
-const editorialActions=(label,review=false)=>'<div class="editorial-actionbar"><div class="actions"><button type="submit" form="article-edit-form">'+esc(label)+'</button>'+(review?'<button type="submit" form="article-review-form" class="button secondary">Submit for legal review</button>':'')+'</div>'+(review?'<small data-review-save-note>Save any changes before submitting the saved revision for legal review.</small>':'')+'</div>';
+const editorialActions=(label,review=false)=>'<div class="editorial-actionbar"><div class="actions"><button type="submit" form="article-edit-form">'+esc(label)+'</button>'+(review?'<button type="submit" form="article-review-form" class="button secondary">Submit for legal review</button>':'')+'</div>'+(review?'<small data-review-save-note>Save changes before requesting legal review.</small>':'')+'</div>';
 const input=(name,label,value='',type='text')=>'<label>'+esc(label)+'<input type="'+esc(type)+'" name="'+esc(name)+'" value="'+esc(value)+'" required></label>';
 const area=(name,label,value='')=>'<label for="field-'+esc(name)+'">'+esc(label)+'</label><textarea id="field-'+esc(name)+'" name="'+esc(name)+'" rows="5">\n'+esc(value)+'</textarea>';
 const hidden=(name,value)=>'<input type="hidden" name="'+esc(name)+'" value="'+esc(value)+'">';
@@ -111,6 +111,23 @@ export async function editorialRoute(req,db,actor,now){
   if(req.method==='POST'&&(req.headers.get('origin')!==url.origin||req.headers.get('sec-fetch-site')==='cross-site'))problem('Origin rejected',403);
   const scope="(? IN ('owner','admin') OR EXISTS(SELECT 1 FROM editorial_assignments x WHERE x.document_id=d.id AND x.staff_id=?))",scopeArgs=[actor.role,actor.id];
   const createLink=boss(actor)?link('/studio/create','New publication','button'):'';
+  if(url.pathname==='/studio/accounts'){
+   if(req.method!=='GET')problem('Method not allowed',405);
+   const self=await first(db,"SELECT id,role,status,created_at FROM staff_accounts WHERE id=? AND role=? AND status='active'",actor.id,actor.role);
+   if(!self)problem('Access denied',403);
+   const fact=(label,value)=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>';
+   let directory='';
+   if(canStaff(actor,'staff:manage')){
+    const pageRaw=url.searchParams.get('page')??'1';
+    if(!/^[1-9][0-9]{0,5}$/.test(pageRaw))problem('Invalid page');
+    const page=Number(pageRaw),limit=30;
+    const total=Number((await first(db,'SELECT COUNT(*) AS n FROM staff_accounts'))?.n??0);
+    const rows=await all(db,'SELECT id,role,status,created_at FROM staff_accounts ORDER BY created_at DESC,id LIMIT ? OFFSET ?',limit,(page-1)*limit);
+    const cells=rows.map(r=>'<tr><td>'+esc(r.id)+(r.id===self.id?' (you)':'')+'</td><td>'+esc(r.role)+'</td><td><span class="status">'+esc(r.status)+'</span></td><td>'+esc(date(r.created_at))+'</td></tr>').join('');
+    directory='<section><h2>Staff accounts</h2><p class="muted">Owner-only directory of provisioned staff accounts. Account access changes remain in the existing identity-provisioning workflow; this view is read-only.</p><div class="actions"><span class="muted">'+esc(total)+' staff accounts · Page '+esc(page)+'</span>'+(page>1?link('/studio/accounts?page='+(page-1),'Previous','button secondary'):'')+(page*limit<total?link('/studio/accounts?page='+(page+1),'Next','button secondary'):'')+'</div><div class="account-directory"><table><thead><tr><th scope="col">Staff ID</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Created (UTC)</th></tr></thead><tbody>'+cells+'</tbody></table></div></section>';
+   }
+   return layout('Accounts','<section><h2>My staff account</h2><dl class="account-facts">'+fact('Staff ID',self.id)+fact('Role',self.role)+fact('Status',self.status)+fact('Created (UTC)',date(self.created_at))+'</dl><p class="muted">Staff identity is verified through the configured access provider. Member identities and subscriptions are separate from this workspace.</p>'+link('/cdn-cgi/access/logout','Sign out','button secondary')+'</section>'+directory,200,{actor,active:'accounts',breadcrumb:'Account settings'});
+  }
   if(url.pathname==='/studio'||url.pathname==='/studio/documents'){
    if(req.method!=='GET')problem('Method not allowed',405);
    if(url.pathname==='/studio'){
