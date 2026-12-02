@@ -159,8 +159,12 @@ try{
  await page.getByLabel('Description',{exact:true}).fill('Updated description');
  const rich=page.getByRole('textbox',{name:'Visual article content'});
  await rich.fill('Synthetic visual body.');
- await page.evaluate(()=>{const box=document.querySelector('[data-visual-content]'),r=document.createRange();r.selectNodeContents(box);const selection=getSelection();selection.removeAllRanges();selection.addRange(r);document.dispatchEvent(new Event('selectionchange'))});
+ const selectVisualText=()=>page.evaluate(()=>{const box=document.querySelector('[data-visual-content]');box.focus();const r=document.createRange();r.selectNodeContents(box);const selection=getSelection();selection.removeAllRanges();selection.addRange(r);document.dispatchEvent(new Event('selectionchange'))});
+ await selectVisualText();
+ await page.getByRole('button',{name:'Paragraph',exact:true}).click();
+ await selectVisualText();
  await page.getByRole('button',{name:'Bold',exact:true}).click();
+ assert.match(await rich.innerHTML(),/<(?:b|strong)>|font-weight:\s*(?:bold|700)/i,'Bold toolbar must visibly apply emphasis before saving');
  for(let i=2;i<=6;i++){
   if(i>2)await page.getByRole('button',{name:'Add source'}).click();
   await page.getByLabel('Source '+i+' title',{exact:true}).fill('Additional authority '+i);
