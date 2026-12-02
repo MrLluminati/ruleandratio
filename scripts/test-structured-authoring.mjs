@@ -7,6 +7,7 @@ import {studioLayout} from '../studio/editorial-ui.mjs';
 import {inspectDraft} from '../studio/editorial-workspace.mjs';
 import {publicCandidate} from '../studio/release-contract.mjs';
 import {parseDocument} from 'yaml';
+import {analyzeSeo,suggestSeoLinks} from '../studio/seo-analysis.mjs';
 const raw='---\r\ntitle: Test article\r\ndescription: Test description\r\nslug: stable-note\r\ntype: research\r\nauthor: Test author\r\njurisdiction: India\r\nareas: [general, constitutional-law]\r\nstatuteRefs:\r\n  - act: constitution-of-india\r\n    provision: article-14\r\nsources:\r\n  - title: Constitution\r\n    url: https://example.invalid/constitution\r\n    kind: primary\r\n    pinpoint: Article 14\r\ndraft: true\r\n---\r\n\r\n## Test body\r\n\r\nReviewed text.\r\n';
 function form(draft=null){
  const d=draft?.data??{},f=new URLSearchParams({mode:'structured',title:d.title??'New article',description:d.description??'Description',slug:d.slug??'new-article',type:d.type??'education',author:d.author??'Test author',authorType:d.authorType??'Person',jurisdiction:d.jurisdiction??'India',body:draft?.body??'New body'});
@@ -97,4 +98,32 @@ test('SEO overrides are revision-bound, optional, validated and removable',async
  for(const invalid of ['seo: {noindex: "true"}','seo: {canonical: "https://evil.invalid/"}','seo: {title: ""}']){
   await assert.rejects(()=>inspectDraft('article',raw.replace('draft: true',invalid+'\r\ndraft: true')));
  }
+});
+
+test('SEO checklist is advisory, scores only applicable checks and detects phrase and hierarchy',()=>{
+ const result=analyzeSeo({title:'Section 34 guide',description:'A practical explanation of Section 34 and the requirements for challenging an award.',slug:'section-34-guide',keyword:'Section 34',text:'Section 340 is not the focus. Section 34 applies.',headings:[{level:2,text:'Section 34'},{level:4,text:'Grounds'}],paragraphs:['Section 34 applies.'],links:['https://ruleandratio.in/research/existing/','/research/existing/','https://example.invalid/authority','javascript:alert(1)'],referenceCount:2,noindex:true});
+ const check=label=>result.checks.find(c=>c.label===label);
+ assert.equal(check('Focus phrase in article').status,'pass');assert.equal(check('Heading hierarchy').status,'review');
+ assert.equal(check('Readability').status,'info');assert.equal(check('Article length').status,'info');
+ assert.equal(check('Indexing').status,'info');assert.match(check('Indexing').detail,/exclusion requested/);
+ assert.deepEqual(result.linkedPaths,['/research/existing/']);
+ assert.equal(result.score,Math.round(result.passed*100/result.total));
+ const absent=analyzeSeo({title:'Section 340',slug:'section-340',keyword:'Section 34',text:'Section 340'});
+ assert.equal(absent.checks.find(c=>c.label==='Focus phrase in article').status,'review');
+ const optional=analyzeSeo({title:'Short title',slug:'short-title'});
+ assert.equal(optional.total,3);assert.equal(optional.checks.find(c=>c.label==='Focus phrase').status,'info');
+});
+test('suggestions use valid public catalogue paths and exclude the current article and existing links',()=>{
+ const catalogue={schema:'rr.seo-catalogue.v1',articles:[
+  {path:'/research/current/',title:'Section 34 current',areas:['arbitration']},
+  {path:'/research/existing/',title:'Section 34 existing',areas:['arbitration']},
+  {path:'/research/relevant/',title:'Section 34 relevant',areas:['arbitration']},
+  {path:'/education/another/',title:'Arbitration procedure',areas:['arbitration']},
+  {path:'/news/unrelated/',title:'Other news',areas:['general']},
+  {path:'//evil.invalid/research/a/',title:'Section 34 invalid',areas:['arbitration']},
+  {path:'/research/relevant/',title:'Duplicate',areas:['arbitration']}
+ ]};
+ const results=suggestSeoLinks(catalogue,{areas:['arbitration'],keyword:'Section 34',currentPath:'/research/current/',linkedPaths:['/research/existing/']});
+ assert.deepEqual(results.map(r=>r.path),['/research/relevant/','/education/another/']);
+ assert.throws(()=>suggestSeoLinks({schema:'unexpected',articles:[]}));
 });

@@ -278,6 +278,11 @@ Synthetic noindex fixture, not confidential.
  expectBuild(true,true);
  const sitemap=readFileSync('dist/sitemap.xml','utf8');
  const rss=readFileSync('dist/rss.xml','utf8');
+ const catalogue=JSON.parse(readFileSync('dist/rr-seo-catalogue.json','utf8'));
+ assert.equal(catalogue.schema,'rr.seo-catalogue.v1');
+ assert.deepEqual(catalogue.articles.find(e=>e.path==='/research/rr-test-article/'),{path:'/research/rr-test-article/',title:'RR TEST ARTICLE',areas:['msme-law']});
+ assert.ok(!catalogue.articles.some(e=>/rr-test-hidden|rr-test-noindex/.test(e.path)));
+ assert.doesNotMatch(JSON.stringify(catalogue),/private-focus-token/);
  const prodArticle=html('research/rr-test-article');
  const $article=load(prodArticle),$noindex=load(html('research/rr-test-noindex'));
  assert.equal($article('title').text(),'Search fixture headline | Rule & Ratio');
@@ -352,6 +357,7 @@ Invalid publication.
  // Always discard synthetic output and restore a clean production build.
  rmSync('dist',{recursive:true,force:true});
  expectBuild(true);
+ assert.doesNotMatch(readFileSync('dist/rr-seo-catalogue.json','utf8'),/rr-test-/);
  assert.ok(!existsSync('dist/news/rr-test-news/index.html'));
  assert.ok(!existsSync('dist/news/rr-test-digest/index.html'));
  assert.doesNotMatch(html('news/digests'),/RR TEST DIGEST/);

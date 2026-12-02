@@ -207,6 +207,24 @@ try{
  assert.equal(await page.locator('[data-seo-preview-description]').innerText(),'Search metadata summary');
  assert.equal(await page.locator('[data-social-title]').innerText(),'Social headline');
  assert.match(await page.locator('[data-seo-analysis]').innerText(),/exclusion requested/);
+ assert.match(await page.locator('[data-seo-analysis]').innerText(),/Pre-publication SEO checklist/);
+ assert.match(await page.locator('[data-seo-analysis]').innerText(),/applicable editorial checks passed/);
+ assert.match(await page.locator('[data-seo-title-count]').innerText(),/65 suggested/);
+ const catalogueUrl='https://ruleandratio.in/rr-seo-catalogue.json';
+ await page.route(catalogueUrl,async route=>{
+  assert.equal(route.request().method(),'GET');assert.equal(route.request().url(),catalogueUrl);assert.equal(route.request().postData(),null);
+  await route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify({schema:'rr.seo-catalogue.v1',articles:[{path:'/research/related-headline/',title:'Related headline',areas:['constitutional-law']},{path:'//evil.invalid/research/a/',title:'Unsafe headline',areas:['constitutional-law']}]})});
+ });
+ await page.getByRole('button',{name:'Find related publications'}).click();
+ await page.locator('[data-seo-link-results]').getByRole('link',{name:'Related headline'}).waitFor();
+ assert.equal(await page.locator('[data-seo-link-results] a').count(),1);
+ assert.equal(await page.locator('[data-seo-link-results] a').getAttribute('href'),'https://ruleandratio.in/research/related-headline/');
+ await page.unroute(catalogueUrl);
+ await page.route(catalogueUrl,route=>route.fulfill({status:503,contentType:'text/plain',headers:{'access-control-allow-origin':'*'},body:'Unavailable'}));
+ await page.getByRole('button',{name:'Find related publications'}).click();
+ await page.waitForFunction(()=>document.querySelector('[data-seo-link-status]')?.textContent.includes('Public catalogue unavailable'));
+ assert.equal(await page.locator('[data-seo-link-results] a').count(),0);
+ await page.unroute(catalogueUrl);
  await page.getByRole('button',{name:'Hide settings',exact:true}).click();
  assert.equal(await page.locator('.seo-panel').isVisible(),true);
  assert.equal(await page.locator('.references-panel').isVisible(),false);

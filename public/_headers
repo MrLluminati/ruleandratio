@@ -1,0 +1,4 @@
+/rr-seo-catalogue.json
+  Access-Control-Allow-Origin: https://admin-staging.ruleandratio.in
+  Cache-Control: public, max-age=300
+  X-Content-Type-Options: nosniff
