@@ -12,7 +12,7 @@ test('draft source guard',async()=>{
 });
 test('private workflow: assignments, immutable revisions, stale writes, review, reopening and audit',async()=>{
  const sql=new DatabaseSync(':memory:');
- for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0015_staff_profile_details.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
  const actors={};for(const role of ['owner','admin','author','reviewer']){actors[role]={id:role,role,status:'active',kind:'staff'};sql.prepare("INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,?,?,?,?,?)").run(role,'issuer',role,role,'active',1)}
  const call=(p,actor,body,origin=site)=>editorialRoute(new Request(site+p,body?{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)}:{}),DB,actor,1700000000);
@@ -35,7 +35,22 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   }
   assert.equal((await call('/studio/accounts',{kind:'member',id:'m',status:'active'})).status,403);
   assert.equal((await call('/studio/accounts',{...actors.owner,id:'unknown'})).status,403);
-  assert.equal((await call('/studio/accounts',actors.owner,{role:'admin'})).status,405);
+  assert.equal((await call('/studio/accounts',actors.owner,{role:'admin'})).status,400);
+  const profile={action:'save-profile',fullName:'Test Owner',designation:'Editor-in-Chief',biography:'Research <script>test</script>'};
+  assert.equal((await call('/studio/accounts',actors.owner,profile,'https://other.invalid')).status,403);
+  assert.equal((await call('/studio/accounts',actors.owner,{...profile,role:'author'})).status,400);
+  assert.equal((await call('/studio/accounts',actors.owner,{...profile,staffId:'author'})).status,400);
+  assert.equal((await call('/studio/accounts',actors.owner,{...profile,fullName:''})).status,400);
+  const savedProfile=await call('/studio/accounts',actors.owner,profile);assert.equal(savedProfile.status,303);
+  assert.equal(savedProfile.headers.get('location'),'/studio/accounts?saved=1');
+  assert.equal(sql.prepare('SELECT designation FROM staff_profile_details WHERE staff_id=?').get('owner').designation,'Editor-in-Chief');
+  assert.equal(sql.prepare('SELECT role FROM staff_accounts WHERE id=?').get('owner').role,'owner');
+  const updatedProfile=await (await call('/studio/accounts',actors.owner)).text();
+  assert.match(updatedProfile,/Test Owner/);assert.match(updatedProfile,/Editor-in-Chief/);assert.ok(updatedProfile.includes('&lt;script&gt;test&lt;/script&gt;'));
+  assert.match(await (await call('/studio/accounts?view=staff',actors.owner)).text(),/Editor-in-Chief/);
+  assert.doesNotMatch(await (await call('/studio/accounts',actors.author)).text(),/Test Owner/);
+  assert.equal((await call('/studio/accounts',actors.author,{...profile,fullName:'Test Author',designation:'Research associate'})).status,303);
+  assert.equal(sql.prepare('SELECT full_name FROM staff_profile_details WHERE staff_id=?').get('author').full_name,'Test Author');
   assert.equal((await call('/studio/accounts?view=staff&page=0',actors.owner)).status,400);
   assert.equal((await call('/studio/create',actors.author,{kind:'article',raw})).status,403);
   assert.equal((await call('/studio/create',actors.owner,{kind:'article',raw},'https://other.invalid')).status,403);
