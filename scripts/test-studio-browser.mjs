@@ -171,7 +171,10 @@ try{
  await page.getByRole('button',{name:'Add source'}).click();
  await page.locator('[data-source-index="6"] [data-remove-source]').click();
  assert.equal(await page.locator('[data-source-list] [data-source-index]').count(),6);
+ const visualMarkup=await rich.innerHTML();
  await page.getByRole('button',{name:'Save new revision'}).click();
+ await page.waitForLoadState();
+ assert.equal(page.url(),docURL,'Save did not return to overview. Editor markup: '+visualMarkup+'; current page: '+(await page.locator('main').innerText()).slice(0,1800));
  await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
  assert.notEqual(sql.prepare("SELECT current_revision_hash FROM editorial_documents WHERE title='Browser editorial note'").get().current_revision_hash,originalRevision);
  await page.getByRole('link',{name:'Advanced source editor',exact:true}).click();
