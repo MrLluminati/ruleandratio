@@ -58,9 +58,12 @@ test('dynamic authority rows accept sparse new indices, enforce 100 slots and pr
 
 test('visual editor is limited to safely supported content and trusted nonce script',async()=>{
  assert.match(visualBody('## Heading\n\n**Bold** and *italic*.\n'),/data-supported="yes"/);
- for(const value of ['# Unsupported heading','![Image](https://example.invalid/a.png)','<script>alert(1)</script>','| A | B |\n|---|---|\n| 1 | 2 |','- Item\n  - Nested','`code`']){
+ for(const value of ['# Unsupported heading','![Image](https://example.invalid/a.png)','<script>alert(1)</script>','| A | B |\n|:---|---:|\n| 1 | 2 |','- Item\n  - Nested','`code`']){
   const html=visualBody(value);assert.match(html,/data-supported="no"/);assert.doesNotMatch(html,/<script>/);
  }
+ assert.match(visualBody('| A | B |\n|---|---|\n| 1 | 2 |'),/data-supported="yes"/);
+ assert.match(visualBody('~~Deleted~~'),/<s>Deleted<\/s>/);
+ assert.match(structuredFields(),/data-subject-search/);
  assert.doesNotThrow(()=>new Function('('+authoringClient+')'));
  assert.doesNotMatch(authoringClient,/<\/script/i);
  const response=studioLayout('Editor',visualBody('Text'),200,{client:authoringClient});
