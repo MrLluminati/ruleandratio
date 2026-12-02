@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {canStructure,structuredSource,structuredFields,subjects} from '../studio/structured-authoring.mjs';
+import {visualBody,authoringClient} from '../studio/visual-authoring.mjs';
+import {studioLayout} from '../studio/editorial-ui.mjs';
 import {inspectDraft} from '../studio/editorial-workspace.mjs';
 const raw='---\r\ntitle: Test article\r\ndescription: Test description\r\nslug: stable-note\r\ntype: research\r\nauthor: Test author\r\njurisdiction: India\r\nareas: [general, constitutional-law]\r\nstatuteRefs:\r\n  - act: constitution-of-india\r\n    provision: article-14\r\nsources:\r\n  - title: Constitution\r\n    url: https://example.invalid/constitution\r\n    kind: primary\r\n    pinpoint: Article 14\r\ndraft: true\r\n---\r\n\r\n## Test body\r\n\r\nReviewed text.\r\n';
 function form(draft=null){
@@ -52,4 +54,17 @@ test('dynamic authority rows accept sparse new indices, enforce 100 slots and pr
  const draft=await inspectDraft('article',raw),edit=form(draft);
  for(const k of ['title','url','kind','pinpoint'])edit.delete('authority-0-'+k);
  assert.throws(()=>structuredSource(edit,{kind:'article',draft,raw}),'Missing existing row must not remove its authority');
+});
+
+test('visual editor is limited to safely supported content and trusted nonce script',async()=>{
+ assert.match(visualBody('## Heading\n\n**Bold** and *italic*.\n'),/data-supported="yes"/);
+ for(const value of ['# Unsupported heading','![Image](https://example.invalid/a.png)','<script>alert(1)</script>','| A | B |\n|---|---|\n| 1 | 2 |','- Item\n  - Nested','`code`']){
+  const html=visualBody(value);assert.match(html,/data-supported="no"/);assert.doesNotMatch(html,/<script>/);
+ }
+ assert.doesNotThrow(()=>new Function('('+authoringClient+')'));
+ assert.doesNotMatch(authoringClient,/<\/script/i);
+ const response=studioLayout('Editor',visualBody('Text'),200,{client:authoringClient});
+ const html=await response.text(),nonce=html.match(/<script nonce="([a-f0-9]+)">/)?.[1];
+ assert.ok(nonce);assert.ok(response.headers.get('content-security-policy').includes("script-src 'nonce-"+nonce+"'"));
+ assert.doesNotMatch(studioLayout('Other','Content').headers.get('content-security-policy'),/script-src/);
 });
