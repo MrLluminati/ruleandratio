@@ -23,7 +23,7 @@ const digest=d.news?.digest;
 const digestReports=digest?resolveDigest(entry,await publishedArticles()):[];
 const toc=headings.filter(h=>h.depth===2||h.depth===3);
 ---
-<BaseLayout title={d.title} description={d.description} eligible={true} searchType={info.label} searchSubjects={d.areas.map(areaTitle)} breadcrumbs={crumbs} article={{type:d.type==='news'?'NewsArticle':'Article',author:d.author,authorType:d.authorType,published:isoDate(d.publishedAt!),modified:d.modifiedAt?isoDate(d.modifiedAt):undefined,feed:true}}>
+<BaseLayout title={d.title} description={d.description} seo={d.seo} eligible={true} searchType={info.label} searchSubjects={d.areas.map(areaTitle)} breadcrumbs={crumbs} article={{type:d.type==='news'?'NewsArticle':'Article',author:d.author,authorType:d.authorType,published:isoDate(d.publishedAt!),modified:d.modifiedAt?isoDate(d.modifiedAt):undefined,feed:true}}>
  <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href={`/${info.section}/`}>{section?.title}</a><span aria-hidden="true">/</span><span aria-current="page">{d.title}</span></nav>
  <article class="article-shell">
   <header class="article-header">
