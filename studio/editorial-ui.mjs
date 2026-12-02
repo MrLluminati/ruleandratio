@@ -34,13 +34,33 @@ const css=`
 @media(max-width:900px){.authoring-shell .authoring{grid-template-columns:minmax(0,1fr)}.authoring-shell .settings-column .meta-grid,.authoring-shell .settings-column .subject-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:690px){.shell.authoring-shell,.shell.authoring-shell.navigation-collapsed{display:block}.authoring-shell .settings-column .meta-grid,.authoring-shell .settings-column .subject-grid{grid-template-columns:1fr}.authoring-shell .visual-content,.authoring-shell .article-body{min-height:420px}}
 
+/* Editorial navigation rail and article-end metadata panels. */
+.sidebar nav a:has(.sidebar-link-label){display:flex;align-items:center;gap:10px}
+.sidebar nav a svg{flex:none}
+.authoring-shell .workspace-controls .sidebar-toggle{display:grid;place-items:center;width:36px;height:36px;padding:0}
+.authoring-shell .sidebar-toggle[aria-expanded=false] svg{transform:scaleX(-1)}
+.shell.authoring-shell.navigation-collapsed{grid-template-columns:56px minmax(0,1fr)}
+.authoring-shell.navigation-collapsed .sidebar{padding:14px 6px}
+.authoring-shell.navigation-collapsed .sidebar>div:first-child,.authoring-shell.navigation-collapsed .sidebar .sidebar-footer,.authoring-shell.navigation-collapsed .sidebar .nav-label,.authoring-shell.navigation-collapsed .sidebar-link-label{display:none}
+.authoring-shell.navigation-collapsed .sidebar nav a{justify-content:center;padding:10px 6px}
+.authoring-shell .references-panel,.authoring-shell .seo-panel{margin-top:20px}
+.authoring-shell .references-panel .authority-row{background:white}
+.seo-counts{display:flex;flex-wrap:wrap;gap:12px;color:#52677a;font-size:12px;margin:8px 0}
+.seo-preview{display:grid;gap:6px;border:1px solid #dce3e9;border-radius:6px;padding:14px;background:white;overflow-wrap:anywhere}
+.seo-preview-title{font-size:18px;color:#245bb3}
+.seo-site,.seo-preview-description{font-size:13px;color:#52677a}
+.featured-image-empty{min-height:100px;display:grid;place-items:center;border:1px dashed #9baebd;border-radius:6px;background:white;color:#8195a6;margin-top:12px}
+@media(max-width:690px){.shell.authoring-shell.navigation-collapsed{display:block}.authoring-shell.navigation-collapsed .sidebar{padding:6px}.authoring-shell.navigation-collapsed .sidebar nav{display:flex;flex-wrap:wrap;gap:4px}.authoring-shell.navigation-collapsed .sidebar nav a{padding:6px 10px}}
+
 `;
+const sidebarIcon=(name)=>'<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+({left:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/>',right:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16m-7-11 3 3-3 3"/>',home:'<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>',documents:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',add:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M12 8v8m-4-4h8"/>',review:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>'}[name]??'')+'</svg>';
+const sidebarLink=(url,label,active,icon)=>'<a href="'+esc(url)+'"'+(active?' aria-current="page"':'')+' title="'+esc(label)+'" aria-label="'+esc(label)+'">'+sidebarIcon(icon)+'<span class="sidebar-link-label">'+esc(label)+'</span></a>';
 export function studioLayout(title,body,status=200,{actor,active='documents',breadcrumb='Editorial workspace',client=null}={}){
  const admin=actor?.role==='owner'||actor?.role==='admin';
- const nav=navLink('/studio','Dashboard',active==='dashboard')+navLink('/studio/documents','Publications',active==='documents')+(admin?navLink('/studio/create','New publication',active==='create'):'')+navLink('/studio/documents?status=in-review','Review queue',active==='reviews');
+ const nav=sidebarLink('/studio','Dashboard',active==='dashboard','home')+sidebarLink('/studio/documents','Publications',active==='documents','documents')+(admin?sidebarLink('/studio/create','New publication',active==='create','add'):'')+sidebarLink('/studio/documents?status=in-review','Review queue',active==='reviews','review');
  const nonce=client?crypto.randomUUID().replaceAll('-',''):null;
  const script=client?'<script nonce="'+nonce+'">('+client+')();</script>':'';
- const workspaceControls=client?'<div class="workspace-controls" hidden data-workspace-controls><button type="button" class="button secondary" data-toggle-navigation aria-controls="studio-sidebar" aria-expanded="true">Hide navigation</button><button type="button" class="button secondary" data-toggle-settings aria-controls="publication-settings" aria-expanded="true">Hide settings</button></div>':'';
+ const workspaceControls=client?'<div class="workspace-controls" hidden data-workspace-controls><button type="button" class="button secondary sidebar-toggle" data-toggle-navigation aria-controls="studio-sidebar" aria-expanded="true" aria-label="Hide navigation" title="Hide navigation">'+sidebarIcon('left')+'</button><button type="button" class="button secondary sidebar-toggle" data-toggle-settings aria-controls="publication-settings" aria-expanded="true" aria-label="Hide settings" title="Hide settings">'+sidebarIcon('right')+'</button></div>':'';
  const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(title)+' | Rule &amp; Ratio Studio</title><style>'+css+'</style></head><body><a class="skip" href="#main">Skip to content</a><div class="shell'+(client?' authoring-shell':'')+'"><aside class="sidebar" id="studio-sidebar"><div><a class="brand" href="/studio">Rule <em>&amp;</em> Ratio</a><div class="eyebrow">Editorial Studio</div></div><nav aria-label="Studio navigation"><span class="eyebrow nav-label">Workspace</span>'+nav+'</nav><div class="sidebar-footer">Independent Indian legal research.<br><a href="https://ruleandratio.in/" rel="noreferrer">Visit public website</a></div></aside><div class="workspace"><header class="topbar"><span class="context">'+esc(breadcrumb)+'</span><div class="actions"><strong><span class="private-dot"></span>Private staging</strong>'+(actor?'<span class="muted">'+esc(actor.role)+'</span>':'')+'<a href="/cdn-cgi/access/logout">Sign out</a></div>'+workspaceControls+'</header><main class="main" id="main"><div class="eyebrow">Editorial workspace</div><h1>'+esc(title)+'</h1>'+body+'<footer class="footer">Rule &amp; Ratio · Private editorial workspace · Approval is not publication</footer></main></div></div>'+script+'</body></html>';
  return new Response(html,{status,headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, private','referrer-policy':'same-origin','x-content-type-options':'nosniff','x-frame-options':'DENY','x-robots-tag':'noindex, nofollow','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"+(nonce?"; script-src 'nonce-"+nonce+"'":"")}});
 }
