@@ -146,6 +146,9 @@ try{
  assert.equal(await page.getByRole('navigation',{name:'Studio navigation'}).getByRole('link',{name:'Dashboard'}).isVisible(),true);
  assert.equal(await page.locator('#studio-sidebar .sidebar-link-label').first().isVisible(),false);
  assert.equal(await page.locator('[data-toggle-navigation] svg').count(),1);
+ assert.equal(await page.locator('#studio-sidebar [data-toggle-navigation]').count(),1);
+ assert.equal(await page.locator('[data-settings-dock] [data-toggle-settings]').count(),1);
+ assert.equal(await page.locator('.topbar .sidebar-toggle').count(),0);
  assert.ok(await writingWidth()>initialWidth);
  const navHiddenWidth=await writingWidth();
  await page.getByRole('button',{name:'Hide settings',exact:true}).click();
@@ -156,6 +159,7 @@ try{
  await page.getByRole('button',{name:'Create draft'}).click();
  assert.equal(await page.locator('#publication-settings').isVisible(),true,'Required metadata must reopen the settings panel');
  assert.equal(await page.getByLabel('Publication title').inputValue(),'Browser editorial note');
+ await page.getByRole('tab',{name:'SEO',exact:true}).click();
  await page.getByLabel('Description',{exact:true}).fill('Synthetic browser test');
  assert.equal(await page.locator('.writing-column .references-panel').count(),1);
  assert.equal(await page.locator('.writing-column .seo-panel').count(),1);
@@ -164,8 +168,11 @@ try{
  assert.equal(await page.locator('[data-seo-preview-title]').innerText(),'Browser editorial note | Rule & Ratio');
  assert.equal(await page.locator('[data-seo-preview-description]').innerText(),'Synthetic browser test');
  await page.getByRole('button',{name:'Hide settings',exact:true}).click();
- assert.equal(await page.locator('.references-panel').isVisible(),true);
  assert.equal(await page.locator('.seo-panel').isVisible(),true);
+ assert.equal(await page.locator('.references-panel').isVisible(),false);
+ await page.getByRole('tab',{name:'SEO',exact:true}).press('ArrowLeft');
+ assert.equal(await page.locator('.references-panel').isVisible(),true);
+ assert.equal(await page.locator('.seo-panel').isVisible(),false);
  await page.getByRole('button',{name:'Show settings',exact:true}).click();
  await page.getByLabel('Author',{exact:true}).fill('Test author');
  await page.getByRole('searchbox',{name:'Find areas of law'}).fill('constitutional');
@@ -188,7 +195,21 @@ try{
  assert.equal(await page.getByRole('heading',{name:'Publication details',exact:true}).count(),0,'Structured edit must not duplicate read-only metadata');
  const widths=await page.locator('.authoring').evaluate(el=>({writing:el.querySelector('.writing-column').getBoundingClientRect().width,settings:el.querySelector('.settings-column').getBoundingClientRect().width,writingTop:el.querySelector('.writing-column').getBoundingClientRect().top,settingsTop:el.querySelector('.settings-column').getBoundingClientRect().top}));
  assert.ok(widths.writing>=widths.settings*2,'Desktop writing area should occupy most of the editor');
- assert.equal(widths.writingTop,widths.settingsTop,'Desktop settings must sit alongside the writing area');
+ assert.ok(widths.settingsTop<widths.writingTop,'Settings start at viewport top');
+ const actionOrder=await page.evaluate(()=>({save:document.querySelector('button[form="article-edit-form"]').getBoundingClientRect().top,editor:document.querySelector('.writing-column').getBoundingClientRect().top}));
+ assert.ok(actionOrder.save<actionOrder.editor,'Save button should precede the editor');
+ await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+ const pinned=await page.evaluate(()=>{
+  const left=document.querySelector('#studio-sidebar'),dock=document.querySelector('[data-settings-dock]'),settings=document.querySelector('#publication-settings');
+  const y=window.scrollY;settings.scrollTop=settings.scrollHeight;
+  const last=settings.querySelector('.featured-image-panel').getBoundingClientRect();
+  return {y,afterY:window.scrollY,left:Math.abs(left.getBoundingClientRect().top),right:Math.abs(dock.getBoundingClientRect().top),rightBottom:dock.getBoundingClientRect().bottom,viewport:innerHeight,scroll:settings.scrollTop,lastBottom:last.bottom};
+ });
+ assert.ok(pinned.y>0,'Main article must be scrollable');
+ assert.ok(pinned.left<=2&&pinned.right<=2,'Both sidebars remain at viewport top during article scrolling');
+ assert.ok(pinned.rightBottom<=pinned.viewport+2&&pinned.lastBottom<=pinned.viewport+2,'Last settings item must be reachable');
+ assert.equal(pinned.y,pinned.afterY,'Settings scroll must not move article');
+ await page.evaluate(()=>{document.querySelector('#publication-settings').scrollTop=0;window.scrollTo(0,0)});
  const savedTitle=await page.getByLabel('Publication title').inputValue();
  await page.getByRole('button',{name:'Hide settings',exact:true}).click();
  await page.getByRole('button',{name:'Show settings',exact:true}).click();
@@ -200,7 +221,9 @@ try{
  await page.getByRole('button',{name:'Save new revision'}).click();
  await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
  assert.equal(sql.prepare("SELECT current_revision_hash FROM editorial_documents WHERE title='Browser editorial note'").get().current_revision_hash,originalRevision);
+ await page.getByRole('tab',{name:'SEO',exact:true}).click();
  await page.getByLabel('Description',{exact:true}).fill('Updated description');
+ await page.getByRole('tab',{name:'References',exact:true}).click();
  const rich=page.getByRole('textbox',{name:'Visual article content'});
  await rich.fill('Synthetic visual body.');
  const selectVisualText=()=>page.evaluate(()=>{const box=document.querySelector('[data-visual-content]');box.focus();const r=document.createRange();r.selectNodeContents(box);const selection=getSelection();selection.removeAllRanges();selection.addRange(r);document.dispatchEvent(new Event('selectionchange'))});
