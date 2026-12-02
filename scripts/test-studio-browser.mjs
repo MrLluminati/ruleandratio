@@ -29,7 +29,7 @@ try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
   return 'https://127.0.0.1:'+server.address().port;
  };
- for(const name of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0005_member_workspace.sql','0006_billing_sandbox.sql','0007_current_review.sql','0008_member_verified_email.sql','0013_member_profile_details.sql','0014_publication_release_contract.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0005_member_workspace.sql','0006_billing_sandbox.sql','0007_current_review.sql','0008_member_verified_email.sql','0013_member_profile_details.sql','0014_publication_release_contract.sql','0015_staff_profile_details.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+name,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
  sql.prepare('INSERT INTO member_profiles(id,issuer,subject,created_at) VALUES (?,?,?,?)').run('m','synthetic','synthetic',now);
  const createSession=()=>sql.prepare('INSERT INTO member_sessions(token_hash,member_id,created_at,expires_at) VALUES (?,?,?,?)').run(hash,'m',now,now+600);
@@ -139,10 +139,21 @@ try{
  await navigationMenu.getByRole('link',{name:'My account',exact:true}).click();
  await page.getByRole('heading',{name:'My staff account'}).waitFor();
  await page.getByRole('heading',{name:'Role and permissions'}).waitFor();
+ await page.getByLabel('Full name',{exact:true}).fill('Browser test owner');
+ await page.getByLabel('Designation',{exact:true}).fill('Editor-in-Chief');
+ await page.getByLabel('Professional biography',{exact:true}).fill('Legal research and editorial oversight.');
+ await page.getByRole('button',{name:'Save profile',exact:true}).click();
+ await page.getByRole('status').filter({hasText:'Profile saved.'}).waitFor();
+ assert.equal(await page.getByLabel('Full name',{exact:true}).inputValue(),'Browser test owner');
  await navigationMenu.getByRole('link',{name:'Staff accounts',exact:true}).click();
  await page.getByRole('heading',{name:'Staff accounts',exact:true}).waitFor();
+ assert.equal(await page.getByRole('cell').filter({hasText:'Editor-in-Chief'}).count(),1);
  await navigationMenu.locator('summary[aria-label="Publications"]').click();
  await navigationMenu.getByRole('link',{name:'New publication'}).click();
+ await page.locator('[data-settings-heading]').waitFor({state:'visible'});
+ await page.evaluate(()=>window.scrollTo(0,0));
+ const headerAlignment=await page.evaluate(()=>{const a=document.querySelector('.topbar').getBoundingClientRect(),b=document.querySelector('.settings-heading').getBoundingClientRect(),l=document.querySelector('.sidebar-heading').getBoundingClientRect();return {workspace:a.bottom,settings:b.bottom,navigation:l.bottom,scroll:window.scrollY}});
+ assert.ok(Math.abs(headerAlignment.workspace-headerAlignment.settings)<=2&&Math.abs(headerAlignment.workspace-headerAlignment.navigation)<=2,'Workspace and sidebar header baselines align: '+JSON.stringify(headerAlignment));
  await page.getByLabel('Publication title').fill('Browser editorial note');
  assert.equal(await page.getByLabel('URL slug').inputValue(),'browser-editorial-note');
  // Both sidebars collapse independently; hidden fields still participate in form validation.
