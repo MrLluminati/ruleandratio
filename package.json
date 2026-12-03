@@ -25,7 +25,7 @@
     "test:editorial": "node --test scripts/test-editorial.mjs scripts/test-editorial-cms.mjs scripts/test-public-release-bridge.mjs scripts/test-public-release-handoff.mjs scripts/test-public-release-provenance.mjs scripts/test-public-member-catalogue-sync.mjs scripts/test-private-premium-release.mjs scripts/test-structured-authoring.mjs",
     "editorial:cms": "node scripts/editorial-cms.mjs",
     "test:statutes": "node --test scripts/test-statute-versions.mjs",
-    "test:studio": "node --test scripts/test-studio.mjs scripts/test-auth-worker.mjs scripts/test-editorial-workspace.mjs scripts/test-member-workspace.mjs scripts/test-billing-sandbox.mjs scripts/test-studio-integration.mjs",
+    "test:studio": "node --test scripts/test-studio.mjs scripts/test-auth-worker.mjs scripts/test-editorial-workspace.mjs scripts/test-member-workspace.mjs scripts/test-billing-sandbox.mjs scripts/test-studio-integration.mjs scripts/test-media-workspace.mjs",
     "studio:preflight": "node scripts/studio-preflight.mjs"
   },
   "dependencies": {
