@@ -82,7 +82,7 @@ export function makeWorker({keyset=keys,fetchToken=nativeTokenFetch,clock=nowSec
     const row=await first(db,'SELECT id,role,status FROM staff_accounts WHERE issuer=? AND subject=?',issuer,claims.sub);
     const actor=row&&{...row,kind:'staff',accessEmail:validEmail(claims.email)?claims.email:undefined};
     if(!canStaff(actor,'studio:read'))return forbidden();
-    if(env.STUDIO_ENABLED==='true'&&(u.pathname==='/studio'||u.pathname.startsWith('/studio/')))return editorialRoute(req,db,actor,now);
+    if(env.STUDIO_ENABLED==='true'&&(u.pathname==='/studio'||u.pathname.startsWith('/studio/')))return editorialRoute(req,db,actor,now,env.MEDIA);
     if(req.method!=='GET')return response('Method not allowed',405,{allow:'GET'});
     if(!['/','/api/session'].includes(u.pathname))return page('Not found','<p>No such staff route.</p>',404);
     if(u.pathname==='/'&&env.STUDIO_ENABLED==='true')return redirect('/studio');
