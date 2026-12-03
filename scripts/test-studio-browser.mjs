@@ -29,7 +29,7 @@ try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
   return 'https://127.0.0.1:'+server.address().port;
  };
- for(const name of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0005_member_workspace.sql','0006_billing_sandbox.sql','0007_current_review.sql','0008_member_verified_email.sql','0013_member_profile_details.sql','0014_publication_release_contract.sql','0015_staff_profile_details.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0005_member_workspace.sql','0006_billing_sandbox.sql','0007_current_review.sql','0008_member_verified_email.sql','0013_member_profile_details.sql','0014_publication_release_contract.sql','0015_staff_profile_details.sql','0018_staff_media_library.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+name,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
  sql.prepare('INSERT INTO member_profiles(id,issuer,subject,created_at) VALUES (?,?,?,?)').run('m','synthetic','synthetic',now);
  const createSession=()=>sql.prepare('INSERT INTO member_sessions(token_hash,member_id,created_at,expires_at) VALUES (?,?,?,?)').run(hash,'m',now,now+600);
@@ -123,18 +123,36 @@ try{
  // This is not a test of Cloudflare Access itself; authentication is exercised in the Worker tests.
  const owner={id:'browser-owner',kind:'staff',role:'owner',status:'active'};
  sql.prepare("INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,?,?,'owner','active',?)").run(owner.id,'synthetic','browser-owner',now);
+ const mediaObjects=new Map(),mediaBucket={async put(key,bytes){mediaObjects.set(key,new Uint8Array(bytes));return {key}},async get(key){const bytes=mediaObjects.get(key);return bytes?{size:bytes.length,arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}:null}};
  let studio;
  studio=await listen(async(req,res)=>{
   try{
    const chunks=[];for await(const chunk of req)chunks.push(chunk);
    const request=new Request(new URL(req.url,studio),{method:req.method,headers:req.headers,...(req.method==='POST'?{body:Buffer.concat(chunks)}:{})});
-   const result=await editorialRoute(request,DB,owner,now);
+   const result=await editorialRoute(request,DB,owner,now,mediaBucket);
    res.writeHead(result.status,Object.fromEntries(result.headers)).end(Buffer.from(await result.arrayBuffer()));
   }catch{res.writeHead(500).end()}
  });
  await page.setViewportSize({width:1440,height:850});
  await page.goto(studio+'/studio');
  const navigationMenu=page.getByRole('navigation',{name:'Studio navigation'});
+ await navigationMenu.getByRole('link',{name:'Media library',exact:true}).click();
+ await page.getByRole('heading',{name:'Media library',exact:true,level:1}).waitFor();
+ await page.getByLabel('Image file',{exact:true}).setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aW4sAAAAASUVORK5CYII=','base64')});
+ await page.getByLabel('Image title',{exact:true}).fill('Synthetic image');
+ await page.getByLabel('Alternative text',{exact:true}).fill('Synthetic test pixel');
+ await page.getByLabel('Attribution / credit',{exact:true}).fill('Test author');
+ await page.getByLabel('Copyright or licence information',{exact:true}).fill('Synthetic own work');
+ await page.getByRole('checkbox',{name:/I confirm the image may be stored/}).check();
+ await page.getByRole('button',{name:'Upload image',exact:true}).click();
+ await page.getByText('Image uploaded to the private library.',{exact:true}).waitFor();
+ const preview=page.getByRole('img',{name:'Synthetic test pixel'});
+ await preview.scrollIntoViewIfNeeded();
+ await page.waitForFunction(()=>document.querySelector('.media-card img')?.naturalWidth===1);
+ assert.equal(await preview.count(),1);
+ for(const width of [1440,390,320]){await page.setViewportSize({width,height:850});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Media page horizontal overflow at '+width)}
+ await page.setViewportSize({width:1440,height:850});
+ await page.goto(studio+'/studio');
  await navigationMenu.locator('summary[aria-label="Accounts"]').click();
  await navigationMenu.getByRole('link',{name:'My account',exact:true}).click();
  await page.getByRole('heading',{name:'My staff account'}).waitFor();
