@@ -107,12 +107,12 @@ async function getDoc(db,actor,id){
 function docGuard(d,actor,cap){
  return {sql:'EXISTS (SELECT 1 FROM editorial_documents d WHERE d.id=? AND d.current_revision_hash=? AND d.review_plan_hash=? AND d.status=? AND d.generation=? AND '+accessSQL+')',args:[d.id,d.current_revision_hash,d.review_plan_hash,d.status,d.generation,actor.role,actor.id,cap]};
 }
-export async function editorialRoute(req,db,actor,now,mediaBucket=null){
+export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetrics={}){
  try{
   if(!canStaff(actor,'studio:read'))problem('Access denied',403);
   const url=new URL(req.url);
   if(req.method==='POST'&&(req.headers.get('origin')!==url.origin||req.headers.get('sec-fetch-site')==='cross-site'))problem('Origin rejected',403);
-  if(url.pathname==='/studio/media'||url.pathname.startsWith('/studio/media/'))return mediaRoute(req,db,actor,now,mediaBucket);
+  if(url.pathname==='/studio/media'||url.pathname.startsWith('/studio/media/'))return mediaRoute(req,db,actor,now,mediaBucket,mediaMetrics);
   const scope="(? IN ('owner','admin') OR EXISTS(SELECT 1 FROM editorial_assignments x WHERE x.document_id=d.id AND x.staff_id=?))",scopeArgs=[actor.role,actor.id];
   const createLink=boss(actor)?link('/studio/create','New publication','button'):'';
   if(url.pathname==='/studio/accounts'){

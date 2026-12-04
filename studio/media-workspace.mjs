@@ -1,8 +1,9 @@
 import {canStaff} from './permissions.mjs';
+import {MEDIA_LIMITS,inspectBucket,accountStorage,uploadBlock,usageLevel} from './media-usage.mjs';
 import {studioLayout,esc,date,link} from './editorial-ui.mjs';
 
 export const MAX_IMAGE_BYTES=5*1024*1024;
-const MAX_REQUEST=MAX_IMAGE_BYTES+32768,MAX_ASSETS=200,MAX_TOTAL=200*1024*1024;
+const MAX_REQUEST=MAX_IMAGE_BYTES+32768,MAX_ASSETS=MEDIA_LIMITS.objects,MAX_TOTAL=MEDIA_LIMITS.bytes;
 const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const fail=(message,status=422)=>{throw Object.assign(Error(message),{status})};
 const statement=(db,sql,...args)=>db.prepare(sql).bind(...args);
@@ -78,13 +79,27 @@ async function readUpload(req){
  if(file.type&&file.type!=='application/octet-stream'&&file.type!==info.mime)fail('Image type does not match its header');
  return {...data,...info,bytes};
 }
-function renderLibrary(rows,total,page,saved){
- const field=(key,label,required=true)=>'<label>'+esc(label)+'<input name="'+key+'" maxlength="'+textLimits[key]+'"'+(required?' required':'')+'></label>';
- const form='<section><h2>Upload image</h2><p class="muted">Private staging only. PNG, JPEG or WebP; maximum 5 MiB, 6000 pixels per side and 24 megapixels. Do not upload confidential case materials, personal data or restricted images.</p><form method="post" action="/studio/media" enctype="multipart/form-data"><label>Image file<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+field('title','Image title')+field('alt','Alternative text')+field('caption','Caption (optional)',false)+field('credit','Attribution / credit')+field('rights','Copyright or licence information')+'<label class="check"><input type="checkbox" name="permission" value="yes" required> I confirm the image may be stored for editorial use and is not subject to privacy or reporting restrictions.</label><button type="submit">Upload image</button></form></section>';
- const cards=rows.map(r=>'<article class="media-card"><img src="/studio/media/'+esc(r.id)+'/image" alt="'+esc(r.alt_text)+'" loading="lazy"><div><h3>'+esc(r.title)+'</h3><p class="muted">'+esc(r.mime)+' · '+esc(r.width)+' × '+esc(r.height)+' · '+esc(bytesLabel(r.bytes))+'</p><dl><dt>Alternative text</dt><dd>'+esc(r.alt_text)+'</dd>'+(r.caption?'<dt>Caption</dt><dd>'+esc(r.caption)+'</dd>':'')+'<dt>Attribution</dt><dd>'+esc(r.credit)+'</dd><dt>Rights</dt><dd>'+esc(r.rights_note)+'</dd><dt>Uploaded (UTC)</dt><dd>'+esc(date(r.created_at))+'</dd></dl></div></article>').join('');
- return (saved?'<p class="success">Image uploaded to the private library.</p>':'')+'<p class="muted">Images remain private. Featured image assignment and publication are separate future steps. Metadata and original bytes are immutable in this release.</p>'+form+'<section><h2>Media library</h2><p class="muted">'+esc(total)+' of '+MAX_ASSETS+' image slots · Page '+page+'</p><div class="media-grid">'+(cards||'<p>No images uploaded yet.</p>')+'</div><div class="actions">'+(page>1?link('/studio/media?page='+(page-1),'Previous','button secondary'):'')+(page*12<total?link('/studio/media?page='+(page+1),'Next','button secondary'):'')+'</div></section>';
+const all=async(db,sql,...args)=>(await statement(db,sql,...args).all()).results;
+const lockRow=db=>first(db,'SELECT upload_id,created_at FROM staff_media_upload_lock WHERE singleton=1');
+const registry=db=>all(db,'SELECT id,bytes FROM staff_media_assets ORDER BY id');
+const scan=async(bucket,records)=>{try{return await inspectBucket(bucket,records)}catch{return null}};
+const mib=n=>(n/1048576).toFixed(2)+' MiB';
+const gb=n=>(n/1e9).toFixed(3)+' GB';
+function storagePanel(records,inventory,account,lock){
+ const used=records.reduce((n,r)=>n+r.bytes,0),registeredLevel=usageLevel(Math.max(used/MAX_TOTAL,records.length/MAX_ASSETS),.7,.8,1);
+ const meter=(label,value,max,display,level)=>'<div class="media-meter" data-level="'+esc(level)+'"><span>'+esc(label)+'</span><strong>'+esc(display)+'</strong><progress aria-label="'+esc(label)+'" max="'+max+'" value="'+Math.min(value,max)+'"></progress><small>'+esc(({normal:'Within limit',warning:'Warning',critical:'Critical warning',blocked:'Limit reached'})[level])+'</small></div>';
+ const blocked=lock?'Upload in progress or previous upload unresolved. New uploads are paused.':uploadBlock(inventory,account);
+ const discrepancies=inventory?'<p>Bucket inventory: '+inventory.objects+' objects · '+mib(inventory.bytes)+' payload. Unregistered: '+inventory.unregistered+' ('+mib(inventory.unregisteredBytes)+'); missing: '+inventory.missing+'; size mismatch: '+inventory.mismatched+'.</p>':'<p class="warning">Actual bucket inventory unavailable; uploads are paused.</p>';
+ const accountPanel=account.state==='available'?meter('Account-wide Standard storage (reported)',account.bytes,1e10,gb(account.bytes)+' / 10 GB',account.level)+'<p class="muted">Warning at 7 GB; critical at 8 GB; CMS upload stop at 9 GB. Cloudflare metrics may lag. Infrequent Access: '+(account.infrequentBytes===null?'not reported':gb(account.infrequentBytes))+'.</p>':'<p class="warning">'+(account.state==='not-configured'?'Account-wide storage monitoring not configured. Only the private bucket is protected.':'Configured account-wide metrics unavailable. Uploads are paused.')+'</p>';
+ return '<section class="media-storage"><h2>Storage and cost protection</h2><div class="media-meters">'+meter('Registered media',used,MAX_TOTAL,mib(used)+' / 200 MiB',registeredLevel)+meter('Image slots',records.length,MAX_ASSETS,records.length+' / 200',usageLevel(records.length/MAX_ASSETS,.7,.8,1))+(inventory?meter('Actual bucket payload',inventory.bytes,MAX_TOTAL,mib(inventory.bytes)+' / 200 MiB',inventory.level):'')+'</div>'+discrepancies+accountPanel+(blocked?'<p class="warning" role="alert">'+esc(blocked)+'</p>':'')+'<p class="muted">Staging limits: warning at 70%, critical at 80%, upload cap at 200 MiB or 200 objects. These are current usage snapshots, not monthly billable GB-months, Class A/B operation totals or a payment cap. Billing alerts are configured separately in Cloudflare.</p><div class="actions"><a href="/studio/media">Refresh usage</a><a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">Cloudflare billing and R2 metrics</a></div></section>';
 }
-export async function mediaRoute(req,db,actor,now,bucket){
+function renderLibrary(rows,total,page,saved,records,inventory,account,lock){
+ const field=(key,label,required=true)=>'<label>'+esc(label)+'<input name="'+key+'" maxlength="'+textLimits[key]+'"'+(required?' required':'')+'></label>';
+ const form='<section><details class="media-upload"><summary>Add Media</summary><p class="muted">Private staging only. PNG, JPEG or WebP; maximum 5 MiB, 6000 pixels per side and 24 megapixels. Do not upload confidential case materials, personal data or restricted images.</p><form method="post" action="/studio/media" enctype="multipart/form-data"><label>Image file<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+field('title','Image title')+field('alt','Alternative text')+field('caption','Caption (optional)',false)+field('credit','Attribution / credit')+field('rights','Copyright or licence information')+'<label class="check"><input type="checkbox" name="permission" value="yes" required> I confirm the image may be stored for editorial use and is not subject to privacy or reporting restrictions.</label><button type="submit">Upload image</button></form></details></section>';
+ const cards=rows.map(r=>'<article class="media-card"><img src="/studio/media/'+esc(r.id)+'/image" alt="'+esc(r.alt_text)+'" loading="lazy"><div><h3>'+esc(r.title)+'</h3><p class="muted">'+esc(r.mime)+' · '+esc(r.width)+' × '+esc(r.height)+' · '+esc(bytesLabel(r.bytes))+'</p><dl><dt>Alternative text</dt><dd>'+esc(r.alt_text)+'</dd>'+(r.caption?'<dt>Caption</dt><dd>'+esc(r.caption)+'</dd>':'')+'<dt>Attribution</dt><dd>'+esc(r.credit)+'</dd><dt>Rights</dt><dd>'+esc(r.rights_note)+'</dd><dt>Uploaded (UTC)</dt><dd>'+esc(date(r.created_at))+'</dd></dl></div></article>').join('');
+ return (saved?'<p class="success">Image uploaded to the private library.</p>':'')+'<p class="muted">Images remain private. Featured image assignment and publication are separate future steps. Metadata and original bytes are immutable in this release.</p>'+storagePanel(records,inventory,account,lock)+(lock||uploadBlock(inventory,account)?'':form)+'<section><h2>Media library</h2><p class="muted">'+esc(total)+' of '+MAX_ASSETS+' image slots · Page '+page+'</p><div class="media-grid">'+(cards||'<p>No images uploaded yet.</p>')+'</div><div class="actions">'+(page>1?link('/studio/media?page='+(page-1),'Previous','button secondary'):'')+(page*12<total?link('/studio/media?page='+(page+1),'Next','button secondary'):'')+'</div></section>';
+}
+export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
  const layout=(title,body,status=200)=>studioLayout(title,body,status,{actor,active:'media',breadcrumb:'Media library',mediaImages:true});
  try{
   if(!canStaff(actor,'studio:read')||!['owner','admin'].includes(actor.role))fail('Access denied',403);
@@ -103,25 +118,46 @@ export async function mediaRoute(req,db,actor,now,bucket){
   if(url.pathname!=='/studio/media')fail('Not found',404);
   if(req.method==='GET'){
    const raw=url.searchParams.get('page')??'1';if(!/^[1-9]\d{0,3}$/.test(raw))fail('Invalid page',400);
-   const page=Number(raw),total=(await first(db,'SELECT COUNT(*) AS n FROM staff_media_assets')).n;
+   const page=Number(raw),records=await registry(db),total=records.length;
+   const lock=await lockRow(db),inventory=lock?null:await scan(bucket,records),account=await accountStorage(metrics);
+   const currentLock=lock||await lockRow(db);
    const rows=(await statement(db,'SELECT * FROM staff_media_assets ORDER BY created_at DESC,id LIMIT 12 OFFSET ?',(page-1)*12).all()).results;
-   return layout('Media library',renderLibrary(rows,total,page,url.searchParams.get('saved')==='1'));
+   return layout('Media library',renderLibrary(rows,total,page,url.searchParams.get('saved')==='1',records,currentLock?null:inventory,account,currentLock));
   }
   if(req.method!=='POST')fail('Method not allowed',405);
   if(req.headers.get('origin')!==url.origin||req.headers.get('sec-fetch-site')==='cross-site')fail('Origin rejected',403);
+  if(await lockRow(db))fail('Upload in progress or previous upload unresolved. Ask an administrator to reconcile if it persists.',409);
   const used=await first(db,'SELECT COUNT(*) AS n,COALESCE(SUM(bytes),0) AS total FROM staff_media_assets');
   if(used.n>=MAX_ASSETS||used.total>=MAX_TOTAL)fail('Private media quota reached',409);
   const data=await readUpload(req);
   if(used.total+data.bytes.length>MAX_TOTAL)fail('Private media quota reached',409);
   const digest=await sha(data.bytes),id=crypto.randomUUID(),tx=crypto.randomUUID();
-  const stored=await bucket.put(objectKey(id),data.bytes,{onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:data.mime}});
-  if(!stored)fail('Image could not be stored',503);
+  // Serialize the actual bucket preflight and write across Worker instances.
+  // Never auto-expire this lock: a terminated invocation may have written an object.
+  try{await db.batch([
+   statement(db,'INSERT INTO studio_mutation_guards(id,allowed) VALUES (?,CASE WHEN '+active+' AND NOT EXISTS(SELECT 1 FROM staff_media_upload_lock) THEN 1 ELSE 0 END)',tx,actor.id,actor.role),
+   statement(db,'INSERT INTO staff_media_upload_lock(singleton,upload_id,actor_id,created_at,bytes) VALUES (1,?,?,?,?)',id,actor.id,now,data.bytes.length),
+   statement(db,'DELETE FROM studio_mutation_guards WHERE id=?',tx)
+  ])}catch{fail('Another upload is in progress or the media upload lock needs reconciliation.',409)}
+  let attempted=false;
+  try{
+   const inventory=await scan(bucket,await registry(db)),account=await accountStorage(metrics),blocked=uploadBlock(inventory,account,data.bytes.length);
+   if(blocked)fail(blocked,409);
+   attempted=true;
+   const stored=await bucket.put(objectKey(id),data.bytes,{onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:data.mime}});
+   if(!stored)fail('Image could not be stored; upload lock retained for reconciliation.',503);
+  }catch(e){
+   if(!attempted)await statement(db,'DELETE FROM staff_media_upload_lock WHERE upload_id=?',id).run();
+   if(attempted)fail('Image write could not be confirmed. Uploads paused until private storage is reconciled.',503);
+   throw e;
+  }
   // A transactional D1 guard rechecks role and quota. If a write is ambiguous, retain
   // the unreferenced private object for later reconciliation rather than delete a committed asset.
   try{await db.batch([
-   statement(db,'INSERT INTO studio_mutation_guards(id,allowed) VALUES (?,CASE WHEN '+active+' AND (SELECT COUNT(*) FROM staff_media_assets)<? AND (SELECT COALESCE(SUM(bytes),0) FROM staff_media_assets)+?<=? THEN 1 ELSE 0 END)',tx,actor.id,actor.role,MAX_ASSETS,data.bytes.length,MAX_TOTAL),
+   statement(db,'INSERT INTO studio_mutation_guards(id,allowed) VALUES (?,CASE WHEN '+active+' AND EXISTS(SELECT 1 FROM staff_media_upload_lock WHERE upload_id=?) AND (SELECT COUNT(*) FROM staff_media_assets)<? AND (SELECT COALESCE(SUM(bytes),0) FROM staff_media_assets)+?<=? THEN 1 ELSE 0 END)',tx,actor.id,actor.role,id,MAX_ASSETS,data.bytes.length,MAX_TOTAL),
    statement(db,'INSERT INTO staff_media_assets(id,sha256,mime,bytes,width,height,title,alt_text,caption,credit,rights_note,uploaded_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',id,digest,data.mime,data.bytes.length,data.width,data.height,data.title,data.alt,data.caption,data.credit,data.rights,actor.id,now),
    statement(db,'INSERT INTO audit_events(id,actor_staff_id,action,target_key,revision_hash,occurred_at,details_json) VALUES (?,?,?,?,?,?,?)',crypto.randomUUID(),actor.id,'media-uploaded',id,null,now,JSON.stringify({sha256:digest,bytes:data.bytes.length,mime:data.mime})),
+   statement(db,'DELETE FROM staff_media_upload_lock WHERE upload_id=?',id),
    statement(db,'DELETE FROM studio_mutation_guards WHERE id=?',tx)
   ])}catch{fail('Image registration failed; no retry is automatic. Ask an administrator to reconcile private storage.',409)}
   return new Response(null,{status:303,headers:{location:'/studio/media?saved=1','cache-control':'no-store, private','referrer-policy':'no-referrer'}});
