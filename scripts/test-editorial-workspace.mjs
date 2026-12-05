@@ -222,6 +222,8 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
   const response=await call(inlinePath,actors[role]);assert.equal(response.status,200);assert.match(response.headers.get('cache-control'),/no-store/);assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
  }
  assert.equal((await call(inlinePath.replace('index=0','index=1'),actors.owner)).status,404);
+ assert.equal((await call(inlinePath,actors.other)).status,404);
+ assert.equal((await call(inlinePath.replace(held.hash,'a'.repeat(64)),actors.owner)).status,404);
  assert.equal((await call(initialPath+'/inline-image?revision='+initialRevision.sha256+'&index=0',actors.author)).status,404);
  assert.match(await (await call(p+'?view=edit',actors.owner)).text(),/Inline images require individual legal verification/);
  assert.equal((await call(p+'/submit',actors.owner,held)).status,303);
@@ -238,6 +240,9 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'public',publicCopy:'yes'})).status,422);
  assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'premium',premiumCopy:'yes'})).status,422);
  assert.equal((await call(p+'/reopen',actors.owner,{...version(),reason:'Remove test image'})).status,303);
+ assert.equal((await call(p+'/edit',actors.owner,{...fields(),body:inlineBody+'\n\n'+marker(mediaId)})).status,303);
+ const repeated=await inspectDraft('article',sql.prepare('SELECT content FROM editorial_revisions WHERE document_id=? AND sha256=?').get(id,version().hash).content);
+ assert.equal(repeated.inlineRefs.length,2);assert.equal(repeated.data.inlineMedia.length,1);
  assert.equal((await call(p+'/edit',actors.owner,fields())).status,303);
  assert.equal((await call(inlinePath,actors.owner)).status,404);
  const old=version();
