@@ -47,7 +47,7 @@ test('rejects draft, unsupported type, private metadata, wrong path, mismatched 
  }finally{rmSync(root,{recursive:true,force:true})}
 });
 test('public media caching is isolated to verified static paths',()=>{
- const headers=readFileSync(new URL('../public/_headers',import.meta.url),'utf8');
+ const headers=readFileSync(new URL('../public/_headers',import.meta.url),'utf8').replace(/\r\n/g,'\n');
  assert.match(headers,/\/media\/\*\n  Cache-Control: public, max-age=31536000, immutable, no-transform\n  X-Content-Type-Options: nosniff/);
  assert.match(headers,/\/rr-seo-catalogue\.json\n  Access-Control-Allow-Origin: https:\/\/admin-staging\.ruleandratio\.in\n  Cache-Control: public, max-age=300/);
 });
