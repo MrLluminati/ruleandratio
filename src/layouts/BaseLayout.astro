@@ -3,22 +3,26 @@ import '../styles/global.css';
 import Masthead from '../components/Masthead.astro';
 import { indexing, siteOrigin, absolute } from '../lib/site.mjs';
 import {resolveArticleSeo} from '../lib/article-seo.mjs';
+import {resolveSocialImage} from '../lib/social-image.mjs';
+import type {Article} from '../lib/publications';
 interface Props {
  title:string; description:string; eligible?:boolean; searchType?:string; searchSubjects?:string[];
  breadcrumbs?:{name:string;path:string}[];
+ featuredImage?:Article['data']['featuredImage'];
  seo?:{title?:string;description?:string;socialTitle?:string;socialDescription?:string;noindex?:boolean};
  article?:{type:'Article'|'NewsArticle';author:string;authorType:'Person'|'Organization';published:string;modified?:string;feed?:boolean};
 }
-const {title,description,eligible=false,searchType,searchSubjects=[],breadcrumbs=[],article,seo}=Astro.props;
+const {title,description,eligible=false,searchType,searchSubjects=[],breadcrumbs=[],article,seo,featuredImage}=Astro.props;
 const metadata=resolveArticleSeo(title,description,article?seo:undefined);
 const pageTitle=!article&&title==='Home'?'Rule & Ratio | Indian Law, Judgments & Research':metadata.pageTitle;
 const indexable=indexing&&eligible&&!metadata.noindex;
 const canonical=!article&&(title==='Page not found'||title==='Search')?undefined:absolute(Astro.url.pathname);
+const socialImage=resolveSocialImage(article?featuredImage:undefined,canonical,absolute);
 const jsonLd:Record<string,unknown>[]=[];
 if(indexable&&canonical){
  if(!article&&title==='Home')jsonLd.push({'@context':'https://schema.org','@type':'WebSite',name:'Rule & Ratio',url:siteOrigin,inLanguage:'en-IN'});
  if(breadcrumbs.length>1)jsonLd.push({'@context':'https://schema.org','@type':'BreadcrumbList',itemListElement:breadcrumbs.map((item,i)=>({'@type':'ListItem',position:i+1,name:item.name,item:absolute(item.path)}))});
- if(article)jsonLd.push({'@context':'https://schema.org','@type':article.type,headline:title,description,mainEntityOfPage:canonical,url:canonical,inLanguage:'en-IN',author:{'@type':article.authorType,name:article.author},publisher:{'@type':'Organization',name:'Rule & Ratio',url:siteOrigin},datePublished:article.published,...(article.modified?{dateModified:article.modified}:{})});
+ if(article)jsonLd.push({'@context':'https://schema.org','@type':article.type,headline:title,description,mainEntityOfPage:canonical,url:canonical,inLanguage:'en-IN',author:{'@type':article.authorType,name:article.author},publisher:{'@type':'Organization',name:'Rule & Ratio',url:siteOrigin},datePublished:article.published,...(socialImage?.articleSpecific?{image:{'@type':'ImageObject',url:socialImage.url,contentUrl:socialImage.url,width:socialImage.width,height:socialImage.height,caption:featuredImage?.caption||featuredImage?.alt,creditText:featuredImage?.credit}}:{}),...(article.modified?{dateModified:article.modified}:{})});
 }
 const safeJson=(v:unknown)=>JSON.stringify(v).replace(/</g,'\\u003c');
 ---
@@ -37,7 +41,17 @@ const safeJson=(v:unknown)=>JSON.stringify(v).replace(/</g,'\\u003c');
 <meta property="og:description" content={metadata.socialDescription}/>
 <meta property="og:type" content={article?'article':'website'}/>
 {canonical&&<meta property="og:url" content={canonical}/>}
-<meta name="twitter:card" content="summary"/>
+{socialImage&&<>
+<meta property="og:image" content={socialImage.url}/>
+<meta property="og:image:secure_url" content={socialImage.url}/>
+<meta property="og:image:type" content={socialImage.mime}/>
+<meta property="og:image:width" content={String(socialImage.width)}/>
+<meta property="og:image:height" content={String(socialImage.height)}/>
+<meta property="og:image:alt" content={socialImage.alt}/>
+<meta name="twitter:image" content={socialImage.url}/>
+<meta name="twitter:image:alt" content={socialImage.alt}/>
+</>}
+<meta name="twitter:card" content={socialImage&&socialImage.width>=300&&socialImage.height>=157?'summary_large_image':'summary'}/>
 <meta name="twitter:title" content={article?metadata.socialTitle:pageTitle}/>
 <meta name="twitter:description" content={metadata.socialDescription}/>
 {article&&<meta property="article:published_time" content={article.published}/>}
