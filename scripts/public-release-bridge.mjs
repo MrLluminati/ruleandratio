@@ -44,7 +44,7 @@ export async function validatePublicRelease(manifestBytes,candidateBytes,row,{pr
  ensure(JSON.stringify(reconstructed)===JSON.stringify(m),'Release provenance mismatch');
  if(preparePR){
   ensure(ev.releaseScope==='public-release','This approval is restricted or legacy. A fresh explicit public-publication review is required for a PR branch.');
-  ensure(!['editorial-workflow-test','premium-workflow-test','testing-image-upload'].includes(identity.slug)&&!identity.slug.startsWith('rr-test-'),'Reserved staging test content cannot be pushed or prepared for a public PR');
+  ensure(!['editorial-workflow-test','premium-workflow-test','testing-image-upload','image-test-2'].includes(identity.slug)&&!identity.slug.startsWith('rr-test-'),'Reserved staging test content cannot be pushed or prepared for a public PR');
  }
  return {manifest:m,identity,scope:ev.releaseScope==='public-release'?'public-release':'restricted'};
 }

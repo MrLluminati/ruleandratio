@@ -443,6 +443,7 @@ try{
  assert.match(await page.locator('.featured-proof').innerText(),/Synthetic own work/);
  await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
  assert.equal(await page.locator('#featured-media').inputValue(),imageId+':1');
+ const beforeInlineCount=await page.locator('[data-word-count]').innerText();
  await page.getByRole('button',{name:'Insert image',exact:true}).click();
  const inlinePicker=page.getByRole('dialog',{name:'Choose inline image'});
  await inlinePicker.getByRole('button',{name:'Select In-editor upload',exact:true}).click();
@@ -450,6 +451,8 @@ try{
  const block=page.locator('[data-inline-ref]');
  await block.locator('img').waitFor();
  assert.equal(await block.getAttribute('data-inline-ref'),uploadedId+':1');
+ assert.equal(await page.locator('[data-word-count]').innerText(),beforeInlineCount);
+ assert.match(await block.innerText(),/Alternative text: Synthetic editor image/);
  await page.waitForFunction(()=>document.querySelector('[data-inline-ref] img')?.naturalWidth===1);
  assert.equal(await page.locator('#featured-media').inputValue(),imageId+':1','Inline selection must not change featured image');
  await block.getByRole('button',{name:'Move up',exact:true}).click();
@@ -460,6 +463,9 @@ try{
  await page.getByRole('button',{name:'Save new revision'}).click();
  await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
  assert.equal(await block.getAttribute('data-inline-ref'),imageId+':1');
+ assert.match(await block.locator('img').getAttribute('src'),/\/inline-image\?revision=[a-f0-9]{64}&index=0$/);
+ assert.match(await block.innerText(),/Rights: Synthetic own work/);
+ assert.equal(await page.locator('[data-word-count]').innerText(),beforeInlineCount);
  assert.match(await page.locator('textarea[name="body"]').inputValue(),/\[\[rr-inline-image:/);
  await block.getByRole('button',{name:'Remove',exact:true}).click();
  await page.getByRole('button',{name:'Save new revision'}).click();

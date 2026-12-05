@@ -8,7 +8,7 @@ import {parseMediaPreparation,verifyLiveMedia,regenerateLiveMedia} from './media
 const json=b=>Buffer.from(JSON.stringify(b,null,2)+'\n');
 const hashPattern=/^[a-f0-9]{64}$/;
 const allowed=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).every(k=>keys.includes(k));
-export const isTestSlug=slug=>['editorial-workflow-test','premium-workflow-test','testing-image-upload'].includes(slug)||slug.startsWith('rr-test-');
+export const isTestSlug=slug=>['editorial-workflow-test','premium-workflow-test','testing-image-upload','image-test-2'].includes(slug)||slug.startsWith('rr-test-');
 const publicKeys=['title','description','slug','type','areas','jurisdiction','author','authorType','modifiedAt','seo','sources','statuteRefs','draft','featuredMedia'];
 const date=seconds=>new Date(seconds*1000).toISOString().slice(0,10);
 

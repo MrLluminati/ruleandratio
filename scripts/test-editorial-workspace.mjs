@@ -214,11 +214,37 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  assert.equal((await call(p+'/edit',actors.owner,{...fields(),body:marker(mediaId,2)})).status,422);
  assert.equal((await call(p+'/edit',actors.owner,{...fields(),body:marker(unusedId)})).status,503);
  assert.equal((await call(p+'/edit',actors.owner,{...fields(),body:inlineBody})).status,303);
- const held=version();
- assert.equal((await call(p+'/submit',actors.owner,held)).status,422);
- assert.deepEqual(version(),held);
- assert.match(await (await call(p+'?view=edit',actors.owner)).text(),/Inline images are private drafts only/);
+ const held=version(),inlineDraft=await inspectDraft('article',sql.prepare('SELECT content FROM editorial_revisions WHERE document_id=? AND sha256=?').get(id,held.hash).content);
+ assert.deepEqual(inlineDraft.data.inlineMedia,[{id:mediaId,sha256:digest,version:1}]);
+ assert.equal(inlineDraft.inlineBound,true);
+ const inlinePath=p+'/inline-image?revision='+held.hash+'&index=0';
+ for(const role of ['owner','author','reviewer']){
+  const response=await call(inlinePath,actors[role]);assert.equal(response.status,200);assert.match(response.headers.get('cache-control'),/no-store/);assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
+ }
+ assert.equal((await call(inlinePath.replace('index=0','index=1'),actors.owner)).status,404);
+ assert.equal((await call(inlinePath,actors.other)).status,404);
+ assert.equal((await call(inlinePath.replace(held.hash,'a'.repeat(64)),actors.owner)).status,404);
+ assert.equal((await call(initialPath+'/inline-image?revision='+initialRevision.sha256+'&index=0',actors.author)).status,404);
+ assert.match(await (await call(p+'?view=edit',actors.owner)).text(),/Inline images require individual legal verification/);
+ assert.equal((await call(p+'/submit',actors.owner,held)).status,303);
+ const inlineReview={...version(),reviewerName:'Reviewer',summary:'Verified',confirm:'yes',decision:'approved',releaseScope:'restricted'};
+ for(const [i] of JSON.parse(doc().review_plan_json).entries()){inlineReview['check-'+i]='yes';inlineReview['check-note-'+i]='Evidence'}
+ for(const source of inlineDraft.sources){inlineReview['source-'+source.key]='yes';inlineReview['source-note-'+source.key]='Evidence'}
+ assert.match(await (await call(p+'?view=review',actors.reviewer)).text(),/Inline image verification/);
+ assert.equal((await call(p+'/review',actors.reviewer,inlineReview)).status,422);
+ const confirmed={...inlineReview,'inline-confirm-0':'yes','inline-note-0':'Checked exact placement and rights'};
+ assert.equal((await call(p+'/review',actors.reviewer,{...confirmed,releaseScope:'premium-release'})).status,422);
+ assert.equal((await call(p+'/review',actors.reviewer,confirmed)).status,303);
+ const inlineEv=JSON.parse(sql.prepare('SELECT evidence_json FROM editorial_reviews WHERE id=?').get(doc().current_review_id).evidence_json);
+ assert.deepEqual(inlineEv.inlineMedia,[{occurrence:1,id:mediaId,sha256:digest,version:1,title:'Selected image',alt:'A test image',caption:'Caption',credit:'Credit',rights:'Own work',mime:'image/png',bytes:bytes.length,width:1,height:1,note:'Checked exact placement and rights'}]);
+ assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'public',publicCopy:'yes'})).status,422);
+ assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'premium',premiumCopy:'yes'})).status,422);
+ assert.equal((await call(p+'/reopen',actors.owner,{...version(),reason:'Remove test image'})).status,303);
+ assert.equal((await call(p+'/edit',actors.owner,{...fields(),body:inlineBody+'\n\n'+marker(mediaId)})).status,303);
+ const repeated=await inspectDraft('article',sql.prepare('SELECT content FROM editorial_revisions WHERE document_id=? AND sha256=?').get(id,version().hash).content);
+ assert.equal(repeated.inlineRefs.length,2);assert.equal(repeated.data.inlineMedia.length,1);
  assert.equal((await call(p+'/edit',actors.owner,fields())).status,303);
+ assert.equal((await call(inlinePath,actors.owner)).status,404);
  const old=version();
  assert.equal((await call(p+'/edit',actors.author,{...fields(),'featured-media':mediaId+':1'})).status,422);
  assert.equal((await call(p+'/edit',actors.owner,{...old,raw:injected})).status,422);
