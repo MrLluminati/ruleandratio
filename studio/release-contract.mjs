@@ -5,6 +5,7 @@ const id=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,79}$/.test(s);
 const sections={news:'news',judgment:'judgments',legislation:'bare-acts',procedure:'procedures',research:'research',education:'education',institution:'institutions'};
 function invalid(message){throw Object.assign(Error(message),{status:422})}
 export function releaseIdentity(document,draft,target){
+ if(draft.data.featuredMedia!==undefined)invalid('Featured image delivery is not enabled; release preparation is blocked until a supported media handoff exists');
  const slug=draft.data.slug;
  if(!id(document.id)||typeof slug!=='string'||slug.length>80||!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug))invalid('Invalid release identity or slug');
  if(!['public','premium'].includes(target))invalid('Explicit release target required');
@@ -28,6 +29,7 @@ export function releaseContract({releaseId,identity,document,draft,review,eviden
 
 // Reconstruct the exact public artifact from reviewed bytes and the original preparation time.
 export function publicCandidate(document,draft,review,evidence,preparedAt){
+ if(draft.data.featuredMedia!==undefined)invalid('Private featured media cannot be exported');
  const day=seconds=>new Date(seconds*1000).toISOString().slice(0,10);
  const data={...draft.data,draft:false,reviewer:evidence.reviewerName,reviewedAt:day(review.created_at)};
  if(document.kind!=='statute')data.publishedAt=day(preparedAt);
