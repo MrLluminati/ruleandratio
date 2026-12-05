@@ -2,13 +2,15 @@ import {readdirSync,readFileSync,writeFileSync,rmSync,existsSync} from 'node:fs'
 import {join,relative,sep} from 'node:path';
 import {load} from 'cheerio';
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
+import {fallbackSocialImage} from '../src/lib/social-image.mjs';
 import {indexing,siteOrigin,absolute} from '../src/lib/site.mjs';
 
 const dir='dist';
 const walk=p=>readdirSync(p,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(join(p,e.name)):[join(p,e.name)]);
 const files=walk(dir).filter(f=>f.endsWith('.html')&&!f.includes(sep+'pagefind'+sep));
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
-const entries=[],feed=[];
+const entries=[],feed=[],socialAssets=new Map();
 for(const file of files){
  const $=load(readFileSync(file,'utf8'));
  const path='/'+relative(dir,file).split(sep).join('/').replace(/index\.html$/,'');
@@ -21,7 +23,45 @@ for(const file of files){
  assert.ok(indexing||noindex,'Preview page is indexable: '+path);
  assert.ok($('link[rel="canonical"]').length<=1,'Duplicate canonical: '+path);
  if(canonical){assert.equal(canonical,absolute(path),'Canonical mismatch: '+path);assert.equal($('meta[property="og:url"]').attr('content'),canonical,'OG URL mismatch: '+path)}
- for(const script of $('script[type="application/ld+json"]').toArray())JSON.parse($(script).text());
+ const socialKeys=['image','image:secure_url','image:type','image:width','image:height','image:alt'];
+ const og=key=>$('meta[property="og:'+key+'"]');
+ const tw=key=>$('meta[name="twitter:'+key+'"]');
+ assert.equal(tw('card').length,1,'One Twitter card required: '+path);
+ if(canonical){
+  for(const key of socialKeys)assert.equal(og(key).length,1,'Missing or duplicate OG '+key+': '+path);
+  assert.equal(tw('image').length,1);assert.equal(tw('image:alt').length,1);
+  const image=og('image').attr('content'),url=new URL(image);
+  assert.equal(url.origin,siteOrigin,'Social image origin mismatch: '+path);
+  assert.ok(url.pathname===fallbackSocialImage.src||/^\/media\/featured-[a-f0-9]{64}\.webp$/.test(url.pathname),'Unexpected social image path');
+  assert.equal(image,absolute(url.pathname));
+  assert.equal(og('image:secure_url').attr('content'),image);
+  assert.equal(tw('image').attr('content'),image);
+  assert.ok(og('image:alt').attr('content')?.trim());
+  assert.equal(tw('image:alt').attr('content'),og('image:alt').attr('content'));
+  if(!socialAssets.has(url.pathname))socialAssets.set(url.pathname,await sharp(join(dir,url.pathname.slice(1))).metadata());
+  const m=socialAssets.get(url.pathname);
+  assert.equal(og('image:type').attr('content'),'image/'+m.format);
+  assert.equal(og('image:width').attr('content'),String(m.width));
+  assert.equal(og('image:height').attr('content'),String(m.height));
+  assert.equal(tw('card').attr('content'),m.width>=300&&m.height>=157?'summary_large_image':'summary');
+ }else{
+  for(const key of socialKeys)assert.equal(og(key).length,0,'Social image without confirmed canonical origin');
+  assert.equal(tw('image').length,0);assert.equal(tw('image:alt').length,0);
+  assert.equal(tw('card').attr('content'),'summary');
+ }
+ for(const script of $('script[type="application/ld+json"]').toArray()){
+  const data=JSON.parse($(script).text());
+  if(['Article','NewsArticle'].includes(data['@type'])){
+   const hero=$('.article-featured-image img');
+   if(hero.length){
+    assert.equal(data.image?.['@type'],'ImageObject');
+    assert.equal(data.image.url,og('image').attr('content'));
+    assert.equal(data.image.contentUrl,data.image.url);
+    assert.equal(data.image.width,Number(hero.attr('width')));
+    assert.equal(data.image.height,Number(hero.attr('height')));
+   }else assert.equal(data.image,undefined,'Brand fallback is not article-specific structured data');
+  }
+ }
  if(noindex)continue;
  assert.ok(indexing&&canonical,'Indexable page lacks confirmed canonical: '+path);
  assert.ok(path!=='/search/'&&path!=='/404.html','Utility page indexable: '+path);
