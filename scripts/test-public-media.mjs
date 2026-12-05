@@ -8,7 +8,7 @@ import {stringify} from 'yaml';
 import sharp from 'sharp';
 import {digest,createDerivatives} from './media-derivatives.mjs';
 import {inspectImage} from '../studio/media-workspace.mjs';
-import {verifyPublicMedia,imageReferences} from './verify-public-media.mjs';
+import {verifyPublicMedia,imageReferences,verifyInlineArticleHtml} from './verify-public-media.mjs';
 import {validatePublicInline,renderPublicInline} from '../src/lib/public-inline-images.mjs';
 
 async function fixture(){
@@ -54,22 +54,29 @@ test('public media caching is isolated to verified static paths',()=>{
  assert.match(headers,/\/rr-seo-catalogue\.json\n  Access-Control-Allow-Origin: https:\/\/admin-staging\.ruleandratio\.in\n  Cache-Control: public, max-age=300/);
 });
 
-test('public inline placements use existing full derivatives, require ordered markers and remain cloud-gated',async()=>{
+test('public inline placements use existing full derivatives, require ordered markers and exact built figures',async()=>{
  const {root,data,outputs,save}=await fixture();
  const image={image:data.featuredImage.featured,alt:'Inline image',caption:'Caption',credit:'Credit'};
  const inline={...data,inlineImages:[image,{...image,caption:'Repeated placement'}]};
  const body='First.\n\n[[rr-public-inline:1]]\n\nSecond.\n\n[[rr-public-inline:2]]\n';
  try{
-  save(inline,body);
-  assert.equal((await verifyPublicMedia(root,{built:true})).count,2);
-  await assert.rejects(verifyPublicMedia(root,{cloud:true}),/not enabled for Cloudflare/);
+  const route=join(root,'dist/education/ordinary-article'),page=join(route,'index.html');
+  mkdirSync(route,{recursive:true});
+  const builtHtml=d=>'<article class="article-shell">'+(d.featuredImage?'<figure class="article-featured-image"><img src="'+d.featuredImage.featured.src+'" alt="'+d.featuredImage.alt+'" width="'+d.featuredImage.featured.width+'" height="'+d.featuredImage.featured.height+'"><figcaption><span class="publication-image-credit">Image: '+d.featuredImage.credit+'</span></figcaption></figure>':'')+'<div class="article-body">'+renderPublicInline(d,'<p>First.</p><p>[[rr-public-inline:1]]</p><p>Second.</p><p>[[rr-public-inline:2]]</p>')+'</div></article>';
+  save(inline,body);writeFileSync(page,builtHtml(inline));
+  assert.equal((await verifyPublicMedia(root,{built:true,cloud:true})).count,2);
+  for(const bad of [builtHtml(inline).replace('loading="lazy"','loading="eager"'),builtHtml(inline).replace('Repeated placement','Wrong'),builtHtml(inline).replace('</div></article>','<img src="https://example.invalid/x"></div></article>'),builtHtml(inline).replace('decoding="async"','decoding="async" onerror="alert(1)"')]){
+   writeFileSync(page,bad);await assert.rejects(verifyPublicMedia(root,{built:true,cloud:true}),/Built inline/i);
+  }
+  writeFileSync(page,builtHtml(inline));
+  save({...inline,slug:'image-test-2'},body);await assert.rejects(verifyPublicMedia(root,{cloud:true}),/Synthetic article/);save(inline,body);
   for(const invalid of [body.replace(':2',':1'),body.replace(':1',':3'),body.replace('[[rr-public-inline:2]]',''),body.replace('[[rr-public-inline:1]]','> [[rr-public-inline:1]]'),'~~~\n\n'+body+'\n~~~\n',body.replace('First.\n\n','First.\n')]){
    save(inline,invalid);await assert.rejects(verifyPublicMedia(root),/inline/i);
   }
   save(data,body);await assert.rejects(verifyPublicMedia(root),/marker count/);
   for(const bad of [{...inline,draft:true},{...inline,type:'news'},{...inline,inlineMedia:[]},{...inline,inlineImages:[]},{...inline,inlineImages:[{...image,rights:'private'}]},{...inline,inlineImages:[{...image,image:{...image.image,src:'https://example.invalid/image.webp'}}]}])assert.throws(()=>imageReferences(bad));
   const only={...inline};delete only.featuredImage;
-  save(only,body);
+  save(only,body);writeFileSync(page,builtHtml(only));
   await assert.rejects(verifyPublicMedia(root),/unreferenced/);
   for(const dir of ['public/media','dist/media'])rmSync(join(root,dir,outputs[1].descriptor.file));
   assert.equal((await verifyPublicMedia(root,{built:true})).count,1);

@@ -3,6 +3,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseDocument} from 'yaml';
 import sharp from 'sharp';
+import {load} from 'cheerio';
 import {assertSanitizedWebp,VARIANTS,digest} from './media-derivatives.mjs';
 import {isTestSlug} from './media-release-package.mjs';
 import {git} from './public-release-bridge.mjs';
@@ -43,8 +44,8 @@ function inventory(dir){
  realDirectory(dir);
  return readdirSync(dir).sort();
 }
-function parseArticle(file){
- const raw=readFileSync(file,'utf8');
+export function parsePublicArticle(raw,file='article'){
+ ensure(typeof raw==='string','Expected public article source');
  ensure(!/rr-inline-image:/i.test(raw),'Private inline image marker forbidden in public article sources');
  const m=raw.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
  ensure(m,'Missing article metadata: '+file);
@@ -53,6 +54,34 @@ function parseArticle(file){
  ensure(!/rr-public-inline:/i.test(m[1]),'Public inline marker forbidden in article metadata');
  validatePublicInline(data,raw.slice(m[0].length));
  return data;
+}
+export function inlineArticlePath(data){
+ const sections={education:'education',research:'research',legislation:'bare-acts',procedure:'procedures',institution:'institutions'};
+ ensure(data.draft===false&&Object.hasOwn(sections,data.type)&&typeof data.slug==='string'&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(data.slug),'Invalid inline article route');
+ return '/'+sections[data.type]+'/'+data.slug+'/';
+}
+export function verifyInlineArticleHtml(data,html){
+ const placements=publicInlineImages(data);
+ if(!placements.length)return;
+ ensure(!/rr-(?:public-inline|inline-image):/i.test(html),'Unresolved inline image marker in built HTML');
+ const $=load(html),body=$('.article-shell .article-body');
+ ensure(body.length===1,'Expected one article body');
+ const figures=body.children('figure.article-inline-image');
+ ensure(figures.length===placements.length&&body.find('.article-inline-image').length===placements.length&&body.find('img').length===placements.length&&!body.find('picture,source,svg image,iframe,object,embed,video').length,'Built inline image placement inventory differs');
+ for(const [i,p] of placements.entries()){
+  const figure=figures.eq(i),img=figure.children('.publication-image-frame').children('img'),cap=figure.children('figcaption');
+  ensure(img.length===1&&figure.find('img').length===1&&cap.length===1&&figure.children().length===2,'Invalid built inline figure structure');
+  const attrs={src:p.image.src,alt:p.alt,width:String(p.image.width),height:String(p.image.height),loading:'lazy',decoding:'async'};
+  ensure(Object.entries(attrs).every(([k,value])=>img.attr(k)===value)&&Object.keys(img.attr()).every(k=>Object.hasOwn(attrs,k)),'Built inline image attributes differ from reviewed placement');
+  const caption=cap.children('.publication-image-caption'),credit=cap.children('.publication-image-credit');
+  ensure(caption.length===Number(Boolean(p.caption))&&caption.text()===p.caption&&credit.length===1&&credit.text()==='Image: '+p.credit&&!cap.find('*').filter((_,el)=>el.tagName!=='span').length&&cap.children().length===1+Number(Boolean(p.caption)),'Built inline caption or attribution differs');
+ }
+ const hero=$('.article-shell > .article-featured-image');
+ ensure(hero.length===Number(Boolean(data.featuredImage)),'Unexpected built featured image');
+ if(data.featuredImage){
+  const p=data.featuredImage,img=hero.find('img');
+  ensure(img.length===1&&img.attr('src')===p.featured.src&&img.attr('alt')===p.alt&&img.attr('width')===String(p.featured.width)&&img.attr('height')===String(p.featured.height)&&hero.find('.publication-image-caption').text()===p.caption&&hero.find('.publication-image-credit').text()==='Image: '+p.credit,'Built featured image differs');
+ }
 }
 async function verifyImage(dir,v){
  const path=join(dir,v.name),st=lstatSync(path);
@@ -68,9 +97,13 @@ async function verifyImage(dir,v){
 export async function verifyPublicMedia(root,{built=false,cloud=false}={}){
  const refs=new Map();
  for(const file of walk(join(root,'src/content/articles')).filter(p=>p.endsWith('.md'))){
-  const d=parseArticle(file);
+  const d=parsePublicArticle(readFileSync(file,'utf8'),file);
   if(cloud&&d.draft===false)ensure(typeof d.slug==='string'&&!isTestSlug(d.slug),'Synthetic article forbidden in Cloudflare build');
-  if(cloud)ensure(d.inlineImages===undefined,'Public inline media delivery is not enabled for Cloudflare builds yet');
+  if(built&&d.inlineImages){
+   const htmlPath=join(root,'dist',inlineArticlePath(d).slice(1),'index.html');
+   ensure(existsSync(htmlPath)&&lstatSync(htmlPath).isFile(),'Missing built inline article route');
+   verifyInlineArticleHtml(d,readFileSync(htmlPath,'utf8'));
+  }
   for(const v of imageReferences(d)){
    if(refs.has(v.name))ensure(JSON.stringify(refs.get(v.name))===JSON.stringify(v),'Conflicting public media metadata');
    refs.set(v.name,v);
