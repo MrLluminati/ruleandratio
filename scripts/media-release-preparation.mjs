@@ -28,7 +28,7 @@ export async function validateMediaPreparation(raw,row,asset,{now=Math.floor(Dat
  ensure(identity.contentKey===row.reserved_key&&identity.slug===row.reserved_slug&&identity.publicPath===row.reserved_path,'Reserved identity mismatch');
  const rebuilt=mediaPreparationContract({releaseId:m.releaseId,identity,document:d,draft,review:r,evidence:ev,evidenceHash:sha(row.evidence_json),asset,actorId:row.release_actor,now:m.preparedAt});
  ensure(JSON.stringify(rebuilt)===JSON.stringify(m),'Media preparation binding differs');
- return {manifest:m,identity,asset};
+ return {manifest:m,identity,asset,draft,review:r,evidence:ev};
 }
 function privateDir(root,name){
  const dir=join(root,name);
@@ -36,18 +36,31 @@ function privateDir(root,name){
  const st=lstatSync(dir);ensure(st.isDirectory()&&!st.isSymbolicLink(),'Private staging directory must be a real directory');
  return dir;
 }
+export async function verifyLiveMedia(root,raw){
+ const m=parseMediaPreparation(raw);
+ const cfg=parseLocalConfig(readFileSync(join(root,'studio/wrangler.staff.jsonc'),'utf8'));
+ ensure(cfg.r2_buckets?.length===1&&cfg.r2_buckets[0].binding==='MEDIA'&&cfg.r2_buckets[0].bucket_name==='rr-media-staging','Expected private staging R2 binding');
+ let rows,row;
+ try{rows=staffD1(root,"SELECT a.id,a.sha256,a.mime,a.bytes,a.width,a.height,m.version,m.title,m.alt_text,m.caption,m.credit,m.rights_note FROM staff_media_assets a JOIN staff_media_metadata m ON m.asset_id=a.id WHERE a.id='"+m.image.id+"' AND m.version="+m.image.version)}catch(e){throw Error('D1 image lookup failed: '+e.message)}
+ ensure(rows.length===1,'Reviewed image version unavailable');
+ try{row=liveRow(root,m.releaseId)}catch(e){throw Error('D1 release lookup failed: '+e.message)}
+ return validateMediaPreparation(raw,row,rows[0]);
+}
+export async function regenerateLiveMedia(root,checked){
+ const temp=mkdtempSync(join(tmpdir(),'rr-media-verify-'));
+ try{
+  const original=join(temp,'original.bin');
+  try{npmRun('npx',['wrangler@4.169.1','r2','object','get','rr-media-staging/private/'+checked.manifest.image.id,'--remote','--file',original,'--config','studio/wrangler.staff.jsonc'],root)}catch(e){throw Error('Private R2 original retrieval failed: '+e.message)}
+  const st=lstatSync(original);ensure(st.isFile()&&!st.isSymbolicLink()&&st.size===checked.asset.bytes,'Downloaded original size mismatch');
+  return await createDerivatives(readFileSync(original),checked.asset);
+ }finally{rmSync(temp,{recursive:true,force:true})}
+}
 async function main(){
  const [manifestPath,flag,...extra]=process.argv.slice(2);
  ensure(manifestPath&&flag==='--prepare-private'&&!extra.length,'Usage: npm run media:prepare-release -- <private manifest.json> --prepare-private');
  const root=git(process.cwd(),['rev-parse','--show-toplevel']);verifyOrigin(root);
  const raw=bytes(resolve(manifestPath)),m=parseMediaPreparation(raw);
- const cfg=parseLocalConfig(readFileSync(join(root,'studio/wrangler.staff.jsonc'),'utf8'));
- ensure(cfg.r2_buckets?.length===1&&cfg.r2_buckets[0].binding==='MEDIA'&&cfg.r2_buckets[0].bucket_name==='rr-media-staging','Expected private staging R2 binding');
- const verify=async()=>{
-  const rows=staffD1(root,"SELECT a.id,a.sha256,a.mime,a.bytes,a.width,a.height,m.version,m.title,m.alt_text,m.caption,m.credit,m.rights_note FROM staff_media_assets a JOIN staff_media_metadata m ON m.asset_id=a.id WHERE a.id='"+m.image.id+"' AND m.version="+m.image.version);
-  ensure(rows.length===1,'Reviewed image version unavailable');
-  return validateMediaPreparation(raw,liveRow(root,m.releaseId),rows[0]);
- };
+ const verify=()=>verifyLiveMedia(root,raw);
  const checked=await verify();
  const staging=privateDir(root,'.rr-editorial'),media=privateDir(staging,'media-releases');
  git(root,['check-ignore','--','.rr-editorial/media-releases/probe.webp']);
