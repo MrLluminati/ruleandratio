@@ -161,7 +161,6 @@ function mediaDialogClient(){
   attachment.addEventListener('close',()=>location.assign('/studio/media'));
   attachment.querySelector('[data-close-media]')?.addEventListener('click',e=>{e.preventDefault();attachment.close()});
  }
- /*MEDIA_UPLOAD_BINDER*/
  bindMediaUpload(document.getElementById('media-upload-dialog'),document.querySelector('[data-open-upload]'));
 }
 function renderLibrary(groups,saved,actor,query,selected,blocked){
@@ -188,7 +187,7 @@ const redirect=url=>new Response(null,{status:303,headers:{location:url,'cache-c
 export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
  const jsonUpload=req.method==='POST'&&new URL(req.url).pathname==='/studio/media'&&req.headers.get('accept')==='application/json';
  const uploadResult=(ok,message,status,asset)=>Response.json({schema:'rr.media-upload.v1',ok,message,...(asset?{asset}:{})},{status,headers:{'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
- const layout=(title,body,status=200,storage=false,dialog=false)=>studioLayout(title,body,status,{actor,active:storage?'storage':'media',breadcrumb:storage?'Administration / Storage & Usage':'Media library',mediaImages:!storage,client:dialog?mediaDialogClient.toString().replace('/*MEDIA_UPLOAD_BINDER*/',()=>bindMediaUpload.toString()):null,authoring:false,mediaConnect:dialog});
+ const layout=(title,body,status=200,storage=false,dialog=false)=>studioLayout(title,body,status,{actor,active:storage?'storage':'media',breadcrumb:storage?'Administration / Storage & Usage':'Media library',mediaImages:!storage,client:dialog?'function(){const bindMediaUpload=('+bindMediaUpload.toString()+');('+mediaDialogClient.toString()+')();}':null,authoring:false,mediaConnect:dialog});
  try{
   if(!canStaff(actor,'studio:read'))fail('Access denied',403);
   if(!await first(db,'SELECT id FROM staff_accounts WHERE id=? AND role=? AND status=?',actor.id,actor.role,'active'))fail('Access denied',403);
