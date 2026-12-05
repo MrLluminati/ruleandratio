@@ -3,6 +3,7 @@ import BaseLayout from './BaseLayout.astro';
 import {resolveDigest} from '../lib/digests.mjs';
 import {newsKinds} from '../lib/news.mjs';
 import ArticleList from '../components/ArticleList.astro';
+import FeaturedImage from '../components/FeaturedImage.astro';
 import JudgmentRelationships from '../components/JudgmentRelationships.astro';
 import JudgmentDetails from '../components/JudgmentDetails.astro';
 import {publicationTypes} from '../data/publication';
@@ -35,6 +36,7 @@ const toc=headings.filter(h=>h.depth===2||h.depth===3);
    {d.modifiedAt&&<p class="notice">Last substantively updated <time datetime={isoDate(d.modifiedAt)}>{formatDate(d.modifiedAt)}</time></p>}
    <div class="article-topics">{d.areas.map(area=><a href={hubPath(area)}>{areaTitle(area)}</a>)}</div>
   </header>
+  {d.featuredImage&&<FeaturedImage image={d.featuredImage} variant="featured"/>}
   <div class="article-columns">
    <div class="article-main">
     {d.type==='judgment' && d.judgment && <JudgmentDetails judgment={d.judgment}/>}
