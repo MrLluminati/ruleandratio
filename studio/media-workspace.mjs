@@ -110,10 +110,7 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
    if(req.method!=='GET')fail('Method not allowed',405);
    if(!idPattern.test(match[1]))fail('Image not found',404);
    const asset=await first(db,'SELECT id,sha256,mime,bytes FROM staff_media_assets WHERE id=?',match[1]);if(!asset)fail('Image not found',404);
-   const object=await bucket.get(objectKey(asset.id));
-   if(!object||object.size!==asset.bytes||asset.bytes>MAX_IMAGE_BYTES)fail('Image unavailable',503);
-   const bytes=await object.arrayBuffer();if(bytes.byteLength!==asset.bytes||await sha(bytes)!==asset.sha256)fail('Image integrity check failed',503);
-   return new Response(bytes,{headers:{'content-type':asset.mime,'content-length':String(asset.bytes),'content-disposition':'inline','cache-control':'no-store, private','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow','cross-origin-resource-policy':'same-origin','content-security-policy':"default-src 'none'; sandbox",'referrer-policy':'no-referrer'}});
+   return await verifiedMediaResponse(bucket,asset);
   }
   if(url.pathname!=='/studio/media')fail('Not found',404);
   if(req.method==='GET'){
@@ -162,4 +159,12 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
   ])}catch{fail('Image registration failed; no retry is automatic. Ask an administrator to reconcile private storage.',409)}
   return new Response(null,{status:303,headers:{location:'/studio/media?saved=1','cache-control':'no-store, private','referrer-policy':'no-referrer'}});
  }catch(e){return layout('Media library','<p>'+esc(e.status?e.message:'Media storage could not complete the request. Verify the storage binding and database migration.')+'</p><a href="/studio/media">Return to media library</a>',e.status??503)}
+}
+
+// Caller must establish document or library authorization before invoking this helper.
+export async function verifiedMediaResponse(bucket,asset){
+   const object=await bucket.get(objectKey(asset.id));
+   if(!object||object.size!==asset.bytes||asset.bytes>MAX_IMAGE_BYTES)fail('Image unavailable',503);
+   const bytes=await object.arrayBuffer();if(bytes.byteLength!==asset.bytes||await sha(bytes)!==asset.sha256)fail('Image integrity check failed',503);
+   return new Response(bytes,{headers:{'content-type':asset.mime,'content-length':String(asset.bytes),'content-disposition':'inline','cache-control':'no-store, private','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow','cross-origin-resource-policy':'same-origin','content-security-policy':"default-src 'none'; sandbox",'referrer-policy':'no-referrer'}});
 }
