@@ -244,6 +244,10 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  const row=sql.prepare(releaseRowQuery(manifest.releaseId)).get();
  const asset=sql.prepare('SELECT a.id,a.sha256,a.mime,a.bytes,a.width,a.height,m.version,m.title,m.alt_text,m.caption,m.credit,m.rights_note FROM staff_media_assets a JOIN staff_media_metadata m ON m.asset_id=a.id WHERE a.id=? AND m.version=1').get(mediaId);
  await validateMediaPreparation(manifestBytes,row,asset);
+ await assert.rejects(validateMediaPreparation(manifestBytes,{...row,evidence_json:JSON.stringify({...JSON.parse(row.evidence_json),releaseScope:'restricted'})},asset),/explicit public review/);
+ await assert.rejects(validateMediaPreparation(manifestBytes,{...row,evidence_json:JSON.stringify({...JSON.parse(row.evidence_json),featuredMedia:{...JSON.parse(row.evidence_json).featuredMedia,version:2}})},asset),/exact featured image evidence/);
+ await assert.rejects(validateMediaPreparation(manifestBytes,{...row,requester_role:'author'},asset),/no longer authorised/);
+
  await assert.rejects(validateMediaPreparation(manifestBytes,{...row,reviewer_status:'disabled'},asset),/no longer authorised/);
  await assert.rejects(validateMediaPreparation(manifestBytes,{...row,generation:row.generation+1},asset),/stale/);
  await assert.rejects(validateMediaPreparation(manifestBytes,row,{...asset,version:2}),/Exact registered/);
