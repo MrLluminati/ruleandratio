@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -7,11 +7,20 @@ import {createServer} from 'node:https';
 import {DatabaseSync} from 'node:sqlite';
 import {chromium} from 'playwright';
 import {makeWorker} from '../studio/auth-worker.mjs';
-import {editorialRoute} from '../studio/editorial-workspace.mjs';
+import {editorialRoute as sourceEditorialRoute} from '../studio/editorial-workspace.mjs';
 
 if(process.env.RR_TEST_BROWSER!=='1'&&!process.argv.includes('--run')){
  console.log('Studio browser tests skipped (opt in with npm run test:studio:browser).');
  process.exit(0);
+}
+let editorialRoute=sourceEditorialRoute;
+if(process.env.RR_TEST_BUNDLED==='1'){
+ const dir=new URL('../.rr-browser-bundle/',import.meta.url),files=readdirSync(dir).filter(n=>/\.(?:m?js)$/.test(n));
+ assert.equal(files.length,1,'Expected one Wrangler browser test bundle');
+ const bundle=await import(new URL(files[0],dir));
+ assert.equal(typeof bundle.editorialRoute,'function');
+ editorialRoute=bundle.editorialRoute;
+ console.log('Testing Wrangler-bundled editorial routes');
 }
 const tmp=mkdtempSync(join(tmpdir(),'rr-browser-'));
 const sql=new DatabaseSync(':memory:');
@@ -55,6 +64,7 @@ try{
  browser=await chromium.launch({headless:true});
  const context=await browser.newContext({ignoreHTTPSErrors:true});
  const page=await context.newPage();
+ const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
  page.setDefaultTimeout(15000);
  for(const mode of ['false','true']){
   workspace=mode;createSession();
@@ -293,7 +303,25 @@ try{
  await page.getByLabel('Reference 1 title',{exact:true}).fill('Primary source');
  await page.getByLabel('Reference 1 URL',{exact:true}).fill('https://example.invalid/authority');
  await page.getByLabel('Reference 1 pinpoint',{exact:true}).fill('Section 1');
- const imageId=sql.prepare('SELECT id FROM staff_media_assets').get().id;
+ await page.getByRole('button',{name:'Upload image',exact:true}).click();
+ const editorUpload=page.getByRole('dialog',{name:'Add Media'});
+ await editorUpload.waitFor();
+ await editorUpload.getByLabel('Choose image',{exact:true}).setInputFiles({name:'editor-upload.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aW4sAAAAASUVORK5CYII=','base64')});
+ await editorUpload.getByLabel('Image title',{exact:true}).fill('In-editor upload');
+ await editorUpload.getByLabel('Image description (alt text)',{exact:true}).fill('Synthetic editor image');
+ await editorUpload.getByLabel('Image source / credit',{exact:true}).fill('Test author');
+ await editorUpload.getByLabel('Permission to use',{exact:true}).fill('Synthetic own work');
+ await editorUpload.getByRole('checkbox',{name:/I confirm the image may be stored/}).check();
+ await editorUpload.getByRole('button',{name:'Upload image',exact:true}).click();
+ await editorUpload.getByText('Image uploaded and selected. Close this dialogue to continue editing.',{exact:true}).waitFor();
+ const uploadedId=sql.prepare("SELECT id FROM staff_media_assets WHERE title='In-editor upload'").get().id;
+ assert.equal(await page.locator('#featured-media').inputValue(),uploadedId+':1');
+ await editorUpload.getByRole('button',{name:'Close',exact:true}).click();
+ assert.equal(await page.getByLabel('Publication title').inputValue(),'Browser editorial note');
+ assert.match(await page.getByLabel('Article content (Markdown)',{exact:true}).inputValue(),/Synthetic body/);
+ assert.equal(await page.getByLabel('Reference 1 title',{exact:true}).inputValue(),'Primary source');
+ await page.getByRole('button',{name:'Remove image',exact:true}).click();
+ const imageId=sql.prepare("SELECT id FROM staff_media_assets WHERE title='Synthetic image'").get().id;
  await page.getByRole('button',{name:'Choose image',exact:true}).click();
  const initialPicker=page.getByRole('dialog',{name:'Choose featured image'});
  await initialPicker.getByRole('button',{name:'Select Synthetic image',exact:true}).click();
@@ -436,6 +464,7 @@ try{
  await page.getByLabel('Editorial status').selectOption('in-review');
  await page.getByRole('button',{name:'Filter',exact:true}).click();
  await page.getByText('1 matching publication · Page 1',{exact:true}).waitFor();
+ assert.deepEqual(pageErrors,[],'Unexpected browser script errors');
  await context.close();
  console.log('Studio Chromium tests passed: native same-origin profile/logout POST, OIDC redirect, referrer suppression and session revocation.');
 }finally{
