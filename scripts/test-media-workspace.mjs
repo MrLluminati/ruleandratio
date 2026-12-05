@@ -20,14 +20,15 @@ test('image headers, dimensions and format limits',()=>{
 });
 test('private media workspace requires active elevated staff, origin, rights, safe bytes and verified storage',async()=>{
  const sql=new DatabaseSync(':memory:');try{
- for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0018_staff_media_library.sql','0019_staff_media_upload_lock.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0018_staff_media_library.sql','0019_staff_media_upload_lock.sql','0020_staff_media_metadata.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
  const actors={};for(const role of ['owner','admin','author','reviewer']){actors[role]={id:role,role,status:'active',kind:'staff'};sql.prepare('INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,?,?,?,?,?)').run(role,'issuer',role,role,'active',1)}
  const objects=new Map();let putCount=0;const bucket={async list(){return {objects:[...objects].map(([key,b])=>({key,size:b.length})),truncated:false}},async put(key,bytes,options){assert.match(key,/^private\/[a-f0-9-]{36}$/);assert.equal(options.onlyIf.etagDoesNotMatch,'*');if(objects.has(key))return null;putCount++;objects.set(key,new Uint8Array(bytes));return {key}},async get(key){const b=objects.get(key);return b?{size:b.byteLength,arrayBuffer:async()=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)}:null}};
  const site='https://admin.example.invalid',call=(path,actor,form=null,origin=site,storage=bucket)=>editorialRoute(new Request(site+path,form?{method:'POST',headers:{origin},body:form}:{}),DB,actor,1700000000,storage);
  const upload=(bytes=png,type='image/png')=>{const f=new FormData();f.set('image',new Blob([bytes],{type}),'private-original-name.png');for(const [k,v] of Object.entries({title:'Synthetic <img> title',alt:'A test image',caption:'Synthetic caption',credit:'Test author',rights:'Own work',permission:'yes'}))f.set(k,v);return f};
  assert.equal((await call('/studio/media',actors.owner,null,site,null)).status,503);
- for(const role of ['author','reviewer']){assert.equal((await call('/studio/media',actors[role])).status,403);assert.equal((await call('/studio/media',actors[role],upload())).status,403)}
+ for(const role of ['author','reviewer']){assert.equal((await call('/studio/media',actors[role])).status,200);assert.equal((await call('/studio/media/storage',actors[role])).status,403)}
+ assert.equal((await call('/studio/media',actors.reviewer,upload())).status,403);
  assert.equal((await call('/studio/media',actors.owner,upload(),'https://evil.invalid')).status,403);
  const noRights=upload();noRights.delete('permission');assert.equal((await call('/studio/media',actors.owner,noRights)).status,422);
  const duplicate=upload();duplicate.append('title','another');assert.equal((await call('/studio/media',actors.owner,duplicate)).status,400);
@@ -41,11 +42,12 @@ test('private media workspace requires active elevated staff, origin, rights, sa
  assert.throws(()=>sql.prepare('UPDATE staff_media_assets SET title=? WHERE id=?').run('changed',asset.id),/immutable/);
  const page=await call('/studio/media?saved=1',actors.admin);const html=await page.text();assert.match(html,/Synthetic &lt;img&gt; title/);assert.doesNotMatch(html,/private-original-name/);assert.match(page.headers.get('content-security-policy'),/img-src 'self'/);
  const url='/studio/media/'+asset.id+'/image',image=await call(url,actors.admin);assert.equal(image.status,200);assert.equal(image.headers.get('content-type'),'image/png');assert.match(image.headers.get('cache-control'),/no-store/);assert.equal(image.headers.get('x-content-type-options'),'nosniff');assert.deepEqual(Buffer.from(await image.arrayBuffer()),png);
- assert.equal((await call(url,actors.author)).status,403);
+ assert.equal((await call(url,actors.author)).status,200);
  assert.equal(sql.prepare('SELECT COUNT(*) n FROM staff_media_upload_lock').get().n,0);
- assert.match(html,/Storage and cost protection/);assert.match(html,/Unregistered: 0/);assert.match(html,/Account-wide storage monitoring not configured/);
+ assert.doesNotMatch(html,/Storage and cost protection|Unregistered:|Account-wide storage monitoring/);
+ const usage=await (await call('/studio/media/storage',actors.owner)).text();assert.match(usage,/Storage and cost protection/);assert.match(usage,/Unregistered: 0/);assert.match(usage,/Account-wide storage monitoring not configured/);
  objects.set('orphan',new Uint8Array(17));
- const mismatch=await call('/studio/media',actors.owner);assert.match(await mismatch.text(),/Unregistered: 1/);
+ const mismatch=await call('/studio/media/storage',actors.owner);assert.match(await mismatch.text(),/Unregistered: 1/);
  const putsBefore=putCount;assert.equal((await call('/studio/media',actors.owner,upload())).status,409);
  assert.equal(putCount,putsBefore);assert.equal(sql.prepare('SELECT COUNT(*) n FROM staff_media_upload_lock').get().n,0);
  objects.delete('orphan');
@@ -57,6 +59,21 @@ test('private media workspace requires active elevated staff, origin, rights, sa
  bucket.put=put;assert.equal((await call('/studio/media',actors.owner,upload())).status,409);
  sql.prepare('DELETE FROM staff_media_upload_lock').run();
  assert.equal((await call('/studio/media/not-an-id/image',actors.owner)).status,404);
+ const pendingUpload=upload();pendingUpload.set('title','Author pending image');
+ assert.equal((await call('/studio/media',actors.author,pendingUpload)).status,303);
+ const pending=sql.prepare("SELECT * FROM staff_media_current WHERE uploaded_by='author'").get();assert.equal(pending.approved,0);
+ const pendingPath='/studio/media/'+pending.id;
+ assert.equal((await call(pendingPath+'/image',actors.reviewer)).status,404);
+ assert.equal((await call(pendingPath,actors.author)).status,200);
+ assert.doesNotMatch(await (await call('/studio/media',actors.reviewer)).text(),/Author pending image|Account-wide storage/);
+ const edits=new URLSearchParams({version:'1',title:'Edited author image',alt:'Updated alt',caption:'Caption',credit:'Credit',rights:'Own work',permission:'yes'});
+ assert.equal((await call(pendingPath+'/metadata',actors.author,edits)).status,303);
+ assert.equal((await call(pendingPath+'/metadata',actors.author,edits)).status,409);
+ assert.equal(sql.prepare('SELECT title FROM staff_media_metadata WHERE asset_id=? AND version=1').get(pending.id).title,'Author pending image');
+ assert.equal((await call(pendingPath+'/approve',actors.author,new URLSearchParams({version:'2',confirm:'yes'}))).status,403);
+ assert.equal((await call(pendingPath+'/approve',actors.admin,new URLSearchParams({version:'2',confirm:'yes'}))).status,303);
+ assert.equal((await call(pendingPath+'/image',actors.reviewer)).status,200);
+ assert.equal((await call(pendingPath+'/metadata',actors.author,new URLSearchParams({...Object.fromEntries(edits),version:'2'}))).status,403);
  objects.set('private/'+asset.id,new Uint8Array(png.length));assert.equal((await call(url,actors.owner)).status,503);
  sql.prepare("UPDATE staff_accounts SET status='disabled' WHERE id='owner'").run();assert.equal((await call('/studio/media',actors.owner)).status,403);
  }finally{sql.close()}

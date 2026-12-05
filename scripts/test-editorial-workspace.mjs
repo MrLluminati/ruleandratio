@@ -161,12 +161,13 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
 test('featured media is revision-bound, private to assigned staff, reviewed and blocked from release',async()=>{
  const sql=new DatabaseSync(':memory:');
  try{
- for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql','0020_staff_media_metadata.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
  const actors={};for(const [id,role] of [['owner','owner'],['author','author'],['reviewer','reviewer'],['other','reviewer']]){actors[id]={id,role,status:'active',kind:'staff'};sql.prepare('INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,?,?,?,?,?)').run(id,'issuer',id,role,'active',1)}
  const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aW4sAAAAASUVORK5CYII=','base64');
  const digest=Buffer.from(await crypto.subtle.digest('SHA-256',bytes)).toString('hex'),mediaId=crypto.randomUUID(),unusedId=crypto.randomUUID();
  for(const [id,title] of [[mediaId,'Selected image'],[unusedId,'Unrelated private image']])sql.prepare('INSERT INTO staff_media_assets(id,sha256,mime,bytes,width,height,title,alt_text,caption,credit,rights_note,uploaded_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,digest,'image/png',bytes.length,1,1,title,'A test image','Caption','Credit','Own work','owner',1);
+ sql.exec('INSERT INTO staff_media_metadata SELECT id,1,title,alt_text,caption,credit,rights_note,uploaded_by,created_at FROM staff_media_assets');
  const bucket={async get(key){return key==='private/'+mediaId?{size:bytes.length,arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}:null}};
  const call=(p,actor,body)=>editorialRoute(new Request(site+p,body?{method:'POST',headers:{origin:site,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)}:{}),DB,actor,1700000000,bucket);
  const injected=raw.replace('draft: true','draft: true\nfeaturedMedia:\n  id: '+mediaId+'\n  sha256: '+digest);
@@ -178,24 +179,26 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  assert.equal((await call(p+'/assign',actors.owner,{...version(),staffId:'author',operation:'grant'})).status,303);
  assert.equal((await call(p+'/assign',actors.owner,{...version(),staffId:'reviewer',operation:'grant'})).status,303);
  const old=version();
- assert.equal((await call(p+'/edit',actors.author,{...fields(),'featured-media':mediaId})).status,403);
+ assert.equal((await call(p+'/edit',actors.author,{...fields(),'featured-media':mediaId+':1'})).status,422);
  assert.equal((await call(p+'/edit',actors.owner,{...old,raw:injected})).status,422);
- assert.equal((await call(p+'/edit',actors.owner,{...fields(),'featured-media':unusedId})).status,503);
- assert.equal((await call(p+'/edit',actors.owner,{...fields(),'featured-media':mediaId})).status,303);
+ assert.equal((await call(p+'/edit',actors.owner,{...fields(),'featured-media':unusedId+':1'})).status,503);
+ assert.equal((await call(p+'/edit',actors.owner,{...fields(),'featured-media':mediaId+':1'})).status,303);
  assert.notEqual(doc().current_revision_hash,old.hash);
  const content=()=>sql.prepare('SELECT content FROM editorial_revisions WHERE document_id=? AND sha256=?').get(id,doc().current_revision_hash).content;
- const current=await inspectDraft('article',content());assert.deepEqual(current.data.featuredMedia,{id:mediaId,sha256:digest});
+ const current=await inspectDraft('article',content());assert.deepEqual(current.data.featuredMedia,{id:mediaId,sha256:digest,version:1});
  const imagePath=p+'/featured-image?revision='+current.hash;
+ sql.prepare('INSERT INTO staff_media_metadata(asset_id,version,title,alt_text,caption,credit,rights_note,edited_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)').run(mediaId,2,'New version title','New alt','New caption','New credit','New rights','owner',2);
+ assert.match(await (await call(p,actors.reviewer)).text(),/Own work/);assert.doesNotMatch(await (await call(p,actors.reviewer)).text(),/New rights/);
  for(const role of ['owner','author','reviewer']){
   const response=await call(imagePath,actors[role]);assert.equal(response.status,200);assert.match(response.headers.get('cache-control'),/no-store/);assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
  }
  assert.equal((await call(imagePath,actors.other)).status,404);
  assert.equal((await call(p+'/featured-image?revision='+old.hash,actors.owner)).status,404);
- assert.doesNotMatch(await (await call(p+'?view=edit',actors.author)).text(),/Unrelated private image|name="featured-media"/);
+ assert.doesNotMatch(await (await call(p+'?view=edit',actors.author)).text(),/Unrelated private image/);
  assert.match(await (await call(p+'?view=edit',actors.owner)).text(),/Unrelated private image/);
  assert.equal((await call(p+'/edit',actors.author,{...version(),raw:raw+'Changed'})).status,422);
  assert.equal((await call(p+'/edit',actors.author,{...fields(),body:'New body'})).status,303);
- assert.deepEqual((await inspectDraft('article',content())).data.featuredMedia,{id:mediaId,sha256:digest});
+ assert.deepEqual((await inspectDraft('article',content())).data.featuredMedia,{id:mediaId,sha256:digest,version:1});
  assert.equal((await call(imagePath,actors.owner)).status,404);
  assert.equal((await call(p+'/submit',actors.author,version())).status,303);
  const reviewPage=await call(p+'?view=review',actors.reviewer);assert.match(reviewPage.headers.get('content-security-policy'),/img-src 'self'/);assert.match(await reviewPage.text(),/Featured image verification/);
@@ -204,7 +207,7 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  for(const source of draft.sources){review['source-'+source.key]='yes';review['source-note-'+source.key]='Evidence'}
  assert.equal((await call(p+'/review',actors.reviewer,review)).status,422);
  assert.equal((await call(p+'/review',actors.reviewer,{...review,'featured-confirm':'yes','featured-note':'Image rights checked'})).status,303);
- assert.deepEqual(JSON.parse(sql.prepare('SELECT evidence_json FROM editorial_reviews WHERE id=?').get(doc().current_review_id).evidence_json).featuredMedia,{id:mediaId,sha256:digest,note:'Image rights checked'});
+ assert.deepEqual(JSON.parse(sql.prepare('SELECT evidence_json FROM editorial_reviews WHERE id=?').get(doc().current_review_id).evidence_json).featuredMedia,{id:mediaId,sha256:digest,version:1,note:'Image rights checked'});
  assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'public',publicCopy:'yes'})).status,422);
  assert.match(await (await call(p+'?view=release',actors.owner)).text(),/Featured image delivery is not enabled/);
  assert.equal((await call(p+'/reopen',actors.owner,{...version(),reason:'Remove test image'})).status,303);

@@ -13,6 +13,10 @@ const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA
 const objectKey=id=>'private/'+id;
 const bytesLabel=n=>(n/1024).toFixed(1)+' KiB';
 const textLimits={title:160,alt:500,caption:500,credit:300,rights:1000};
+const elevated=a=>['owner','admin'].includes(a.role);
+const visibility='(? IN (\'owner\',\'admin\') OR approved=1 OR uploaded_by=?)';
+export const mediaVisible=(asset,actor)=>!!asset&&(elevated(actor)||asset.approved===1||asset.uploaded_by===actor.id);
+export const mediaEditable=(asset,actor)=>!!asset&&(elevated(actor)||actor.role==='author'&&asset.uploaded_by===actor.id&&asset.approved===0);
 
 // Header and size checks, not a full image decoder or metadata sanitizer.
 // Original bytes never leave the authenticated staff service in this phase.
@@ -91,43 +95,108 @@ function storagePanel(records,inventory,account,lock){
  const blocked=lock?'Upload in progress or previous upload unresolved. New uploads are paused.':uploadBlock(inventory,account);
  const discrepancies=inventory?'<p>Bucket inventory: '+inventory.objects+' objects · '+mib(inventory.bytes)+' payload. Unregistered: '+inventory.unregistered+' ('+mib(inventory.unregisteredBytes)+'); missing: '+inventory.missing+'; size mismatch: '+inventory.mismatched+'.</p>':'<p class="warning">Actual bucket inventory unavailable; uploads are paused.</p>';
  const accountPanel=account.state==='available'?meter('Account-wide Standard storage (reported)',account.bytes,1e10,gb(account.bytes)+' / 10 GB',account.level)+'<p class="muted">Warning at 7 GB; critical at 8 GB; CMS upload stop at 9 GB. Cloudflare metrics may lag. Infrequent Access: '+(account.infrequentBytes===null?'not reported':gb(account.infrequentBytes))+'.</p>':'<p class="warning">'+(account.state==='not-configured'?'Account-wide storage monitoring not configured. Only the private bucket is protected.':'Configured account-wide metrics unavailable. Uploads are paused.')+'</p>'+(account.diagnostic?'<p class="muted">Monitoring diagnostic: '+esc(account.diagnostic)+'.</p>':'');
- return '<section class="media-storage"><h2>Storage and cost protection</h2><div class="media-meters">'+meter('Registered media',used,MAX_TOTAL,mib(used)+' / 200 MiB',registeredLevel)+meter('Image slots',records.length,MAX_ASSETS,records.length+' / 200',usageLevel(records.length/MAX_ASSETS,.7,.8,1))+(inventory?meter('Actual bucket payload',inventory.bytes,MAX_TOTAL,mib(inventory.bytes)+' / 200 MiB',inventory.level):'')+'</div>'+discrepancies+accountPanel+(blocked?'<p class="warning" role="alert">'+esc(blocked)+'</p>':'')+'<p class="muted">Staging limits: warning at 70%, critical at 80%, upload cap at 200 MiB or 200 objects. These are current usage snapshots, not monthly billable GB-months, Class A/B operation totals or a payment cap. Billing alerts are configured separately in Cloudflare.</p><div class="actions"><a href="/studio/media">Refresh usage</a><a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">Cloudflare billing and R2 metrics</a></div></section>';
+ return '<section class="media-storage"><h2>Storage and cost protection</h2><div class="media-meters">'+meter('Registered media',used,MAX_TOTAL,mib(used)+' / 200 MiB',registeredLevel)+meter('Image slots',records.length,MAX_ASSETS,records.length+' / 200',usageLevel(records.length/MAX_ASSETS,.7,.8,1))+(inventory?meter('Actual bucket payload',inventory.bytes,MAX_TOTAL,mib(inventory.bytes)+' / 200 MiB',inventory.level):'')+'</div>'+discrepancies+accountPanel+(blocked?'<p class="warning" role="alert">'+esc(blocked)+'</p>':'')+'<p class="muted">Staging limits: warning at 70%, critical at 80%, upload cap at 200 MiB or 200 objects. These are current usage snapshots, not monthly billable GB-months, Class A/B operation totals or a payment cap. Billing alerts are configured separately in Cloudflare.</p><div class="actions"><a href="/studio/media/storage">Refresh usage</a><a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">Cloudflare billing and R2 metrics</a></div></section>';
 }
-function renderLibrary(rows,total,page,saved,records,inventory,account,lock){
- const field=(key,label,required=true)=>'<label>'+esc(label)+'<input name="'+key+'" maxlength="'+textLimits[key]+'"'+(required?' required':'')+'></label>';
- const form='<section><details class="media-upload"><summary>Add Media</summary><p class="muted">Private staging only. PNG, JPEG or WebP; maximum 5 MiB, 6000 pixels per side and 24 megapixels. Do not upload confidential case materials, personal data or restricted images.</p><form method="post" action="/studio/media" enctype="multipart/form-data"><label>Image file<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+field('title','Image title')+field('alt','Alternative text')+field('caption','Caption (optional)',false)+field('credit','Attribution / credit')+field('rights','Copyright or licence information')+'<label class="check"><input type="checkbox" name="permission" value="yes" required> I confirm the image may be stored for editorial use and is not subject to privacy or reporting restrictions.</label><button type="submit">Upload image</button></form></details></section>';
- const cards=rows.map(r=>'<article class="media-card"><img src="/studio/media/'+esc(r.id)+'/image" alt="'+esc(r.alt_text)+'" loading="lazy"><div><h3>'+esc(r.title)+'</h3><p class="muted">'+esc(r.mime)+' · '+esc(r.width)+' × '+esc(r.height)+' · '+esc(bytesLabel(r.bytes))+'</p><dl><dt>Alternative text</dt><dd>'+esc(r.alt_text)+'</dd>'+(r.caption?'<dt>Caption</dt><dd>'+esc(r.caption)+'</dd>':'')+'<dt>Attribution</dt><dd>'+esc(r.credit)+'</dd><dt>Rights</dt><dd>'+esc(r.rights_note)+'</dd><dt>Uploaded (UTC)</dt><dd>'+esc(date(r.created_at))+'</dd></dl></div></article>').join('');
- return (saved?'<p class="success">Image uploaded to the private library.</p>':'')+'<p class="muted">Images remain private. Featured image assignment and publication are separate future steps. Metadata and original bytes are immutable in this release.</p>'+storagePanel(records,inventory,account,lock)+(lock||uploadBlock(inventory,account)?'':form)+'<section><h2>Media library</h2><p class="muted">'+esc(total)+' of '+MAX_ASSETS+' image slots · Page '+page+'</p><div class="media-grid">'+(cards||'<p>No images uploaded yet.</p>')+'</div><div class="actions">'+(page>1?link('/studio/media?page='+(page-1),'Previous','button secondary'):'')+(page*12<total?link('/studio/media?page='+(page+1),'Next','button secondary'):'')+'</div></section>';
+const field=(key,label,value='',required=true)=>'<label>'+esc(label)+'<input name="'+key+'" maxlength="'+textLimits[key]+'" value="'+esc(value)+'"'+(required?' required':'')+'></label>';
+const fields=r=>field('title','Image title',r?.title)+field('alt','Alternative text',r?.alt_text)+field('caption','Caption (optional)',r?.caption,false)+field('credit','Attribution / credit',r?.credit)+field('rights','Copyright or licence information',r?.rights_note);
+const privatePermission='<label class="check"><input type="checkbox" name="permission" value="yes" required> I confirm the image may be stored for editorial use and is not subject to privacy or reporting restrictions.</label>';
+const uploadForm='<section><details class="media-upload"><summary>Add Media</summary><p class="muted">Private staging only. PNG, JPEG or WebP; maximum 5 MiB, 6000 pixels per side and 24 megapixels. Do not upload confidential case materials, personal data or restricted images.</p><form method="post" action="/studio/media" enctype="multipart/form-data"><label>Image file<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+fields(null)+privatePermission+'<button type="submit">Upload image</button></form></details></section>';
+const mediaPath=r=>'/studio/media/'+esc(r.id);
+const statusLabel=r=>r.approved?'Approved for reuse':'Pending approval';
+const hidden=(name,value)=>'<input type="hidden" name="'+esc(name)+'" value="'+esc(value)+'">';
+function attachment(r,actor){
+ const metadata='<dl><dt>Format</dt><dd>'+esc(r.mime)+'</dd><dt>Dimensions</dt><dd>'+r.width+' × '+r.height+'</dd><dt>File size</dt><dd>'+esc(bytesLabel(r.bytes))+'</dd><dt>Uploaded (UTC)</dt><dd>'+esc(date(r.created_at))+'</dd><dt>Metadata version</dt><dd>'+r.version+'</dd><dt>Status</dt><dd>'+statusLabel(r)+'</dd></dl>';
+ const details=mediaEditable(r,actor)?'<form method="post" action="'+mediaPath(r)+'/metadata">'+hidden('version',r.version)+fields(r)+privatePermission+'<button type="submit">Save changes</button></form>':'<dl><dt>Image title</dt><dd>'+esc(r.title)+'</dd><dt>Alternative text</dt><dd>'+esc(r.alt_text)+'</dd><dt>Caption</dt><dd>'+esc(r.caption)+'</dd><dt>Attribution</dt><dd>'+esc(r.credit)+'</dd><dt>Rights</dt><dd>'+esc(r.rights_note)+'</dd></dl>';
+ const approval=elevated(actor)&&!r.approved?'<form method="post" action="'+mediaPath(r)+'/approve">'+hidden('version',r.version)+'<label class="check"><input type="checkbox" name="confirm" value="yes" required> I approve this metadata version for reuse by staff.</label><button type="submit">Approve media</button></form>':'';
+ return '<dialog class="media-dialog" id="attachment-'+esc(r.id)+'" aria-labelledby="attachment-title"><div class="heading-row"><h2 id="attachment-title">Attachment details</h2><a class="button secondary" href="/studio/media" data-close-media>Close</a></div><div class="attachment-grid"><div class="attachment-image"><img src="'+mediaPath(r)+'/image" alt="'+esc(r.alt_text)+'"></div><div class="attachment-details">'+metadata+details+approval+'<p class="muted">Metadata changes create a new version and do not alter previously saved article revisions. Standalone approval permits staff reuse, not publication.</p></div></div></dialog>';
 }
+function mediaDialogClient(){
+ const dialog=document.querySelector('dialog.media-dialog');
+ if(!dialog)return;
+ dialog.showModal();
+ dialog.addEventListener('close',()=>location.assign('/studio/media'));
+ dialog.querySelector('[data-close-media]')?.addEventListener('click',e=>{e.preventDefault();dialog.close()});
+}
+function renderLibrary(rows,total,page,saved,actor,query,filter,selected,blocked){
+ const canUpload=actor.role!=='reviewer';
+ const cards=rows.map(r=>'<article class="media-card"><a href="'+mediaPath(r)+'" aria-label="Open '+esc(r.title)+'"><img src="'+mediaPath(r)+'/image" alt="'+esc(r.alt_text)+'" loading="lazy"><div><h3>'+esc(r.title)+'</h3>'+(r.approved?'':'<small>Pending approval</small>')+'</div></a></article>').join('');
+ const filters='<form class="filters" method="get" action="/studio/media"><label>Search media<input type="search" name="q" value="'+esc(query)+'" maxlength="160"></label><label for="media-filter">Status</label><select id="media-filter" name="status">'+[['all','All visible images'],['approved','Approved'],['pending','Pending approval']].map(([v,l])=>'<option value="'+v+'"'+(v===filter?' selected':'')+'>'+l+'</option>').join('')+'</select><button type="submit">Filter</button></form>';
+ const pageLink=n=>'/studio/media?'+new URLSearchParams({page:String(n),q:query,status:filter});
+ return (saved?'<p class="success" role="status">'+esc(saved)+'</p>':'')+'<p class="muted">Private editorial media. Article approval and administrator release authorization remain required before publication.</p>'+(canUpload?(blocked?'<p class="warning">Uploads are temporarily unavailable. Contact an administrator.</p>':uploadForm):'')+filters+'<section><h2>Media library</h2><p class="muted">'+esc(total)+' visible images · Page '+page+'</p><div class="media-grid">'+(cards||'<p>No images uploaded yet.</p>')+'</div><div class="actions">'+(page>1?link(pageLink(page-1),'Previous','button secondary'):'')+(page*24<total?link(pageLink(page+1),'Next','button secondary'):'')+'</div></section>'+(selected?attachment(selected,actor):'');
+}
+async function metadataForm(req,keys){
+ if(!req.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded'))fail('Form encoding required',415);
+ const reader=req.body?.getReader();if(!reader)fail('Missing form',400);
+ const decoder=new TextDecoder();let body='',size=0;
+ for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>32768){await reader.cancel();fail('Request too large',413)}body+=decoder.decode(value,{stream:true})}
+ const form=new URLSearchParams(body+decoder.decode());
+ for(const k of new Set(form.keys()))if(!keys.includes(k)||form.getAll(k).length!==1)fail('Unexpected or duplicate field',400);
+ return form;
+}
+const redirect=url=>new Response(null,{status:303,headers:{location:url,'cache-control':'no-store, private','referrer-policy':'no-referrer'}});
 export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
- const layout=(title,body,status=200)=>studioLayout(title,body,status,{actor,active:'media',breadcrumb:'Media library',mediaImages:true});
+ const layout=(title,body,status=200,storage=false,dialog=false)=>studioLayout(title,body,status,{actor,active:storage?'storage':'media',breadcrumb:storage?'Administration / Storage & Usage':'Media library',mediaImages:!storage,client:dialog?mediaDialogClient.toString():null,authoring:false});
  try{
-  if(!canStaff(actor,'studio:read')||!['owner','admin'].includes(actor.role))fail('Access denied',403);
+  if(!canStaff(actor,'studio:read'))fail('Access denied',403);
   if(!await first(db,'SELECT id FROM staff_accounts WHERE id=? AND role=? AND status=?',actor.id,actor.role,'active'))fail('Access denied',403);
   if(!bucket||typeof bucket.put!=='function'||typeof bucket.get!=='function')fail('Private media storage is not configured. Configure the MEDIA R2 binding and staff migration.',503);
-  const url=new URL(req.url),match=url.pathname.match(/^\/studio\/media\/([^/]+)\/image$/);
-  if(match){
+  const url=new URL(req.url),match=url.pathname.match(/^\/studio\/media\/([^/]+)(?:\/(image|metadata|approve))?$/);
+  if(req.method==='POST'&&(req.headers.get('origin')!==url.origin||req.headers.get('sec-fetch-site')==='cross-site'))fail('Origin rejected',403);
+  if(url.pathname==='/studio/media/storage'){
+   if(!elevated(actor))fail('Access denied',403);
    if(req.method!=='GET')fail('Method not allowed',405);
+   const records=await registry(db),lock=await lockRow(db),inventory=lock?null:await scan(bucket,records),account=await accountStorage(metrics),currentLock=lock||await lockRow(db);
+   return layout('Storage & Usage',storagePanel(records,currentLock?null:inventory,account,currentLock),200,true);
+  }
+  let selected=null;
+  if(match){
    if(!idPattern.test(match[1]))fail('Image not found',404);
-   const asset=await first(db,'SELECT id,sha256,mime,bytes FROM staff_media_assets WHERE id=?',match[1]);if(!asset)fail('Image not found',404);
-   return await verifiedMediaResponse(bucket,asset);
-  }
-  if(url.pathname!=='/studio/media')fail('Not found',404);
+   selected=await first(db,'SELECT * FROM staff_media_current WHERE id=?',match[1]);
+   if(!mediaVisible(selected,actor))fail('Image not found',404);
+   if(match[2]==='image'){
+    if(req.method!=='GET')fail('Method not allowed',405);
+    return await verifiedMediaResponse(bucket,selected);
+   }
+   if(match[2]==='metadata'||match[2]==='approve'){
+    if(req.method!=='POST')fail('Method not allowed',405);
+    const approve=match[2]==='approve';
+    if(approve?!elevated(actor):!mediaEditable(selected,actor))fail('Access denied',403);
+    const form=await metadataForm(req,approve?['version','confirm']:['version','permission',...Object.keys(textLimits)]);
+    if(form.get('version')!==String(selected.version))fail('Metadata changed. Reload before saving.',409);
+    if(approve&&(selected.approved||form.get('confirm')!=='yes'))fail('Explicit pending media approval required',422);
+    if(!approve&&form.get('permission')!=='yes')fail('Confirm permission and reporting restrictions');
+    const data={};
+    if(!approve)for(const [k,max] of Object.entries(textLimits)){
+     const raw=form.get(k),v=raw?.trim();if(typeof raw!=='string'||(k!=='caption'&&!v)||v.length>max||/[\u0000-\u001f\u007f]/u.test(v))fail('Invalid '+k);data[k]=v;
+    }
+    if(approve)await verifiedMediaResponse(bucket,selected);
+    if(!approve&&data.title===selected.title&&data.alt===selected.alt_text&&data.caption===selected.caption&&data.credit===selected.credit&&data.rights===selected.rights_note)return redirect('/studio/media/'+selected.id);
+    const tx=crypto.randomUUID(),version=approve?selected.version:selected.version+1;
+    const guard='EXISTS(SELECT 1 FROM staff_media_current WHERE id=? AND version=? AND '+(approve?"approved=0 AND ? IN ('owner','admin')":"(? IN ('owner','admin') OR uploaded_by=? AND approved=0 AND ?='author')") +')';
+    const args=approve?[selected.id,selected.version,actor.role]:[selected.id,selected.version,actor.role,actor.id,actor.role];
+    const writes=approve?[statement(db,'INSERT INTO staff_media_approvals(asset_id,version,approved_by,approved_at) VALUES (?,?,?,?)',selected.id,version,actor.id,now)]:[statement(db,'INSERT INTO staff_media_metadata(asset_id,version,title,alt_text,caption,credit,rights_note,edited_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)',selected.id,version,data.title,data.alt,data.caption,data.credit,data.rights,actor.id,now)];
+    try{await db.batch([statement(db,'INSERT INTO studio_mutation_guards(id,allowed) VALUES (?,CASE WHEN '+active+' AND '+guard+' THEN 1 ELSE 0 END)',tx,actor.id,actor.role,...args),...writes,statement(db,'INSERT INTO audit_events(id,actor_staff_id,action,target_key,revision_hash,occurred_at,details_json) VALUES (?,?,?,?,?,?,?)',crypto.randomUUID(),actor.id,approve?'media-approved':'media-metadata-edited',selected.id,null,now,JSON.stringify({version})),statement(db,'DELETE FROM studio_mutation_guards WHERE id=?',tx)])}catch{fail('Media changed or access was revoked. Reload.',409)}
+    return redirect('/studio/media/'+selected.id+'?saved='+(approve?'approved':'metadata'));
+   }
+  }else if(url.pathname!=='/studio/media')fail('Not found',404);
   if(req.method==='GET'){
-   const raw=url.searchParams.get('page')??'1';if(!/^[1-9]\d{0,3}$/.test(raw))fail('Invalid page',400);
-   const page=Number(raw),records=await registry(db),total=records.length;
-   const lock=await lockRow(db),inventory=lock?null:await scan(bucket,records),account=await accountStorage(metrics);
-   const currentLock=lock||await lockRow(db);
-   const rows=(await statement(db,'SELECT * FROM staff_media_assets ORDER BY created_at DESC,id LIMIT 12 OFFSET ?',(page-1)*12).all()).results;
-   return layout('Media library',renderLibrary(rows,total,page,url.searchParams.get('saved')==='1',records,currentLock?null:inventory,account,currentLock));
+   const raw=url.searchParams.get('page')??'1',query=(url.searchParams.get('q')??'').trim(),filter=url.searchParams.get('status')??'all';
+   if(!/^[1-9]\d{0,3}$/.test(raw)||query.length>160||!['all','approved','pending'].includes(filter))fail('Invalid media filter',400);
+   const page=Number(raw);
+   const clause=visibility+" AND (?='' OR instr(lower(title),lower(?))>0)"+(filter==='all'?'':filter==='approved'?' AND approved=1':' AND approved=0'),args=[actor.role,actor.id,query,query];
+   const total=(await first(db,'SELECT COUNT(*) AS n FROM staff_media_current WHERE '+clause,...args)).n;
+   const rows=await all(db,'SELECT * FROM staff_media_current WHERE '+clause+' ORDER BY created_at DESC,id LIMIT 24 OFFSET ?',...args,(page-1)*24);
+   const saved=({1:'Image uploaded to the private library.',metadata:'Metadata version saved. Pending approval.',approved:'Media approved for reuse.'})[url.searchParams.get('saved')];
+   const blocked=!!await lockRow(db);
+   return layout('Media library',renderLibrary(rows,total,page,saved,actor,query,filter,selected,blocked),200,false,!!selected);
   }
-  if(req.method!=='POST')fail('Method not allowed',405);
-  if(req.headers.get('origin')!==url.origin||req.headers.get('sec-fetch-site')==='cross-site')fail('Origin rejected',403);
-  if(await lockRow(db))fail('Upload in progress or previous upload unresolved. Ask an administrator to reconcile if it persists.',409);
+  if(req.method!=='POST'||match)fail('Method not allowed',405);
+  if(actor.role==='reviewer')fail('Access denied',403);
+  if(await lockRow(db))fail(elevated(actor)?'Upload in progress or previous upload unresolved. Ask an administrator to reconcile if it persists.':'Uploads are temporarily unavailable. Contact an administrator.',409);
   const used=await first(db,'SELECT COUNT(*) AS n,COALESCE(SUM(bytes),0) AS total FROM staff_media_assets');
-  if(used.n>=MAX_ASSETS||used.total>=MAX_TOTAL)fail('Private media quota reached',409);
+  if(used.n>=MAX_ASSETS||used.total>=MAX_TOTAL)fail(elevated(actor)?'Private media quota reached':'Uploads are temporarily unavailable. Contact an administrator.',409);
   const data=await readUpload(req);
-  if(used.total+data.bytes.length>MAX_TOTAL)fail('Private media quota reached',409);
+  if(used.total+data.bytes.length>MAX_TOTAL)fail(elevated(actor)?'Private media quota reached':'Uploads are temporarily unavailable. Contact an administrator.',409);
   const digest=await sha(data.bytes),id=crypto.randomUUID(),tx=crypto.randomUUID();
   // Serialize the actual bucket preflight and write across Worker instances.
   // Never auto-expire this lock: a terminated invocation may have written an object.
@@ -139,7 +208,7 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
   let attempted=false;
   try{
    const inventory=await scan(bucket,await registry(db)),account=await accountStorage(metrics),blocked=uploadBlock(inventory,account,data.bytes.length);
-   if(blocked)fail(blocked,409);
+   if(blocked)fail(elevated(actor)?blocked:'Uploads are temporarily unavailable. Contact an administrator.',409);
    attempted=true;
    const stored=await bucket.put(objectKey(id),data.bytes,{onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:data.mime}});
    if(!stored)fail('Image could not be stored; upload lock retained for reconciliation.',503);
@@ -153,6 +222,8 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
   try{await db.batch([
    statement(db,'INSERT INTO studio_mutation_guards(id,allowed) VALUES (?,CASE WHEN '+active+' AND EXISTS(SELECT 1 FROM staff_media_upload_lock WHERE upload_id=?) AND (SELECT COUNT(*) FROM staff_media_assets)<? AND (SELECT COALESCE(SUM(bytes),0) FROM staff_media_assets)+?<=? THEN 1 ELSE 0 END)',tx,actor.id,actor.role,id,MAX_ASSETS,data.bytes.length,MAX_TOTAL),
    statement(db,'INSERT INTO staff_media_assets(id,sha256,mime,bytes,width,height,title,alt_text,caption,credit,rights_note,uploaded_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',id,digest,data.mime,data.bytes.length,data.width,data.height,data.title,data.alt,data.caption,data.credit,data.rights,actor.id,now),
+   statement(db,'INSERT INTO staff_media_metadata(asset_id,version,title,alt_text,caption,credit,rights_note,edited_by,created_at) VALUES (?,1,?,?,?,?,?,?,?)',id,data.title,data.alt,data.caption,data.credit,data.rights,actor.id,now),
+   ...(elevated(actor)?[statement(db,'INSERT INTO staff_media_approvals(asset_id,version,approved_by,approved_at) VALUES (?,1,?,?)',id,actor.id,now)]:[]),
    statement(db,'INSERT INTO audit_events(id,actor_staff_id,action,target_key,revision_hash,occurred_at,details_json) VALUES (?,?,?,?,?,?,?)',crypto.randomUUID(),actor.id,'media-uploaded',id,null,now,JSON.stringify({sha256:digest,bytes:data.bytes.length,mime:data.mime})),
    statement(db,'DELETE FROM staff_media_upload_lock WHERE upload_id=?',id),
    statement(db,'DELETE FROM studio_mutation_guards WHERE id=?',tx)
