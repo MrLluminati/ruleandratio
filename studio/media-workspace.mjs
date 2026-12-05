@@ -100,7 +100,7 @@ function storagePanel(records,inventory,account,lock){
 const field=(key,label,value='',required=true)=>'<label>'+esc(label)+'<input name="'+key+'" maxlength="'+textLimits[key]+'" value="'+esc(value)+'"'+(required?' required':'')+'></label>';
 const fields=r=>field('title','Image title',r?.title)+field('alt','Alternative text',r?.alt_text)+field('caption','Caption (optional)',r?.caption,false)+field('credit','Attribution / credit',r?.credit)+field('rights','Copyright or licence information',r?.rights_note);
 const privatePermission='<label class="check"><input type="checkbox" name="permission" value="yes" required> I confirm the image may be stored for editorial use and is not subject to privacy or reporting restrictions.</label>';
-const uploadForm='<section><details class="media-upload"><summary>Add Media</summary><p class="muted">Private staging only. PNG, JPEG or WebP; maximum 5 MiB, 6000 pixels per side and 24 megapixels. Do not upload confidential case materials, personal data or restricted images.</p><form method="post" action="/studio/media" enctype="multipart/form-data"><label>Image file<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+fields(null)+privatePermission+'<button type="submit">Upload image</button></form></details></section>';
+const uploadForm='<dialog class="media-dialog media-upload-dialog" id="media-upload-dialog" aria-labelledby="media-upload-title"><div class="heading-row"><h2 id="media-upload-title">Add Media</h2><button type="button" class="button secondary" data-close-upload>Close</button></div><p class="muted">Private staging only. PNG, JPEG or WebP; maximum 5 MiB, 6000 pixels per side and 24 megapixels. Do not upload confidential case materials, personal data or restricted images.</p><form method="post" action="/studio/media" enctype="multipart/form-data"><label>Image file<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+fields(null)+privatePermission+'<button type="submit">Upload image</button></form></dialog>';
 const mediaPath=r=>'/studio/media/'+esc(r.id);
 const statusLabel=r=>r.approved?'Approved for reuse':'Pending approval';
 const hidden=(name,value)=>'<input type="hidden" name="'+esc(name)+'" value="'+esc(value)+'">';
@@ -108,21 +108,32 @@ function attachment(r,actor){
  const metadata='<dl><dt>Format</dt><dd>'+esc(r.mime)+'</dd><dt>Dimensions</dt><dd>'+r.width+' × '+r.height+'</dd><dt>File size</dt><dd>'+esc(bytesLabel(r.bytes))+'</dd><dt>Uploaded (UTC)</dt><dd>'+esc(date(r.created_at))+'</dd><dt>Metadata version</dt><dd>'+r.version+'</dd><dt>Status</dt><dd>'+statusLabel(r)+'</dd></dl>';
  const details=mediaEditable(r,actor)?'<form method="post" action="'+mediaPath(r)+'/metadata">'+hidden('version',r.version)+fields(r)+privatePermission+'<button type="submit">Save changes</button></form>':'<dl><dt>Image title</dt><dd>'+esc(r.title)+'</dd><dt>Alternative text</dt><dd>'+esc(r.alt_text)+'</dd><dt>Caption</dt><dd>'+esc(r.caption)+'</dd><dt>Attribution</dt><dd>'+esc(r.credit)+'</dd><dt>Rights</dt><dd>'+esc(r.rights_note)+'</dd></dl>';
  const approval=elevated(actor)&&!r.approved?'<form method="post" action="'+mediaPath(r)+'/approve">'+hidden('version',r.version)+'<label class="check"><input type="checkbox" name="confirm" value="yes" required> I approve this metadata version for reuse by staff.</label><button type="submit">Approve media</button></form>':'';
- return '<dialog class="media-dialog" id="attachment-'+esc(r.id)+'" aria-labelledby="attachment-title"><div class="heading-row"><h2 id="attachment-title">Attachment details</h2><a class="button secondary" href="/studio/media" data-close-media>Close</a></div><div class="attachment-grid"><div class="attachment-image"><img src="'+mediaPath(r)+'/image" alt="'+esc(r.alt_text)+'"></div><div class="attachment-details">'+metadata+details+approval+'<p class="muted">Metadata changes create a new version and do not alter previously saved article revisions. Standalone approval permits staff reuse, not publication.</p></div></div></dialog>';
+ return '<dialog class="media-dialog" id="attachment-'+esc(r.id)+'" data-attachment-dialog aria-labelledby="attachment-title"><div class="heading-row"><h2 id="attachment-title">Attachment details</h2><a class="button secondary" href="/studio/media" data-close-media>Close</a></div><div class="attachment-grid"><div class="attachment-image"><img src="'+mediaPath(r)+'/image" alt="'+esc(r.alt_text)+'"></div><div class="attachment-details">'+metadata+details+approval+'<p class="muted">Metadata changes create a new version and do not alter previously saved article revisions. Standalone approval permits staff reuse, not publication.</p></div></div></dialog>';
 }
 function mediaDialogClient(){
- const dialog=document.querySelector('dialog.media-dialog');
- if(!dialog)return;
- dialog.showModal();
- dialog.addEventListener('close',()=>location.assign('/studio/media'));
- dialog.querySelector('[data-close-media]')?.addEventListener('click',e=>{e.preventDefault();dialog.close()});
+ const attachment=document.querySelector('[data-attachment-dialog]');
+ if(attachment){
+  attachment.showModal();
+  attachment.addEventListener('close',()=>location.assign('/studio/media'));
+  attachment.querySelector('[data-close-media]')?.addEventListener('click',e=>{e.preventDefault();attachment.close()});
+ }
+ const upload=document.getElementById('media-upload-dialog'),open=document.querySelector('[data-open-upload]');
+ if(upload&&open){
+  open.addEventListener('click',()=>upload.showModal());
+  upload.querySelector('[data-close-upload]').addEventListener('click',()=>upload.close());
+  upload.addEventListener('close',()=>open.focus());
+ }
 }
-function renderLibrary(rows,total,page,saved,actor,query,filter,selected,blocked){
- const canUpload=actor.role!=='reviewer';
- const cards=rows.map(r=>'<article class="media-card"><a href="'+mediaPath(r)+'" aria-label="Open '+esc(r.title)+'"><img src="'+mediaPath(r)+'/image" alt="'+esc(r.alt_text)+'" loading="lazy"><div><h3>'+esc(r.title)+'</h3>'+(r.approved?'':'<small>Pending approval</small>')+'</div></a></article>').join('');
- const filters='<form class="filters" method="get" action="/studio/media"><label>Search media<input type="search" name="q" value="'+esc(query)+'" maxlength="160"></label><label for="media-filter">Status</label><select id="media-filter" name="status">'+[['all','All visible images'],['approved','Approved'],['pending','Pending approval']].map(([v,l])=>'<option value="'+v+'"'+(v===filter?' selected':'')+'>'+l+'</option>').join('')+'</select><button type="submit">Filter</button></form>';
- const pageLink=n=>'/studio/media?'+new URLSearchParams({page:String(n),q:query,status:filter});
- return (saved?'<p class="success" role="status">'+esc(saved)+'</p>':'')+'<p class="muted">Private editorial media. Article approval and administrator release authorization remain required before publication.</p>'+(canUpload?(blocked?'<p class="warning">Uploads are temporarily unavailable. Contact an administrator.</p>':uploadForm):'')+filters+'<section><h2>Media library</h2><p class="muted">'+esc(total)+' visible images · Page '+page+'</p><div class="media-grid">'+(cards||'<p>No images uploaded yet.</p>')+'</div><div class="actions">'+(page>1?link(pageLink(page-1),'Previous','button secondary'):'')+(page*24<total?link(pageLink(page+1),'Next','button secondary'):'')+'</div></section>'+(selected?attachment(selected,actor):'');
+function renderLibrary(groups,saved,actor,query,selected,blocked){
+ const canUpload=actor.role!=='reviewer'&&!blocked;
+ const toolbar='<div class="media-toolbar"><form class="media-search" method="get" action="/studio/media"><label for="media-query">Search media</label><div><input id="media-query" type="search" name="q" value="'+esc(query)+'" maxlength="160" placeholder="Search media by title"><button type="submit">Search</button>'+(query?link('/studio/media','Clear','button secondary'):'')+'</div></form>'+(canUpload?'<button type="button" data-open-upload aria-haspopup="dialog" aria-controls="media-upload-dialog">+ Add Media</button>':'')+'</div>';
+ const pageLink=(key,n)=>'/studio/media?'+new URLSearchParams({q:query,pendingPage:String(key==='pending'?n:groups.pending.page),approvedPage:String(key==='approved'?n:groups.approved.page)});
+ const section=(key,label)=>{
+  const {rows,total,page}=groups[key];
+  const cards=rows.map(r=>'<article class="media-card"><a href="'+mediaPath(r)+'" aria-label="Open '+esc(r.title)+'" title="'+esc(r.title)+'"><img src="'+mediaPath(r)+'/image" alt="'+esc(r.alt_text)+'" width="'+r.width+'" height="'+r.height+'" loading="lazy"></a></article>').join('');
+  return '<section class="media-section" data-media-status="'+key+'" aria-label="'+label+'"><div class="media-section-heading"><h2>'+label+'</h2><span class="muted">'+total+' '+(total===1?'image':'images')+'</span></div>'+(cards?'<div class="media-grid">'+cards+'</div>':'<p class="muted media-empty">'+(query?'No matching images.':'No images uploaded yet.')+'</p>')+((page>1||page*24<total)?'<div class="actions media-pagination">'+(page>1?link(pageLink(key,page-1),'Previous','button secondary'):'')+'<span class="muted">Page '+page+'</span>'+(page*24<total?link(pageLink(key,page+1),'Next','button secondary'):'')+'</div>':'')+'</section>';
+ };
+ return (saved?'<p class="success" role="status">'+esc(saved)+'</p>':'')+'<p class="muted">Private editorial media. Article approval and administrator release authorization remain required before publication.</p>'+toolbar+(actor.role!=='reviewer'&&blocked?'<p class="warning">Uploads are temporarily unavailable. Contact an administrator.</p>':'')+(actor.role!=='reviewer'?section('pending','Pending approval'):'')+section('approved','Approved')+(canUpload?uploadForm:'')+(selected?attachment(selected,actor):'');
 }
 async function metadataForm(req,keys){
  if(!req.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded'))fail('Form encoding required',415);
@@ -180,15 +191,20 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
    }
   }else if(url.pathname!=='/studio/media')fail('Not found',404);
   if(req.method==='GET'){
-   const raw=url.searchParams.get('page')??'1',query=(url.searchParams.get('q')??'').trim(),filter=url.searchParams.get('status')??'all';
-   if(!/^[1-9]\d{0,3}$/.test(raw)||query.length>160||!['all','approved','pending'].includes(filter))fail('Invalid media filter',400);
-   const page=Number(raw);
-   const clause=visibility+" AND (?='' OR instr(lower(title),lower(?))>0)"+(filter==='all'?'':filter==='approved'?' AND approved=1':' AND approved=0'),args=[actor.role,actor.id,query,query];
-   const total=(await first(db,'SELECT COUNT(*) AS n FROM staff_media_current WHERE '+clause,...args)).n;
-   const rows=await all(db,'SELECT * FROM staff_media_current WHERE '+clause+' ORDER BY created_at DESC,id LIMIT 24 OFFSET ?',...args,(page-1)*24);
+   const query=(url.searchParams.get('q')??'').trim();
+   const pendingRaw=url.searchParams.get('pendingPage')??'1',approvedRaw=url.searchParams.get('approvedPage')??'1';
+   if(query.length>160||![pendingRaw,approvedRaw].every(v=>/^[1-9]\d{0,3}$/.test(v)))fail('Invalid media filter',400);
+   const clause=visibility+" AND (?='' OR instr(lower(title),lower(?))>0) AND approved=?",args=[actor.role,actor.id,query,query];
+   const groups={};
+   for(const [key,approved,raw] of [['pending',0,pendingRaw],['approved',1,approvedRaw]]){
+    const total=(await first(db,'SELECT COUNT(*) AS n FROM staff_media_current WHERE '+clause,...args,approved)).n;
+    const page=Math.min(Number(raw),Math.max(1,Math.ceil(total/24)));
+    const rows=await all(db,'SELECT * FROM staff_media_current WHERE '+clause+' ORDER BY created_at DESC,id LIMIT 24 OFFSET ?',...args,approved,(page-1)*24);
+    groups[key]={total,page,rows};
+   }
    const saved=({1:'Image uploaded to the private library.',metadata:'Metadata version saved. Pending approval.',approved:'Media approved for reuse.'})[url.searchParams.get('saved')];
    const blocked=!!await lockRow(db);
-   return layout('Media library',renderLibrary(rows,total,page,saved,actor,query,filter,selected,blocked),200,false,!!selected);
+   return layout('Media library',renderLibrary(groups,saved,actor,query,selected,blocked),200,false,true);
   }
   if(req.method!=='POST'||match)fail('Method not allowed',405);
   if(actor.role==='reviewer')fail('Access denied',403);

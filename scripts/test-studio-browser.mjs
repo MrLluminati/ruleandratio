@@ -143,7 +143,15 @@ try{
  await page.getByRole('heading',{name:'Storage and cost protection'}).waitFor();
  assert.match(await page.locator('.media-storage').innerText(),/Account-wide storage monitoring not configured/);
  await page.goto(studio+'/studio/media');
- await page.getByText('Add Media',{exact:true}).click();
+ const addMedia=page.getByRole('button',{name:'+ Add Media',exact:true});
+ assert.equal(await page.getByRole('dialog',{name:'Add Media'}).count(),0);
+ await addMedia.click();
+ await page.getByRole('dialog',{name:'Add Media'}).waitFor();
+ await page.getByRole('dialog',{name:'Add Media'}).getByRole('button',{name:'Close',exact:true}).click();
+ assert.equal(await page.getByRole('dialog',{name:'Add Media'}).count(),0);
+ assert.equal(await addMedia.evaluate(el=>document.activeElement===el),true);
+ await addMedia.click();
+ await page.getByRole('dialog',{name:'Add Media'}).waitFor();
  await page.getByLabel('Image file',{exact:true}).setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aW4sAAAAASUVORK5CYII=','base64')});
  await page.getByLabel('Image title',{exact:true}).fill('Synthetic image');
  await page.getByLabel('Alternative text',{exact:true}).fill('Synthetic test pixel');
@@ -157,6 +165,11 @@ try{
  await page.waitForFunction(()=>document.querySelector('.media-card img')?.naturalWidth===1);
  assert.equal(await preview.count(),1);
  assert.equal(await page.locator('.media-storage').count(),0);
+ assert.equal(await page.locator('[data-media-status="approved"] .media-card').count(),1);
+ assert.equal(await page.locator('[data-media-status="pending"] .media-card').count(),0);
+ assert.equal(await page.locator('.media-card').innerText(),'');
+ const ratio=await page.locator('.media-card img').evaluate(el=>({w:el.getBoundingClientRect().width,h:el.getBoundingClientRect().height,nw:el.naturalWidth,nh:el.naturalHeight}));
+ assert.ok(Math.abs(ratio.w/ratio.h-ratio.nw/ratio.nh)<0.02,'Gallery preserves native aspect ratio');
  await page.getByRole('link',{name:'Open Synthetic image',exact:true}).click();
  await page.getByRole('dialog',{name:'Attachment details'}).waitFor();
  assert.equal(await page.getByRole('dialog').getByLabel('Image title',{exact:true}).inputValue(),'Synthetic image');
