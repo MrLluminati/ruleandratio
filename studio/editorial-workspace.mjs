@@ -3,7 +3,7 @@ import {mediaRoute,verifiedMediaResponse,mediaVisible,uploadForm} from './media-
 import {validArticleSeo} from '../src/lib/article-seo.mjs';
 import MarkdownIt from 'markdown-it';
 import {canStaff} from './permissions.mjs';
-import {releaseIdentity,releaseContract,publicCandidate} from './release-contract.mjs';
+import {releaseIdentity,releaseContract,publicCandidate,mediaPreparationIdentity,mediaPreparationContract} from './release-contract.mjs';
 import {canStructure,structuredFields,structuredSource} from './structured-authoring.mjs';
 import {authoringClient} from './visual-authoring.mjs';
 import {studioLayout as layout,esc,statusNames,kindNames,state,date,shortHash,link,documentRows,documentTabs} from './editorial-ui.mjs';
@@ -304,7 +304,7 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
     const releases=await all(db,'SELECT id,revision_hash,review_id,generation,contract_sha256,created_at FROM editorial_release_contracts WHERE document_id=? ORDER BY created_at DESC,id LIMIT 10',id);
     releaseHistory=releases.length?'<section><h2>Release contracts</h2><p>Historical preparation records, not deployment authority.</p>'+releases.map(r=>'<div class="row"><a href="'+path(id)+'/contract?release='+esc(r.id)+'">Download private manifest</a><br><small>'+esc(r.review_id===d.current_review_id&&r.revision_hash===d.current_revision_hash&&r.generation===d.generation&&d.status==='approved'?'Current revision binding (revalidation required)':'Historical / stale binding')+' · '+esc(new Date(r.created_at*1000).toISOString())+'</small>'+shortHash(r.contract_sha256,'Contract')+'</div>').join('')+'</section>':'';
     releasePanel=(d.status==='approved'&&d.current_review_id?'<section><h2>Prepare release</h2><p>Reserve a stable identity and bind the release to the exact approved revision. No publication or deployment.</p>'+(reserved?'<p>Reserved: '+esc(reserved.target)+' · '+esc(reserved.slug)+'</p>':'')+(!reserved||reserved.target==='public'?form(path(id)+'/candidate',versionFields+hidden('target','public')+verifyBox('publicCopy','I have verified this copy is intended for public release and contains no confidential or premium-only material'),'Prepare public candidate'):'')+(d.kind!=='statute'&&(!reserved||reserved.target==='premium')?form(path(id)+'/candidate',versionFields+hidden('target','premium')+verifyBox('premiumCopy','I have verified this copy is intended for private premium release only; do not export its body'),'Prepare private premium manifest'):'')+'</section>':'<section><h2>Release preparation</h2><p>A current approved revision is required.</p></section>');
-    if(asset)releasePanel='<section><h2>Release preparation</h2><p class="warning">Featured image delivery is not enabled. Release preparation is blocked while this revision has a private featured image.</p></section>';
+    if(asset)releasePanel='<section><h2>Release preparation</h2><p class="warning">Featured image delivery is not enabled. Public export remains blocked. A private preparation manifest binds the exact approved image and article for local derivative generation.</p>'+(d.status==='approved'&&d.current_review_id&&(!reserved||reserved.target==='public')?form(path(id)+'/candidate',versionFields+hidden('target','public')+hidden('mediaPrep','yes')+verifyBox('publicCopy','I authorize private preparation for public release of this reviewed article and its featured image. Neither contains confidential or premium-only material.'),'Prepare private media manifest'):'')+'</section>';
     settingsPanel='<section><h2>Assignments</h2>'+assignments.map(a=>'<p>'+esc(a.staff_id)+' · '+esc(a.capability)+'</p>').join('')+(staff.length?form(path(id)+'/assign',versionFields+'<label>Staff identity<select name="staffId">'+staff.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.id)+' · '+esc(s.role)+'</option>').join('')+'</select></label><label>Action<select name="operation"><option value="grant">Assign role capability</option><option value="revoke">Remove assignment</option></select></label>','Update assignment'):'<p>No active authors or reviewers provisioned.</p>')+(d.status==='approved'?form(path(id)+'/reopen',versionFields+area('reason','Reason for reopening'),'Reopen approved draft'):'')+'</section>';
    }
    const proof='<article class="proof"><h2>'+esc(draft.data.title)+'</h2><p class="muted">'+esc(draft.data.description)+'</p>'+figure+preview+'</article>';
@@ -368,17 +368,21 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    const ev=JSON.parse(r.evidence_json);
    if(!clean(ev.reviewerName,200)||!clean(ev.summary,4000)||!Array.isArray(ev.checks)||ev.checks.length!==plan.length||plan.some((label,i)=>ev.checks[i]?.label!==label||!clean(ev.checks[i]?.note,4000))||!Array.isArray(ev.sources)||ev.sources.length!==draft.sources.length||draft.sources.some(source=>!ev.sources.some(e=>e.key===source.key&&clean(e.note,4000))))problem('Review evidence is incomplete',422);
    if(!draft.sources.some(source=>source.kind==='primary')||draft.sources.some(source=>source.kind==='primary'&&!source.pinpoint))problem('Primary sources and pinpoints required',422);
-   const identity=releaseIdentity(d,draft,target);
+   const mediaPrep=f.has('mediaPrep');
+   if(mediaPrep&&(f.get('mediaPrep')!=='yes'||target!=='public'||!draft.data.featuredMedia))problem('Explicit featured public preparation required',422);
+   const identity=mediaPrep?mediaPreparationIdentity(d,draft):releaseIdentity(d,draft,target);
+   const releaseAsset=mediaPrep?await selectedAsset(db,draft):null;
+   if(mediaPrep){if(!mediaBucket)problem('Private media storage unavailable',503);await verifiedMediaResponse(mediaBucket,releaseAsset)}
    if(!canStaff(actor,'publication:request',{document:{id:d.id,status:d.status,currentRevisionHash:d.current_revision_hash},currentReviewPlanHash:d.review_plan_hash,review:{decision:r.decision,documentId:r.document_id,revisionHash:r.revision_hash,reviewPlanHash:r.review_plan_hash},reviewStillValid:true}))problem('Release approval invalid',403);
    if(r.created_at>now)problem('Invalid review date',422);
    let content=null,filename=null,candidateHash=null;
-   if(target==='public'){
+   if(target==='public'&&!mediaPrep){
     content=publicCandidate(d,draft,r,ev,now);
     filename=identity.slug+(d.kind==='statute'?'.json':'.md');
     candidateHash=await hash(content);
    }
    const releaseId=uuid(),evidenceHash=await hash(r.evidence_json);
-   const contract=releaseContract({releaseId,identity,document:d,draft,review:r,evidenceHash,candidateHash,actorId:actor.id,now});
+   const contract=mediaPrep?mediaPreparationContract({releaseId,identity,document:d,draft,review:r,evidence:ev,evidenceHash,asset:releaseAsset,actorId:actor.id,now}):releaseContract({releaseId,identity,document:d,draft,review:r,evidenceHash,candidateHash,actorId:actor.id,now});
    const manifest=JSON.stringify(contract),manifestHash=await hash(manifest);
    // No overwrite or target switching. Transactional constraints protect against concurrent reservations.
    const reservation=await first(db,'SELECT content_key,slug,target,public_path FROM editorial_release_identities WHERE document_id=?',id);
@@ -388,8 +392,8 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
     statement(db,'INSERT INTO editorial_release_contracts(id,document_id,revision_hash,review_id,generation,requested_by,created_at,contract_json,contract_sha256) SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM editorial_release_identities WHERE document_id=? AND content_key=? AND slug=? AND target=? AND public_path IS ?)',releaseId,id,draft.hash,r.id,d.generation,actor.id,now,manifest,manifestHash,id,identity.contentKey,identity.slug,target,identity.publicPath),
     statement(db,'INSERT INTO studio_mutation_guards(id,allowed) VALUES (?,CASE WHEN EXISTS(SELECT 1 FROM editorial_release_contracts WHERE id=?) THEN 1 ELSE 0 END)',releaseId,releaseId),
     statement(db,'DELETE FROM studio_mutation_guards WHERE id=?',releaseId)];
-   await mutation(db,actor,guardReview,[...guard.args,id,r.id,r.evidence_json,r.created_at],writes,'release-prepared',id,draft.hash,now,{releaseId,target,manifestHash,candidateHash,reviewId:r.id,filename});
-   return new Response(target==='public'?content:manifest,{status:200,headers:{'content-type':target==='public'?'application/octet-stream':'application/json; charset=utf-8','content-disposition':'attachment; filename="'+(filename??'rr-release-'+releaseId+'.json')+'"','cache-control':'no-store, private','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow','x-rr-release-id':releaseId,'x-rr-contract-sha256':manifestHash,...(candidateHash?{'x-rr-candidate-sha256':candidateHash}:{})}});
+   await mutation(db,actor,guardReview,[...guard.args,id,r.id,r.evidence_json,r.created_at],writes,mediaPrep?'media-release-prepared':'release-prepared',id,draft.hash,now,{releaseId,target,manifestHash,candidateHash,reviewId:r.id,filename});
+   return new Response(target==='public'&&!mediaPrep?content:manifest,{status:200,headers:{'content-type':target==='public'&&!mediaPrep?'application/octet-stream':'application/json; charset=utf-8','content-disposition':'attachment; filename="'+(filename??'rr-release-'+releaseId+'.json')+'"','cache-control':'no-store, private','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow','x-rr-release-id':releaseId,'x-rr-contract-sha256':manifestHash,...(candidateHash?{'x-rr-candidate-sha256':candidateHash}:{})}});
 
   }else if(action==='reopen'){
    if(!boss(actor)||d.status!=='approved'||!clean(f.get('reason'),4000))problem('Administrator and reason required',403);

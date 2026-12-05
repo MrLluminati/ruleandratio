@@ -1,3 +1,5 @@
+import {validateMediaPreparation} from './media-release-preparation.mjs';
+import {releaseRowQuery,parseManifest} from './public-release-bridge.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -229,8 +231,35 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  assert.equal((await call(p+'/review',actors.reviewer,{...review,'featured-confirm':'yes','featured-note':'Image rights checked'})).status,303);
  assert.deepEqual(JSON.parse(sql.prepare('SELECT evidence_json FROM editorial_reviews WHERE id=?').get(doc().current_review_id).evidence_json).featuredMedia,{id:mediaId,sha256:digest,version:1,note:'Image rights checked'});
  assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'public',publicCopy:'yes'})).status,422);
- assert.match(await (await call(p+'?view=release',actors.owner)).text(),/Featured image delivery is not enabled/);
+ assert.match(await (await call(p+'?view=release',actors.owner)).text(),/Prepare private media manifest/);
+ const request={...version(),target:'public',publicCopy:'yes',mediaPrep:'yes'};
+ assert.equal((await call(p+'/candidate',actors.author,request)).status,403);
+ assert.equal((await call(p+'/candidate',actors.owner,{...request,publicCopy:'no'})).status,403);
+ const prepared=await call(p+'/candidate',actors.owner,request);
+ assert.equal(prepared.status,200);assert.match(prepared.headers.get('content-type'),/application\/json/);
+ const manifestBytes=Buffer.from(await prepared.arrayBuffer()),manifest=JSON.parse(manifestBytes.toString());
+ assert.equal(manifest.schema,'rr.media-preparation.v1');assert.equal(manifest.image.version,1);assert.equal(manifest.image.rights,'Own work');
+ assert.equal(manifest.image.id,mediaId);assert.equal(manifest.revisionSha256,doc().current_revision_hash);
+ assert.throws(()=>parseManifest(manifestBytes),/Only a prepared public release manifest/);
+ const row=sql.prepare(releaseRowQuery(manifest.releaseId)).get();
+ const asset=sql.prepare('SELECT a.id,a.sha256,a.mime,a.bytes,a.width,a.height,m.version,m.title,m.alt_text,m.caption,m.credit,m.rights_note FROM staff_media_assets a JOIN staff_media_metadata m ON m.asset_id=a.id WHERE a.id=? AND m.version=1').get(mediaId);
+ await validateMediaPreparation(manifestBytes,row,asset);
+ await assert.rejects(validateMediaPreparation(manifestBytes,{...row,evidence_json:JSON.stringify({...JSON.parse(row.evidence_json),releaseScope:'restricted'})},asset),/explicit public review/);
+ await assert.rejects(validateMediaPreparation(manifestBytes,{...row,evidence_json:JSON.stringify({...JSON.parse(row.evidence_json),featuredMedia:{...JSON.parse(row.evidence_json).featuredMedia,version:2}})},asset),/exact featured image evidence/);
+ await assert.rejects(validateMediaPreparation(manifestBytes,{...row,requester_role:'author'},asset),/no longer authorised/);
+
+ await assert.rejects(validateMediaPreparation(manifestBytes,{...row,reviewer_status:'disabled'},asset),/no longer authorised/);
+ await assert.rejects(validateMediaPreparation(manifestBytes,{...row,generation:row.generation+1},asset),/stale/);
+ await assert.rejects(validateMediaPreparation(manifestBytes,row,{...asset,version:2}),/Exact registered/);
+ await assert.rejects(validateMediaPreparation(manifestBytes,row,{...asset,alt_text:'Changed'}),/binding differs/);
+ await assert.rejects(validateMediaPreparation(Buffer.from(JSON.stringify({...manifest,profile:'other'})),row,asset),/Expected a private/);
+ assert.equal((await call(p+'/contract?release='+manifest.releaseId,actors.reviewer)).status,403);
+ assert.equal(await (await call(p+'/contract?release='+manifest.releaseId,actors.owner)).text(),manifestBytes.toString());
+
  assert.equal((await call(p+'/reopen',actors.owner,{...version(),reason:'Remove test image'})).status,303);
+ // Reopening clears current_review_id; the live inner join returns no row, so the validator fails closed before checking generation.
+ assert.equal(sql.prepare(releaseRowQuery(manifest.releaseId)).get(),undefined);
+ await assert.rejects(validateMediaPreparation(manifestBytes,undefined,asset),/Manifest does not match the private release record/);
  const prior=version();
  assert.equal((await call(p+'/edit',actors.owner,{...fields(),'featured-media':''})).status,303);
  assert.equal((await inspectDraft('article',content())).data.featuredMedia,undefined);
