@@ -27,7 +27,7 @@ export async function validatePremium(row,{stagingTest=false,now=Math.floor(Date
  ensure(identity.contentKey===row.reserved_key&&identity.slug===row.reserved_slug&&row.reserved_path===null,'Reserved identity mismatch');
  const reconstructed=releaseContract({releaseId:m.releaseId,identity,document:d,draft,review:r,evidenceHash:sha(row.evidence_json),candidateHash:null,actorId:row.release_actor,now:m.preparedAt});
  ensure(JSON.stringify(reconstructed)===JSON.stringify(m),'Release provenance mismatch');
- const reserved=['editorial-workflow-test','premium-workflow-test'].includes(m.slug)||m.slug.startsWith('rr-test-');
+ const reserved=['editorial-workflow-test','premium-workflow-test','image-test-2'].includes(m.slug)||m.slug.startsWith('rr-test-');
  ensure(stagingTest?m.slug==='premium-workflow-test'&&m.documentId===fixtureDocument:!reserved,'Reserved test content requires the dedicated private staging-test mode');
  ensure(clean(draft.body,250000),'Invalid premium body');
  const readerMetadata={author:draft.data.author,jurisdiction:draft.data.jurisdiction,reviewer:ev.reviewerName,reviewedAt:new Date(r.created_at*1000).toISOString().slice(0,10),sources:draft.sources.map(({title,url,kind,pinpoint})=>({title,url,kind,pinpoint}))};
