@@ -137,8 +137,8 @@ test('private inline markers round trip as standalone visual blocks and fail clo
  assert.match(visualBody(body),/data-supported="yes"/);
  assert.match(visualBody(body),/data-inline-ref="12345678-1234-4234-8234-123456789abc:1"/);
  assert.doesNotMatch(visualBody(body),/<img /,'Server-rendered marker has no unvalidated image URL');
- for(const invalid of ['text '+marker,marker+'\ntext',marker.replace(':1',':0'),marker.replace(':1',':01'),marker.replace('rr-inline-image','RR-INLINE-IMAGE'),Array(9).fill(marker).join('\n\n')]){
-  assert.throws(()=>parseInlineDraft(invalid));
+ for(const invalid of ['text '+marker,marker+'\ntext',marker.replace(/:1\]\]$/,':0]]'),marker.replace(/:1\]\]$/,':01]]'),marker.replace('rr-inline-image','RR-INLINE-IMAGE'),Array(9).fill(marker).join('\n\n')]){
+  assert.throws(()=>parseInlineDraft(invalid),undefined,'Expected invalid marker: '+invalid);
   assert.match(visualBody(invalid),/data-supported="no"/);
  }
  const base=await inspectDraft('article',raw),f=form(base);f.set('body',body);
