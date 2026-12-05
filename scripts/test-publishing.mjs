@@ -308,6 +308,10 @@ Synthetic noindex fixture, not confidential.
  assert.ok(!existsSync('dist/research/rr-test-hidden/index.html'));
  assert.ok(existsSync('dist/pagefind/pagefind.js'));
  assert.match(article,/noindex, follow/);
+ const $preview=load(article);
+ assert.equal($preview('meta[property="og:image"]').length,0);
+ assert.equal($preview('meta[name="twitter:image"]').length,0);
+ assert.equal($preview('meta[name="twitter:card"]').attr('content'),'summary');
  assert.ok(!existsSync('dist/sitemap.xml'));
  assert.ok(!existsSync('dist/rss.xml'));
  if(process.env.RR_TEST_BROWSER==='1')await testSearch();
@@ -326,6 +330,30 @@ Synthetic noindex fixture, not confidential.
  assert.equal($article('meta[name="description"]').attr('content'),'Search fixture description');
  assert.equal($article('meta[property="og:title"]').attr('content'),'Social fixture headline');
  assert.equal($article('meta[name="twitter:description"]').attr('content'),'Social fixture description');
+ const url='https://example.invalid/media/'+featured.file;
+ assert.equal($article('meta[property="og:image"]').attr('content'),url);
+ assert.equal($article('meta[property="og:image:secure_url"]').attr('content'),url);
+ assert.equal($article('meta[property="og:image:type"]').attr('content'),'image/webp');
+ assert.equal($article('meta[property="og:image:width"]').attr('content'),String(featured.width));
+ assert.equal($article('meta[property="og:image:height"]').attr('content'),String(featured.height));
+ assert.equal($article('meta[property="og:image:alt"]').attr('content'),'Synthetic featured image');
+ assert.equal($article('meta[name="twitter:image"]').attr('content'),url);
+ assert.equal($article('meta[name="twitter:image:alt"]').attr('content'),'Synthetic featured image');
+ assert.equal($article('meta[name="twitter:card"]').attr('content'),'summary_large_image');
+ const schemas=$=>$('script[type="application/ld+json"]').toArray().map(s=>JSON.parse($(s).text()));
+ assert.deepEqual(schemas($article).find(s=>s['@type']==='Article').image,{'@type':'ImageObject',url,contentUrl:url,width:featured.width,height:featured.height,caption:'Fixture caption',creditText:'Fixture credit'});
+ for(const page of ['','judgments/rr-test-case','research/rr-test-noindex']){
+  const $=load(html(page));
+  assert.equal($('meta[property="og:image"]').attr('content'),'https://example.invalid/brand/social-card-v1.png');
+  assert.equal($('meta[property="og:image:type"]').attr('content'),'image/png');
+  assert.equal($('meta[property="og:image:width"]').attr('content'),'1200');
+  assert.equal($('meta[property="og:image:height"]').attr('content'),'630');
+  assert.equal($('meta[name="twitter:card"]').attr('content'),'summary_large_image');
+  for(const schema of schemas($))if(['Article','NewsArticle'].includes(schema['@type']))assert.equal(schema.image,undefined);
+ }
+ assert.equal(schemas($noindex).length,0);
+ const social=await sharp(readFileSync('dist/brand/social-card-v1.png')).metadata();
+ assert.equal(social.width,1200);assert.equal(social.height,630);assert.equal(social.format,'png');
  assert.equal($article('link[rel="canonical"]').attr('href'),'https://example.invalid/research/rr-test-article/');
  assert.equal($article('meta[name="keywords"]').length,0);
  assert.doesNotMatch(prodArticle,/private-focus-token/);
