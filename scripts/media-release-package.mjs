@@ -15,6 +15,7 @@ const date=seconds=>new Date(seconds*1000).toISOString().slice(0,10);
 // Proposed delivery format only. No public schema/rendering or transfer is enabled here.
 export function proposedArticle(checked,variants){
  const {manifest:m,draft,review,evidence}=checked;
+ ensure(!/rr-inline-image:/i.test(draft.body),'Private inline image marker cannot be packaged');
  ensure(allowed(draft.data,publicKeys),'Unexpected article metadata; review a corrected draft before packaging');
  const d=draft.data;
  ensure(d.sources?.every(s=>allowed(s,['title','url','kind','pinpoint'])),'Unexpected source metadata');
