@@ -2,11 +2,13 @@
 import {type Article,articlePath,formatDate,isoDate} from '../lib/publications';
 import {publicationTypes} from '../data/publication';
 import {areaTitle} from '../data/areas';
+import FeaturedImage from './FeaturedImage.astro';
 interface Props {entry:Article}
 const {entry}=Astro.props;
 const d=entry.data;
 ---
 <article class="publication-card">
+ {d.featuredImage&&<FeaturedImage image={d.featuredImage} variant="thumbnail"/>}
  <p class="kicker">{publicationTypes[d.type].label}</p>
  <h3><a href={articlePath(entry)}>{d.title}</a></h3>
  <p>{d.description}</p>
