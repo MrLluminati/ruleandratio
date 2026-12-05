@@ -257,7 +257,9 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  assert.equal(await (await call(p+'/contract?release='+manifest.releaseId,actors.owner)).text(),manifestBytes.toString());
 
  assert.equal((await call(p+'/reopen',actors.owner,{...version(),reason:'Remove test image'})).status,303);
- await assert.rejects(validateMediaPreparation(manifestBytes,sql.prepare(releaseRowQuery(manifest.releaseId)).get(),asset),/stale/);
+ // Reopening clears current_review_id; the live inner join returns no row, so the validator fails closed before checking generation.
+ assert.equal(sql.prepare(releaseRowQuery(manifest.releaseId)).get(),undefined);
+ await assert.rejects(validateMediaPreparation(manifestBytes,undefined,asset),/Manifest does not match the private release record/);
  const prior=version();
  assert.equal((await call(p+'/edit',actors.owner,{...fields(),'featured-media':''})).status,303);
  assert.equal((await inspectDraft('article',content())).data.featuredMedia,undefined);
