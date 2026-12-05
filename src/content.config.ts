@@ -42,10 +42,18 @@ const seo=z.object({
  socialDescription:z.string().max(seoTextLimits.socialDescription).optional(),
  noindex:z.boolean().optional(),
 }).strict().refine(validArticleSeo,'Invalid SEO metadata');
+const mediaVariant=(variant:'featured'|'thumbnail',edge:number)=>z.object({
+ src:z.string(),sha256:z.string().regex(/^[a-f0-9]{64}$/),width:z.number().int().min(1).max(edge),height:z.number().int().min(1).max(edge),
+}).strict().refine(v=>v.src==='/media/'+variant+'-'+v.sha256+'.webp','Media path must match variant and SHA-256');
+const mediaText=(max:number,optional=false)=>z.string().max(max).refine(s=>(optional||s.trim().length>0)&&!/[\u0000-\u001f\u007f]/u.test(s),'Invalid media metadata');
+const featuredImage=z.object({
+ featured:mediaVariant('featured',1600),thumbnail:mediaVariant('thumbnail',480),
+ alt:mediaText(500),caption:mediaText(500,true),credit:mediaText(300),
+}).strict();
 const articles=defineCollection({
  loader:glob({base:'./src/content/articles',pattern:'**/*.md'}),
  schema:z.object({
- title:nonempty,description:nonempty,seo:seo.optional(),
+ title:nonempty,description:nonempty,seo:seo.optional(),featuredImage:featuredImage.optional(),
  slug:z.string().regex(slugPattern).optional(),
  type:z.enum(types),
  areas:z.array(nonempty.refine(v=>areas.some(a=>a.slug===v),'Unknown area of law')).min(1),
@@ -59,6 +67,7 @@ const articles=defineCollection({
  draft:z.boolean().default(true),
  }).superRefine((data,ctx)=>{
  const fail=(message:string,path:string[])=>ctx.addIssue({code:'custom',message,path});
+ if(data.featuredImage&&(data.draft||!['education','research','legislation','procedure','institution'].includes(data.type)))fail('Featured images require a published supported article',['featuredImage']);
  if(data.draft)return;
  if(!data.slug)fail('Published content requires a stable slug',['slug']);
  if(!data.reviewer)fail('Human reviewer is required',['reviewer']);
