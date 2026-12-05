@@ -73,11 +73,13 @@ test('bounded inventory includes unregistered objects and reports missing or mis
 test('optional account metric integration is bounded to the official endpoint and fails safely',async()=>{
  const accountId='a'.repeat(32),token='synthetic-token';
  assert.deepEqual(await accountStorage({}),{state:'not-configured'});
- assert.deepEqual(await accountStorage({accountId}),{state:'unavailable'});
+ assert.deepEqual(await accountStorage({accountId}),{state:'unavailable',diagnostic:'Monitoring secret missing or invalid'});
  const fetcher=async(url,opts)=>{assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/'+accountId+'/r2/metrics');assert.equal(opts.headers.authorization,'Bearer '+token);assert.equal(opts.redirect,'error');return Response.json({success:true,result:{standard:{published:{payloadSize:8e9,metadataSize:25},uploaded:{payloadSize:12,metadataSize:3}},infrequentAccess:{published:{payloadSize:0,metadataSize:0}}}})};
  const state=await accountStorage({accountId,token},fetcher);assert.equal(state.state,'available');assert.equal(state.bytes,8000000040);assert.equal(state.level,'critical');
  assert.match(uploadBlock({bytes:1,objects:1},{...state,bytes:8999999999},1),/9 GB/);
  assert.match(uploadBlock({bytes:1,objects:1},{state:'unavailable'}),/unavailable/);
- assert.deepEqual(await accountStorage({accountId,token},async()=>Response.json({success:true,result:{standard:{published:{payloadSize:0}}}})),{state:'unavailable'});
- assert.deepEqual(await accountStorage({accountId,token},async()=>new Response(null,{status:403})),{state:'unavailable'});
+ assert.deepEqual(await accountStorage({accountId,token},async()=>Response.json({success:true,result:{standard:{published:{payloadSize:0}}}})),{state:'unavailable',diagnostic:'Standard published metadataSize absent or invalid'});
+ assert.deepEqual(await accountStorage({accountId,token},async()=>new Response(null,{status:403})),{state:'unavailable',diagnostic:'Cloudflare API HTTP 403'});
+ assert.deepEqual(await accountStorage({accountId,token},async()=>{throw Error('secret '+token)}),{state:'unavailable',diagnostic:'API request failed before receiving a response'});
+ assert.deepEqual(await accountStorage({accountId,token},async()=>new Response(token)),{state:'unavailable',diagnostic:'API returned non-JSON response'});
 });

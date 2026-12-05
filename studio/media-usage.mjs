@@ -29,26 +29,42 @@ export async function inspectBucket(bucket,registry){
 }
 // Cloudflare account REST metrics may lag and do not report GB-month billing or operations.
 // Secrets are passed only to the fixed Cloudflare API endpoint, never to the browser.
+// Diagnostics are fixed strings and numeric status codes only; never echo API bodies,
+// headers, exception messages, account identifiers, tokens or object names.
 export async function accountStorage(config={},fetcher=fetch){
  const {accountId,token}=config??{};
+ const unavailable=diagnostic=>({state:'unavailable',diagnostic});
  if(!accountId&&!token)return {state:'not-configured'};
- if(!/^[a-f0-9]{32}$/i.test(accountId??'')||typeof token!=='string'||!token.trim())return {state:'unavailable'};
+ if(!/^[a-f0-9]{32}$/i.test(accountId??''))return unavailable('Account ID missing or invalid');
+ if(typeof token!=='string'||!token.trim())return unavailable('Monitoring secret missing or invalid');
+ let r;
  try{
-  const r=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/r2/metrics',{headers:{authorization:'Bearer '+token,accept:'application/json'},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000)});
-  if(!r.ok)throw Error('Account metrics unavailable');
-  const data=await r.json(),standard=data?.result?.standard;
-  if(data.success!==true||!standard||typeof standard!=='object'||!standard.published)throw Error('Missing Standard metrics');
-  const sum=group=>{
-   if(group===undefined)return 0;
-   if(!group||!validSize(group.payloadSize)||!validSize(group.metadataSize))throw Error('Incomplete metrics');
-   return group.payloadSize+group.metadataSize;
-  };
-  const bytes=sum(standard.published)+sum(standard.uploaded);
+  // A timer-backed AbortController avoids depending on AbortSignal.timeout support.
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+  try{r=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/r2/metrics',{headers:{authorization:'Bearer '+token,accept:'application/json'},redirect:'error',signal:controller.signal});}
+  finally{clearTimeout(timer)}
+ }catch{return unavailable('API request failed before receiving a response')}
+ if(!r.ok)return unavailable('Cloudflare API HTTP '+r.status);
+ let data;
+ try{data=await r.json()}catch{return unavailable('API returned non-JSON response')}
+ if(data?.success!==true)return unavailable('API response did not indicate success');
+ const standard=data?.result?.standard;
+ if(!standard||typeof standard!=='object'||Array.isArray(standard))return unavailable('Standard storage metrics absent');
+ if(!standard.published)return unavailable('Standard published metrics absent');
+ const sum=(group,label)=>{
+  if(group===undefined)return 0;
+  if(!group||typeof group!=='object'||Array.isArray(group))throw Error(label+' group invalid');
+  if(!validSize(group.payloadSize))throw Error(label+' payloadSize absent or invalid');
+  if(!validSize(group.metadataSize))throw Error(label+' metadataSize absent or invalid');
+  return group.payloadSize+group.metadataSize;
+ };
+ try{
+  const bytes=sum(standard.published,'Standard published')+sum(standard.uploaded,'Standard uploaded');
   const ia=data.result.infrequentAccess;
-  const infrequentBytes=ia?sum(ia.published)+sum(ia.uploaded):null;
-  if(!validSize(bytes)||infrequentBytes!==null&&!validSize(infrequentBytes))throw Error('Invalid metrics totals');
+  const infrequentBytes=ia?sum(ia.published,'Infrequent Access published')+sum(ia.uploaded,'Infrequent Access uploaded'):null;
+  if(!validSize(bytes)||infrequentBytes!==null&&!validSize(infrequentBytes))return unavailable('Storage totals invalid');
   return {state:'available',bytes,infrequentBytes,level:usageLevel(bytes,MEDIA_LIMITS.accountWarning,MEDIA_LIMITS.accountCritical,MEDIA_LIMITS.accountStop)};
- }catch{return {state:'unavailable'}}
+ }catch(e){return unavailable(e.message)}
 }
 export function uploadBlock(inventory,account,incoming=0){
  if(!inventory)return 'Actual bucket usage could not be verified.';
