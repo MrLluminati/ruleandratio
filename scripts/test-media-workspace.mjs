@@ -63,7 +63,7 @@ test('private media workspace requires active elevated staff, origin, rights, sa
  assert.equal((await call('/studio/media/not-an-id/image',actors.owner)).status,404);
  const pendingUpload=upload();pendingUpload.set('title','Author pending image');
  const jsonSuccess=await editorialRoute(new Request(site+'/studio/media',{method:'POST',headers:{origin:site,accept:'application/json'},body:pendingUpload}),DB,actors.author,1700000000,bucket);
- assert.equal(jsonSuccess.status,201);const result=await jsonSuccess.json();assert.equal(result.schema,'rr.media-upload.v1');assert.equal(result.ok,true);assert.equal(result.message,'Image uploaded to the private library.');assert.equal(result.asset.version,1);assert.equal(result.asset.approved,false);assert.equal(sql.prepare('SELECT id FROM staff_media_assets WHERE id=?').get(result.asset.id).id,result.asset.id);
+ assert.equal(jsonSuccess.status,201);const receipt=await jsonSuccess.json();assert.equal(receipt.schema,'rr.media-upload.v1');assert.equal(receipt.ok,true);assert.equal(receipt.message,'Image uploaded to the private library.');assert.equal(receipt.asset.version,1);assert.equal(receipt.asset.approved,false);assert.equal(sql.prepare('SELECT id FROM staff_media_assets WHERE id=?').get(receipt.asset.id).id,receipt.asset.id);
  const pending=sql.prepare("SELECT * FROM staff_media_current WHERE uploaded_by='author'").get();assert.equal(pending.approved,0);
  const pendingPath='/studio/media/'+pending.id;
  const grouped=await (await call('/studio/media',actors.owner)).text();
