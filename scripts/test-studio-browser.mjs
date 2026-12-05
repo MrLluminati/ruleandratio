@@ -355,7 +355,9 @@ try{
  await page.getByRole('link',{name:'Structured article editor',exact:true}).click();
  const imageId=sql.prepare('SELECT id FROM staff_media_assets').get().id;
  await page.getByLabel('Featured image selection',{exact:true}).selectOption(imageId);
- assert.equal(await page.getByRole('button',{name:'Submit for legal review'}).isDisabled(),true,'Unsaved featured image must prevent review submission');
+ await page.getByRole('button',{name:'Submit for legal review'}).click();
+ await page.getByText('Save your changes before submitting the saved revision for legal review.',{exact:true}).waitFor();
+ assert.match(page.url(),/view=edit/);
  await page.getByRole('button',{name:'Save new revision'}).click();
  await page.locator('.featured-proof img').waitFor();
  await page.waitForFunction(()=>document.querySelector('.featured-proof img')?.naturalWidth===1);
