@@ -169,6 +169,8 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
     if(!approve)for(const [k,max] of Object.entries(textLimits)){
      const raw=form.get(k),v=raw?.trim();if(typeof raw!=='string'||(k!=='caption'&&!v)||v.length>max||/[\u0000-\u001f\u007f]/u.test(v))fail('Invalid '+k);data[k]=v;
     }
+    if(approve)await verifiedMediaResponse(bucket,selected);
+    if(!approve&&data.title===selected.title&&data.alt===selected.alt_text&&data.caption===selected.caption&&data.credit===selected.credit&&data.rights===selected.rights_note)return redirect('/studio/media/'+selected.id);
     const tx=crypto.randomUUID(),version=approve?selected.version:selected.version+1;
     const guard='EXISTS(SELECT 1 FROM staff_media_current WHERE id=? AND version=? AND '+(approve?"approved=0 AND ? IN ('owner','admin')":"(? IN ('owner','admin') OR uploaded_by=? AND approved=0 AND ?='author')") +')';
     const args=approve?[selected.id,selected.version,actor.role]:[selected.id,selected.version,actor.role,actor.id,actor.role];
@@ -190,7 +192,7 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
   }
   if(req.method!=='POST'||match)fail('Method not allowed',405);
   if(actor.role==='reviewer')fail('Access denied',403);
-  if(await lockRow(db))fail('Upload in progress or previous upload unresolved. Ask an administrator to reconcile if it persists.',409);
+  if(await lockRow(db))fail(elevated(actor)?'Upload in progress or previous upload unresolved. Ask an administrator to reconcile if it persists.':'Uploads are temporarily unavailable. Contact an administrator.',409);
   const used=await first(db,'SELECT COUNT(*) AS n,COALESCE(SUM(bytes),0) AS total FROM staff_media_assets');
   if(used.n>=MAX_ASSETS||used.total>=MAX_TOTAL)fail(elevated(actor)?'Private media quota reached':'Uploads are temporarily unavailable. Contact an administrator.',409);
   const data=await readUpload(req);
