@@ -26,9 +26,11 @@ jobs:
       - run: npm run build
       - run: test -f dist/index.html && test -f dist/judgments/index.html && test -f dist/404.html
       - run: npx playwright install --with-deps chromium
+      - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-browser-bundle" --config scripts/fixtures/wrangler.browser.jsonc
       - run: npm run test:publishing
         env:
           RR_TEST_BROWSER: '1'
+          RR_TEST_BUNDLED: '1'
 
   windows-security:
     runs-on: windows-latest
