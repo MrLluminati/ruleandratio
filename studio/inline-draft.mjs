@@ -23,14 +23,14 @@ export function parseInlineDraft(body){
  return refs;
 }
 export function blockInlineRelease(draft){
- if(hasInlineDraft(draft))invalid('Inline images are private drafts only; legal review and release are not enabled yet');
+ if(hasInlineDraft(draft))invalid('Inline image release is disabled; private editorial approval is not publication');
 }
 
 export const uniqueInlineRefs=refs=>[...new Map(refs.map(r=>[r.key,r])).values()];
 export function validateInlineBinding(refs,binding){
  if(binding===undefined)return false; // legacy 4C.6a draft, resave before review
  const unique=uniqueInlineRefs(refs);
- if(!Array.isArray(binding)||!unique.length||binding.length!==unique.length||binding.some((r,i)=>!r||Object.keys(r).length!==3||r.id!==unique[i].id||r.version!==unique[i].version||typeof r.sha256!=='string'||!/^[a-f0-9]{64}$/.test(r.sha256)))invalid('Invalid revision-bound inline image metadata');
+ if(!Array.isArray(binding)||!unique.length||binding.length!==unique.length||binding.some((r,i)=>!r||typeof r!=='object'||Array.isArray(r)||Object.keys(r).length!==3||!['id','sha256','version'].every(k=>Object.hasOwn(r,k))||r.id!==unique[i].id||r.version!==unique[i].version||typeof r.sha256!=='string'||!/^[a-f0-9]{64}$/.test(r.sha256)))invalid('Invalid revision-bound inline image metadata');
  return true;
 }
 export function renderInlineDraft(body,md,render){
