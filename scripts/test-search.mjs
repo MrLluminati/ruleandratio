@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {createReadStream,statSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
-const contentTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json','.wasm':'application/wasm'};
+const contentTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json','.wasm':'application/wasm','.webp':'image/webp'};
 export async function testSearch(){
  const root=resolve('dist');
  const server=createServer((req,res)=>{
@@ -46,6 +46,26 @@ export async function testSearch(){
   }
   assert.equal(await page.locator('#search-results a[href*="rr-test-hidden"]').count(),0);
   console.log('Draft query status: '+searchStatus+'; checked '+indexed.length+' indexed pages for draft leakage.');
+  // Real image loading and responsive geometry, not just markup assertions.
+  for(const width of [390,768,1366]){
+   await page.setViewportSize({width,height:844});
+   await page.goto(host+'/research/rr-test-article/');
+   const hero=page.locator('.article-featured-image img');
+   await hero.waitFor({state:'visible'});
+   await hero.evaluate(img=>img.decode());
+   const heroGeometry=await hero.evaluate(img=>({naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight,width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,fit:getComputedStyle(img).objectFit,inside:img.getBoundingClientRect().left>=0&&img.getBoundingClientRect().right<=innerWidth+1}));
+   assert.equal(heroGeometry.naturalWidth,960);assert.equal(heroGeometry.naturalHeight,540);
+   assert.ok(heroGeometry.inside&&heroGeometry.width>0&&heroGeometry.height>0&&heroGeometry.fit==='contain');
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Article overflow at '+width);
+   await page.goto(host+'/research/');
+   const card=page.locator('.publication-card').filter({has:page.locator('h3 a[href="/research/rr-test-article/"]')});
+   const thumb=card.locator('.publication-thumbnail img');
+   await thumb.scrollIntoViewIfNeeded();await thumb.evaluate(img=>img.decode());
+   const thumbnailGeometry=await thumb.evaluate(img=>({naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight,fit:getComputedStyle(img).objectFit,inside:img.getBoundingClientRect().left>=0&&img.getBoundingClientRect().right<=innerWidth+1}));
+   assert.equal(thumbnailGeometry.naturalWidth,480);assert.equal(thumbnailGeometry.naturalHeight,270);
+   assert.ok(thumbnailGeometry.inside&&thumbnailGeometry.fit==='contain');
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Publication listing overflow at '+width);
+  }
   const missing=await page.goto(host+'/research/rr-test-hidden/');
   assert.equal(missing.status(),404);
   for(const width of [390,768,1024,1180]){
