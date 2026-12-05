@@ -353,9 +353,20 @@ try{
  assert.match(source,/\| Provision \| Effect \|/);
  assert.doesNotMatch(source,/authority-7/);
  await page.getByRole('link',{name:'Structured article editor',exact:true}).click();
+ const imageId=sql.prepare('SELECT id FROM staff_media_assets').get().id;
+ await page.getByLabel('Featured image selection',{exact:true}).selectOption(imageId);
+ assert.equal(await page.getByRole('button',{name:'Submit for legal review'}).isDisabled(),true,'Unsaved featured image must prevent review submission');
+ await page.getByRole('button',{name:'Save new revision'}).click();
+ await page.locator('.featured-proof img').waitFor();
+ await page.waitForFunction(()=>document.querySelector('.featured-proof img')?.naturalWidth===1);
+ assert.match(await page.locator('.featured-proof').innerText(),/Synthetic own work/);
+ await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Edit content'}).click();
+ assert.equal(await page.getByLabel('Featured image selection',{exact:true}).inputValue(),imageId);
  await page.getByRole('button',{name:'Submit for legal review'}).click();
  await page.getByRole('navigation',{name:'Publication sections'}).getByRole('link',{name:'Legal review'}).click();
  await page.getByLabel('Actual reviewer name').fill('Synthetic reviewer');
+ assert.equal(await page.getByRole('heading',{name:'Featured image verification'}).count(),1);
+ assert.equal(await page.locator('.featured-proof img').count(),1);
  assert.equal(await page.getByRole('button',{name:'Record review'}).count(),1);
  assert.equal(await page.getByRole('button',{name:'Prepare public candidate'}).count(),0);
  for(const width of [1440,1024,740,390,320]){
