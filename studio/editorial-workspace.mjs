@@ -1,5 +1,5 @@
 import {parseDocument} from 'yaml';
-import {mediaRoute,verifiedMediaResponse} from './media-workspace.mjs';
+import {mediaRoute,verifiedMediaResponse,mediaVisible} from './media-workspace.mjs';
 import {validArticleSeo} from '../src/lib/article-seo.mjs';
 import MarkdownIt from 'markdown-it';
 import {canStaff} from './permissions.mjs';
@@ -42,7 +42,7 @@ export async function inspectDraft(kind,raw){
  if(kind!=='statute'&&!validArticleSeo(data.seo))problem('Invalid article SEO metadata',422);
  if(data.featuredMedia!==undefined){
   const m=data.featuredMedia;
-  if(kind!=='article'||!m||typeof m!=='object'||Array.isArray(m)||Object.keys(m).length!==2||!isMediaId(m.id)||!isHash(m.sha256))problem('Invalid private featured image reference',422);
+  if(kind!=='article'||!m||typeof m!=='object'||Array.isArray(m)||!Object.keys(m).every(k=>['id','sha256','version'].includes(k))||!isMediaId(m.id)||!isHash(m.sha256)||m.version!==undefined&&(!Number.isSafeInteger(m.version)||m.version<1))problem('Invalid private featured image reference',422);
  }
  if(kind==='news'&&data.news?.verification==='verified')problem('News verification belongs in the review workflow');
  let entries;
@@ -111,28 +111,35 @@ async function getDoc(db,actor,id){
 }
 async function selectedAsset(db,draft){
  const ref=draft.data.featuredMedia;if(!ref)return null;
- const asset=await first(db,'SELECT * FROM staff_media_assets WHERE id=? AND sha256=?',ref.id,ref.sha256);
+ const asset=await first(db,'SELECT a.id,a.sha256,a.mime,a.bytes,a.width,a.height,a.uploaded_by,m.version,m.title,m.alt_text,m.caption,m.credit,m.rights_note FROM staff_media_assets a JOIN staff_media_metadata m ON m.asset_id=a.id WHERE a.id=? AND a.sha256=? AND m.version=?',ref.id,ref.sha256,ref.version??1);
  if(!asset)problem('Saved featured image is unavailable or its registry binding is invalid',409);
  return asset;
 }
 async function resolveFeatured(db,actor,form,bucket,draft){
  if(!form.has('featured-media'))return undefined;
- if(!boss(actor))problem('Only owners and administrators may change featured images',403);
- const id=form.get('featured-media');
- if(id==='')return null;
- if(!isMediaId(id)||!bucket)problem('Select an available private media asset',422);
- const asset=await first(db,'SELECT * FROM staff_media_assets WHERE id=?',id);
- if(!asset)problem('Featured image not found',422);
+ if(!boss(actor)&&actor.role!=='author')problem('Access denied',403);
+ const value=form.get('featured-media');
+ if(value==='')return null;
+ const [id,v,...extra]=value.split(':'),version=Number(v);
+ if(extra.length||!isMediaId(id)||!Number.isSafeInteger(version)||version<1||String(version)!==v||!bucket)problem('Select an available private media asset',422);
+ const previous=draft.data.featuredMedia;
+ if(previous?.id===id&&(previous.version??1)===version){
+  await verifiedMediaResponse(bucket,await selectedAsset(db,draft));
+  return previous;
+ }
+ const asset=await first(db,'SELECT * FROM staff_media_current WHERE id=? AND version=?',id,version);
+ if(!mediaVisible(asset,actor))problem('Featured image not found or metadata changed',422);
  await verifiedMediaResponse(bucket,asset);
- return {id:asset.id,sha256:asset.sha256};
+ return {id:asset.id,sha256:asset.sha256,version:asset.version};
 }
-const featuredFigure=(asset,id,revision)=>asset?'<figure class="featured-proof"><img src="'+path(id)+'/featured-image?revision='+esc(revision)+'" alt="'+esc(asset.alt_text)+'"><figcaption><strong>'+esc(asset.title)+'</strong>'+(asset.caption?'<br>'+esc(asset.caption):'')+'<br>Alternative text: '+esc(asset.alt_text)+'<br>Credit: '+esc(asset.credit)+'<br>Rights: '+esc(asset.rights_note)+'</figcaption></figure>':'';
+const featuredFigure=(asset,id,revision)=>asset?'<figure class="featured-proof"><img src="'+path(id)+'/featured-image?revision='+esc(revision)+'" alt="'+esc(asset.alt_text)+'"><figcaption><strong>'+esc(asset.title)+'</strong>'+(asset.caption?'<br>'+esc(asset.caption):'')+'<br>Alternative text: '+esc(asset.alt_text)+'<br>Credit: '+esc(asset.credit)+'<br>Rights: '+esc(asset.rights_note)+'<br>Metadata version: '+asset.version+'</figcaption></figure>':'';
 async function featuredEditor(db,actor,bucket,draft,d,asset){
  const saved=featuredFigure(asset,d.id,d.current_revision_hash);
- if(!boss(actor))return saved+'<p class="muted">Only an owner or administrator can change the featured image.</p>';
+ if(!boss(actor)&&actor.role!=='author')return saved+'<p class="muted">Featured image selection is not available.</p>';
  if(!bucket)return saved+'<p class="warning">Private media binding unavailable.</p>';
- const rows=await all(db,'SELECT id,title,width,height FROM staff_media_assets ORDER BY created_at DESC,id LIMIT 200');
- return saved+'<label for="featured-media">Featured image selection</label><select id="featured-media" name="featured-media"><option value="">No featured image</option>'+rows.map(r=>'<option value="'+esc(r.id)+'"'+(asset?.id===r.id?' selected':'')+'>'+esc(r.title)+' ('+esc(r.width)+' × '+esc(r.height)+')</option>').join('')+'</select><p class="muted">Select an image, then save the revision to preview it. Changing or removing it requires a new legal review. Images remain private; release preparation is unavailable while an image is attached.</p>'+link('/studio/media','Manage media library');
+ const rows=await all(db,"SELECT id,title,width,height,version,approved FROM staff_media_current WHERE (? IN ('owner','admin') OR approved=1 OR uploaded_by=?) ORDER BY created_at DESC,id LIMIT 200",actor.role,actor.id);
+ if(asset&&!rows.some(r=>r.id===asset.id&&r.version===asset.version))rows.unshift({...asset,title:asset.title+' (saved version)',approved:0});
+ return saved+'<label for="featured-media">Featured image selection</label><select id="featured-media" name="featured-media"><option value="">No featured image</option>'+rows.map(r=>'<option value="'+esc(r.id+':'+r.version)+'"'+(asset?.id===r.id&&asset.version===r.version?' selected':'')+'>'+esc(r.title)+' ('+esc(r.width)+' × '+esc(r.height)+', v'+r.version+(r.approved?'':', pending')+')</option>').join('')+'</select><p class="muted">Select an image, then save the revision to preview it. Your own pending uploads can be attached for article review. Images remain private; release preparation is unavailable while an image is attached.</p>'+link('/studio/media','Manage media library');
 }
 function docGuard(d,actor,cap){
  return {sql:'EXISTS (SELECT 1 FROM editorial_documents d WHERE d.id=? AND d.current_revision_hash=? AND d.review_plan_hash=? AND d.status=? AND d.generation=? AND '+accessSQL+')',args:[d.id,d.current_revision_hash,d.review_plan_hash,d.status,d.generation,actor.role,actor.id,cap]};
@@ -308,7 +315,10 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    if(!structuredEdit&&JSON.stringify(next.data.featuredMedia)!==JSON.stringify(draft.data.featuredMedia))problem('Featured image changes require the structured editor',422);
    if(next.data.slug!==draft.data.slug)problem('Stable slug cannot be changed');
    if(next.hash===draft.hash)return go(path(id));
-   await mutation(db,actor,guard.sql,guard.args,[
+   const changedImage=next.data.featuredMedia&&JSON.stringify(next.data.featuredMedia)!==JSON.stringify(draft.data.featuredMedia);
+   const imageGuard=changedImage?" AND EXISTS(SELECT 1 FROM staff_media_current WHERE id=? AND sha256=? AND version=? AND (? IN ('owner','admin') OR approved=1 OR uploaded_by=?))":"";
+   const imageArgs=changedImage?[next.data.featuredMedia.id,next.data.featuredMedia.sha256,next.data.featuredMedia.version,actor.role,actor.id]:[];
+   await mutation(db,actor,guard.sql+imageGuard,[...guard.args,...imageArgs],[
     statement(db,'INSERT INTO editorial_revisions(document_id,sha256,content,author_id,created_at) VALUES (?,?,?,?,?) ON CONFLICT(document_id,sha256) DO NOTHING',id,next.hash,raw,actor.id,now),
     statement(db,"UPDATE editorial_documents SET current_revision_hash=?,title=?,status='draft',updated_at=?,generation=generation+1,last_editor_id=?,current_review_id=NULL WHERE id=?",next.hash,next.data.title,now,actor.id,id)
    ],'draft-edited',id,next.hash,now);
