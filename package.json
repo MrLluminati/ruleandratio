@@ -27,7 +27,8 @@
     "test:statutes": "node --test scripts/test-statute-versions.mjs",
     "test:studio": "node --test scripts/test-studio.mjs scripts/test-auth-worker.mjs scripts/test-editorial-workspace.mjs scripts/test-member-workspace.mjs scripts/test-billing-sandbox.mjs scripts/test-studio-integration.mjs scripts/test-media-workspace.mjs",
     "studio:preflight": "node scripts/studio-preflight.mjs",
-    "media:prepare": "node scripts/prepare-media-derivatives.mjs"
+    "media:prepare": "node scripts/prepare-media-derivatives.mjs",
+    "media:prepare-release": "node scripts/media-release-preparation.mjs"
   },
   "dependencies": {
     "astro": "7.4.13",
