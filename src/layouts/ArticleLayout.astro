@@ -4,6 +4,7 @@ import {resolveDigest} from '../lib/digests.mjs';
 import {newsKinds} from '../lib/news.mjs';
 import ArticleList from '../components/ArticleList.astro';
 import FeaturedImage from '../components/FeaturedImage.astro';
+import {renderPublicInline} from '../lib/public-inline-images.mjs';
 import JudgmentRelationships from '../components/JudgmentRelationships.astro';
 import JudgmentDetails from '../components/JudgmentDetails.astro';
 import {publicationTypes} from '../data/publication';
@@ -23,6 +24,7 @@ const crumbs=[{name:'Home',path:'/'},{name:section?.title??info.label,path:'/'+i
 const digest=d.news?.digest;
 const digestReports=digest?resolveDigest(entry,await publishedArticles()):[];
 const toc=headings.filter(h=>h.depth===2||h.depth===3);
+const inlineBody=d.inlineImages?renderPublicInline(d,await Astro.slots.render('default')):null;
 ---
 <BaseLayout title={d.title} description={d.description} seo={d.seo} featuredImage={d.featuredImage} eligible={true} searchType={info.label} searchSubjects={d.areas.map(areaTitle)} breadcrumbs={crumbs} article={{type:d.type==='news'?'NewsArticle':'Article',author:d.author,authorType:d.authorType,published:isoDate(d.publishedAt!),modified:d.modifiedAt?isoDate(d.modifiedAt):undefined,feed:true}}>
  <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href={`/${info.section}/`}>{section?.title}</a><span aria-hidden="true">/</span><span aria-current="page">{d.title}</span></nav>
@@ -42,7 +44,7 @@ const toc=headings.filter(h=>h.depth===2||h.depth===3);
     {d.type==='judgment' && d.judgment && <JudgmentDetails judgment={d.judgment}/>}
     {d.news&&!digest&&<section class="article-sources" aria-label="Development details"><p class="kicker">{newsKinds[d.news.kind]}</p><dl class="rr-tool-breakdown"><dt>Event date</dt><dd><time datetime={isoDate(d.news.eventDate)}>{formatDate(d.news.eventDate)}</time></dd><dt>Authority</dt><dd>{d.news.authority}</dd><dt>Document or case reference</dt><dd>{d.news.identifier}</dd></dl><p><a href={d.news.primaryUrl}>Read primary document</a></p></section>}
     {digest&&<section class="article-sources" aria-label="Digest coverage"><p class="kicker">{digest.frequency==='daily'?'Daily legal digest':'Weekly legal digest'}</p><p>Coverage: <time datetime={isoDate(digest.start)}>{formatDate(digest.start)}</time> — <time datetime={isoDate(digest.end)}>{formatDate(digest.end)}</time></p><p class="notice">Selected reviewed developments, not an exhaustive record of legal news.</p></section>}
-    <div class="prose article-body"><slot/></div>
+    <div class="prose article-body">{inlineBody===null?<slot/>:<Fragment set:html={inlineBody}/>}</div>
     {digest&&<section class="article-sources"><h2>Developments in this edition</h2>{digestReports.map(r=><article class="publication-card"><p class="kicker">{newsKinds[r.data.news!.kind]} · {formatDate(r.data.news!.eventDate)}</p><h3><a href={articlePath(r)}>{r.data.title}</a></h3><p>{r.data.description}</p><p>{r.data.news!.authority} · {r.data.news!.identifier}</p><p><a href={r.data.news!.primaryUrl}>Primary document</a></p></article>)}</section>}
     {d.news&&d.news.corrections.length>0&&<section class="article-sources"><h2>Corrections and updates</h2><ul>{d.news.corrections.map(c=><li><time datetime={isoDate(c.date)}>{formatDate(c.date)}</time> — {c.summary}</li>)}</ul></section>}
     {d.type==='judgment'&&d.judgment&&<JudgmentRelationships entry={entry} relationships={relationships}/>}

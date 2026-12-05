@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it';
+import {load} from 'cheerio';
 
 const parser=new MarkdownIt({html:false,linkify:false}).disable('image');
 const ensure=(ok,msg)=>{if(!ok)throw Error(msg)};
@@ -35,33 +36,30 @@ export function validatePublicInline(data,body){
  return images;
 }
 
-const element=(tagName,properties,children=[])=>({type:'element',tagName,properties,children});
-const txt=value=>({type:'text',value});
-function figureChildren(p){
+// Only the trusted static Markdown output is parsed here. Editor-supplied
+// image metadata is inserted using escaped text and strict derivative URLs.
+const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function inlineFigure(p){
  const v=p.image;
- return [
-  element('div',{className:['publication-image-frame']},[element('img',{src:v.src,alt:p.alt,width:v.width,height:v.height,loading:'lazy',decoding:'async'})]),
-  element('figcaption',{},[
-   ...(p.caption?[element('span',{className:['publication-image-caption']},[txt(p.caption)])]:[]),
-   element('span',{className:['publication-image-credit']},[txt('Image: '+p.credit)])
-  ])
- ];
+ return '<figure class="publication-image article-inline-image"><div class="publication-image-frame"><img src="'+escapeHtml(v.src)+'" alt="'+escapeHtml(p.alt)+'" width="'+v.width+'" height="'+v.height+'" loading="lazy" decoding="async"></div><figcaption>'+
+  (p.caption?'<span class="publication-image-caption">'+escapeHtml(p.caption)+'</span>':'')+
+  '<span class="publication-image-credit">Image: '+escapeHtml(p.credit)+'</span></figcaption></figure>';
 }
-// Astro exposes the article's frontmatter to remark plugins. Use HAST text
-// nodes rather than constructing raw HTML from editor-supplied metadata.
-export function remarkPublicInline(){
- return (tree,file)=>{
-  const images=publicInlineImages(file.data.astro?.frontmatter);
-  let index=0;
-  for(const node of tree.children){
-   if(node.type!=='paragraph'||node.children?.length!==1||node.children[0].type!=='text')continue;
-   const value=node.children[0].value;
-   if(!markerPrefix.test(value))continue;
-   const m=marker.exec(value);
-   ensure(m&&Number(m[1])===index+1&&images[index],'Public inline marker rendering mismatch');
-   node.data={...node.data,hName:'figure',hProperties:{className:['publication-image','article-inline-image']},hChildren:figureChildren(images[index++])};
-   node.children=[];
-  }
-  ensure(index===images.length,'Public inline image rendering count differs from metadata');
- };
+export function renderPublicInline(data,html){
+ const images=publicInlineImages(data);
+ ensure(typeof html==='string','Expected rendered article HTML');
+ if(!images.length){ensure(!markerPrefix.test(html),'Unexpected public inline marker');return html}
+ const $=load(html,{},false);
+ let index=0;
+ for(const node of $.root().children('p').toArray()){
+  const p=$(node),content=p.contents().toArray(),value=p.text();
+  if(!markerPrefix.test(value))continue;
+  const m=marker.exec(value);
+  ensure(content.length===1&&content[0].type==='text'&&m&&Number(m[1])===index+1&&images[index],'Public inline marker rendering mismatch');
+  p.replaceWith(inlineFigure(images[index++]));
+ }
+ ensure(index===images.length,'Public inline image rendering count differs from metadata');
+ const result=$.html();
+ ensure(!markerPrefix.test(result),'Unresolved public inline marker in rendered article');
+ return result;
 }

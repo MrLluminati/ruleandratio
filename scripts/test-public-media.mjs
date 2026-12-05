@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {load} from 'cheerio';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -8,7 +9,7 @@ import sharp from 'sharp';
 import {digest,createDerivatives} from './media-derivatives.mjs';
 import {inspectImage} from '../studio/media-workspace.mjs';
 import {verifyPublicMedia,imageReferences} from './verify-public-media.mjs';
-import {validatePublicInline,remarkPublicInline} from '../src/lib/public-inline-images.mjs';
+import {validatePublicInline,renderPublicInline} from '../src/lib/public-inline-images.mjs';
 
 async function fixture(){
  const root=mkdtempSync(join(tmpdir(),'rr-public-media-test-'));
@@ -74,16 +75,23 @@ test('public inline placements use existing full derivatives, require ordered ma
   assert.equal((await verifyPublicMedia(root,{built:true})).count,1);
  }finally{rmSync(root,{recursive:true,force:true})}
 });
-test('remark inline renderer emits safe semantic figure nodes in placement order',()=>{
- const hash='a'.repeat(64),image={image:{src:'/media/featured-'+hash+'.webp',sha256:hash,width:80,height:40},alt:'<script> literal',caption:'<b> caption',credit:'Credit'};
+test('static inline renderer emits safe semantic figures in placement order',()=>{
+ const hash='a'.repeat(64),image={image:{src:'/media/featured-'+hash+'.webp',sha256:hash,width:80,height:40},alt:'<script> "literal"',caption:'<b> caption',credit:'Credit & attribution'};
  const data={draft:false,type:'education',inlineImages:[image,{...image,caption:''}]};
  const body='[[rr-public-inline:1]]\n\n[[rr-public-inline:2]]';
  assert.equal(validatePublicInline(data,body).length,2);
- const nodes=[1,2].map(i=>({type:'paragraph',children:[{type:'text',value:'[[rr-public-inline:'+i+']]'}]}));
- remarkPublicInline()({type:'root',children:nodes},{data:{astro:{frontmatter:data}}});
- assert.equal(nodes[0].data.hName,'figure');
- assert.deepEqual(nodes[0].data.hChildren[0].children[0].properties,{src:image.image.src,alt:image.alt,width:80,height:40,loading:'lazy',decoding:'async'});
- assert.deepEqual(nodes[0].data.hChildren[1].children[0].children,[{type:'text',value:'<b> caption'}]);
- assert.equal(nodes[1].data.hChildren[1].children.length,1);
- assert.throws(()=>remarkPublicInline()({type:'root',children:[]},{data:{astro:{frontmatter:data}}}),/count/);
+ const html='<p>Before</p><p>[[rr-public-inline:1]]</p><h2 id="heading">Between</h2><p>[[rr-public-inline:2]]</p><p>After</p>';
+ const $=load(renderPublicInline(data,html),{},false),figures=$('figure.article-inline-image');
+ assert.equal(figures.length,2);
+ const img=figures.eq(0).find('img');
+ for(const [key,value] of Object.entries({src:image.image.src,alt:image.alt,width:'80',height:'40',loading:'lazy',decoding:'async'}))assert.equal(img.attr(key),value);
+ assert.equal(figures.eq(0).find('.publication-image-caption').text(),image.caption);
+ assert.equal(figures.eq(0).find('b,script').length,0);
+ assert.equal(figures.eq(0).find('.publication-image-credit').text(),'Image: Credit & attribution');
+ assert.equal(figures.eq(1).find('.publication-image-caption').length,0);
+ assert.equal(figures.eq(0).prev().text(),'Before');
+ assert.equal(figures.eq(0).next().attr('id'),'heading');
+ assert.equal(figures.eq(1).next().text(),'After');
+ for(const invalid of ['',html.replace(':2',':1'),html.replace('<p>[[rr-public-inline:1]]</p>','<blockquote><p>[[rr-public-inline:1]]</p></blockquote>'),html.replace('[[rr-public-inline:1]]','<strong>[[rr-public-inline:1]]</strong>'),html+'<code>rr-public-inline:3</code>'])assert.throws(()=>renderPublicInline(data,invalid),/inline/i);
+ assert.equal(renderPublicInline({draft:false,type:'education'},'<p>Unchanged</p>'),'<p>Unchanged</p>');
 });
