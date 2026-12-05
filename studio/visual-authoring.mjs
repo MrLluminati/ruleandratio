@@ -37,9 +37,9 @@ function bindFeaturedPicker(form){
   summary.replaceChildren();
   if(tile){
    const img=document.createElement('img'),source=tile.querySelector('img');
-   img.src=source.dataset.pickerSrc;img.alt=source.alt;img.width=source.width;img.height=source.height;
    const title=document.createElement('strong');title.textContent=tile.dataset.mediaTitle;
-   summary.append(img,title);
+   if(select.value!==original){img.src=source.dataset.pickerSrc;img.alt=source.alt;img.width=source.width;img.height=source.height;summary.append(img)}
+   summary.append(title);
   }else summary.append(document.createTextNode('No featured image selected.'));
   if(select.value!==original){const note=document.createElement('p');note.className='muted';note.textContent='Unsaved selection — save the article to apply.';summary.append(note)}
   remove.disabled=!select.value;
