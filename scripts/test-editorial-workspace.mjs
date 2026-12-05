@@ -172,6 +172,26 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  const call=(p,actor,body)=>editorialRoute(new Request(site+p,body?{method:'POST',headers:{origin:site,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)}:{}),DB,actor,1700000000,bucket);
  const injected=raw.replace('draft: true','draft: true\nfeaturedMedia:\n  id: '+mediaId+'\n  sha256: '+digest);
  assert.equal((await call('/studio/create',actors.owner,{kind:'article',raw:injected})).status,422);
+ const createFields={kind:'article',mode:'structured',title:'Initial featured image test',description:'Test only',slug:'initial-featured-image',type:'education',author:'Synthetic author',authorType:'Person',jurisdiction:'TEST ONLY','subject-msme-law':'yes',body:'Initial article body.','featured-media':mediaId+':1'};
+ const createPage=await call('/studio/create',actors.owner);
+ assert.match(createPage.headers.get('content-security-policy'),/img-src 'self'/);
+ assert.match(await createPage.text(),/data-open-featured-picker/);
+ assert.equal((await call('/studio/create',actors.author,createFields)).status,403);
+ assert.equal((await call('/studio/create',actors.reviewer,createFields)).status,403);
+ assert.equal((await call('/studio/create',actors.owner,{kind:'article',raw,'featured-media':mediaId+':1'})).status,422);
+ assert.equal((await call('/studio/create',actors.owner,{...createFields,'featured-media':mediaId+':2'})).status,422);
+ assert.equal((await call('/studio/create',actors.owner,{...createFields,'featured-media':unusedId+':1'})).status,503);
+ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM editorial_documents').get().n,0);
+ const initial=await call('/studio/create',actors.owner,createFields);assert.equal(initial.status,303);
+ const initialPath=initial.headers.get('location'),initialId=initialPath.split('/').pop();
+ const initialDoc=sql.prepare('SELECT * FROM editorial_documents WHERE id=?').get(initialId);
+ const initialRevision=sql.prepare('SELECT * FROM editorial_revisions WHERE document_id=?').get(initialId);
+ assert.equal(initialDoc.status,'draft');assert.equal(initialDoc.current_review_id,null);
+ assert.equal(initialDoc.current_revision_hash,initialRevision.sha256);
+ assert.deepEqual((await inspectDraft('article',initialRevision.content)).data.featuredMedia,{id:mediaId,sha256:digest,version:1});
+ assert.equal((await call(initialPath+'/featured-image?revision='+initialRevision.sha256,actors.owner)).status,200);
+ assert.equal((await call(initialPath+'/featured-image?revision='+initialRevision.sha256,actors.author)).status,404);
+
  const made=await call('/studio/create',actors.owner,{kind:'article',raw});assert.equal(made.status,303);
  const p=made.headers.get('location'),id=p.split('/').pop(),doc=()=>sql.prepare('SELECT * FROM editorial_documents WHERE id=?').get(id);
  const version=()=>({hash:doc().current_revision_hash,plan:doc().review_plan_hash,status:doc().status,generation:String(doc().generation)});
