@@ -5,12 +5,14 @@ import {git,ensure,verifyOrigin,bytes,sha,npmRun,checkCollision} from './public-
 import {parseMediaPreparation,verifyLiveMedia,regenerateLiveMedia} from './media-release-preparation.mjs';
 import {child,privateParent,makePackage,verifyPackage} from './media-release-package.mjs';
 import {verifyPublicMedia} from './verify-public-media.mjs';
+import {publicMediaGuard,releaseFiles,mediaBranch,checkMediaCommit} from './media-handoff-contract.mjs';
 
 async function main(){
  const [manifestPath,packagePath,mode,confirmation,...extra]=process.argv.slice(2);
- ensure(manifestPath&&packagePath&&mode==='--rehearse-private'&&/^[a-f0-9]{64}$/.test(confirmation??'')&&!extra.length,'Usage: npm run media:rehearse -- <manifest> <package directory> --rehearse-private <exact package SHA-256>');
+ ensure(manifestPath&&packagePath&&['--rehearse-private','--prepare-local'].includes(mode)&&/^[a-f0-9]{64}$/.test(confirmation??'')&&!extra.length,'Usage: npm run media:rehearse -- <manifest> <package directory> --rehearse-private OR --prepare-local <exact package SHA-256>');
  const root=resolve(git(process.cwd(),['rev-parse','--show-toplevel']));verifyOrigin(root);
  const raw=bytes(resolve(manifestPath)),m=parseMediaPreparation(raw);
+ if(mode==='--prepare-local')publicMediaGuard(m);
  const dir=child(privateParent(root,'media-packages'),packagePath,m.releaseId);
  const checked=await verifyLiveMedia(root,raw),generated=await regenerateLiveMedia(root,checked),p=makePackage(raw,checked,generated);
  verifyPackage(dir,p);ensure(p.packageSha256===confirmation,'Exact package hash required');
@@ -45,7 +47,24 @@ async function main(){
   console.log('Private build rehearsal passed:',confirmation);
   console.log('Article route and both immutable media files verified; exact three-file change verified.');
   if(p.receipt.testOnly)console.log('Synthetic article remains prohibited from public transfer.');
-  console.log('No commit, branch, push, public deployment or database/storage writes performed.');
+  if(mode==='--prepare-local'){
+   const files=releaseFiles(p,m),branch=mediaBranch(m,p),ref='refs/heads/'+branch;
+   // Stage exactly reviewed bytes, independent of platform Git filters.
+   for(const f of files){
+    const blob=git(work,['hash-object','-w','--no-filters','--',f.destination]);
+    ensure(blob===f.blob,'Git blob differs from reviewed bytes');
+    git(work,['update-index','--add','--cacheinfo','100644,'+blob+','+f.destination]);
+   }
+   const tree=git(work,['write-tree']);
+   const head=git(work,['commit-tree',tree,'-p',base,'-m','Prepare public media release: '+m.slug]);
+   checkMediaCommit(work,head,base,files);
+   await verifyLiveMedia(root,raw);verifyPackage(dir,p);
+   git(root,['fetch','origin','main']);ensure(git(root,['rev-parse','origin/main'])===base,'Main changed during commit preparation');
+   // Atomic local create only; never overwrite a branch.
+   git(root,['update-ref',ref,head,'0'.repeat(40)]);
+   console.log('Local media release branch:',branch,'commit:',head);
+   console.log('No push, public deployment or database/storage writes performed.');
+  }else console.log('No commit, branch, push, public deployment or database/storage writes performed.');
  }finally{
   if(attached){try{git(root,['worktree','remove','--force',work]);attached=false}catch{console.error('Private rehearsal cleanup failed:',work)}}
   if(!attached)rmSync(scratch,{recursive:true,force:true});

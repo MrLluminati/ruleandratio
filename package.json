@@ -22,7 +22,7 @@
     "editorial:queue": "node scripts/editorial.mjs queue",
     "editorial:template": "node scripts/editorial.mjs template",
     "editorial:prepare": "node scripts/editorial.mjs prepare",
-    "test:editorial": "node --test scripts/test-editorial.mjs scripts/test-editorial-cms.mjs scripts/test-public-release-bridge.mjs scripts/test-public-release-handoff.mjs scripts/test-public-release-provenance.mjs scripts/test-public-member-catalogue-sync.mjs scripts/test-private-premium-release.mjs scripts/test-structured-authoring.mjs scripts/test-media-derivatives.mjs scripts/test-media-release-package.mjs scripts/test-public-media.mjs",
+    "test:editorial": "node --test scripts/test-editorial.mjs scripts/test-editorial-cms.mjs scripts/test-public-release-bridge.mjs scripts/test-public-release-handoff.mjs scripts/test-public-release-provenance.mjs scripts/test-public-member-catalogue-sync.mjs scripts/test-private-premium-release.mjs scripts/test-structured-authoring.mjs scripts/test-media-derivatives.mjs scripts/test-media-release-package.mjs scripts/test-public-media.mjs scripts/test-media-handoff.mjs",
     "editorial:cms": "node scripts/editorial-cms.mjs",
     "test:statutes": "node --test scripts/test-statute-versions.mjs",
     "test:studio": "node --test scripts/test-studio.mjs scripts/test-auth-worker.mjs scripts/test-editorial-workspace.mjs scripts/test-member-workspace.mjs scripts/test-billing-sandbox.mjs scripts/test-studio-integration.mjs scripts/test-media-workspace.mjs",
@@ -30,7 +30,8 @@
     "media:prepare": "node scripts/prepare-media-derivatives.mjs",
     "media:prepare-release": "node scripts/media-release-preparation.mjs",
     "media:package": "node scripts/media-release-package.mjs",
-    "media:rehearse": "node scripts/media-release-rehearsal.mjs"
+    "media:rehearse": "node scripts/media-release-rehearsal.mjs",
+    "media:handoff": "node scripts/media-release-handoff.mjs"
   },
   "dependencies": {
     "astro": "7.4.13",
