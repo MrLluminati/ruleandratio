@@ -40,7 +40,7 @@ test('private media workspace requires active elevated staff, origin, rights, sa
  const asset=sql.prepare('SELECT * FROM staff_media_assets').get();assert.equal(asset.mime,'image/png');assert.equal(asset.width,1);assert.equal(asset.bytes,png.length);assert.equal(asset.uploaded_by,'owner');assert.equal(asset.title,'Synthetic <img> title');
  assert.equal(sql.prepare("SELECT COUNT(*) n FROM audit_events WHERE action='media-uploaded' AND target_key=?").get(asset.id).n,1);
  assert.throws(()=>sql.prepare('UPDATE staff_media_assets SET title=? WHERE id=?').run('changed',asset.id),/immutable/);
- const page=await call('/studio/media?saved=1',actors.admin);const html=await page.text();assert.match(html,/Synthetic &lt;img&gt; title/);assert.doesNotMatch(html,/private-original-name/);assert.match(page.headers.get('content-security-policy'),/img-src 'self'/);
+ const page=await call('/studio/media?saved=1',actors.admin);const html=await page.text();assert.match(html,/aria-label="Open Synthetic &lt;img&gt; title"/);assert.match(html,/width="1" height="1"/);assert.doesNotMatch(html,/<h3>Synthetic/);assert.doesNotMatch(html,/private-original-name/);assert.match(page.headers.get('content-security-policy'),/img-src 'self'/);
  const url='/studio/media/'+asset.id+'/image',image=await call(url,actors.admin);assert.equal(image.status,200);assert.equal(image.headers.get('content-type'),'image/png');assert.match(image.headers.get('cache-control'),/no-store/);assert.equal(image.headers.get('x-content-type-options'),'nosniff');assert.deepEqual(Buffer.from(await image.arrayBuffer()),png);
  assert.equal((await call(url,actors.author)).status,200);
  assert.equal(sql.prepare('SELECT COUNT(*) n FROM staff_media_upload_lock').get().n,0);
@@ -63,6 +63,11 @@ test('private media workspace requires active elevated staff, origin, rights, sa
  assert.equal((await call('/studio/media',actors.author,pendingUpload)).status,303);
  const pending=sql.prepare("SELECT * FROM staff_media_current WHERE uploaded_by='author'").get();assert.equal(pending.approved,0);
  const pendingPath='/studio/media/'+pending.id;
+ const grouped=await (await call('/studio/media',actors.owner)).text();
+ assert.match(grouped,/data-media-status="pending"[\s\S]*Open Author pending image[\s\S]*data-media-status="approved"[\s\S]*Open Synthetic/);
+ const authorGallery=await (await call('/studio/media?q=Author',actors.author)).text();assert.match(authorGallery,/Open Author pending image/);assert.doesNotMatch(authorGallery,/Open Synthetic/);
+ assert.equal((await call('/studio/media?pendingPage=0',actors.owner)).status,400);
+ assert.equal((await call('/studio/media?approvedPage=invalid',actors.owner)).status,400);
  assert.equal((await call(pendingPath+'/image',actors.reviewer)).status,404);
  assert.equal((await call(pendingPath,actors.author)).status,200);
  assert.doesNotMatch(await (await call('/studio/media',actors.reviewer)).text(),/Author pending image|Account-wide storage/);
