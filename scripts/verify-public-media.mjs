@@ -44,6 +44,7 @@ function inventory(dir){
 function parseArticle(file){
  const raw=readFileSync(file,'utf8');
  ensure(!/rr-inline-image:/i.test(raw),'Private inline image marker forbidden in public article sources');
+ ensure(!/rr-public-inline:/i.test(raw),'Public inline image markers are not enabled for builds yet');
  const m=raw.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
  ensure(m,'Missing article metadata: '+file);
  const d=parseDocument(m[1],{uniqueKeys:true});ensure(!d.errors.length,'Invalid article metadata: '+file);
