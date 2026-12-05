@@ -83,7 +83,7 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   assert.equal((await call(p+'/edit',actors.author,{...stale,raw:raw+'Other'})).status,409);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM editorial_revisions').get().n,2);
   assert.equal((await call(p+'/submit',actors.author,version())).status,303);
-  assert.match(await (await call(p+'?view=review',actors.reviewer)).text(),/premiumReleaseApproved/);
+  const reviewHtml=await (await call(p+'?view=review',actors.reviewer)).text();assert.match(reviewHtml,/type="radio" name="releaseScope" value="restricted" checked/);assert.match(reviewHtml,/type="radio" name="releaseScope" value="public-release"/);assert.match(reviewHtml,/type="radio" name="releaseScope" value="premium-release"/);assert.doesNotMatch(reviewHtml,/name="(?:publicReleaseApproved|premiumReleaseApproved)"/);
   assert.doesNotMatch(await (await call(p+'?view=review',actors.reviewer)).text(),/Prepare private premium manifest/);
   const basic={...version(),reviewerName:'Synthetic reviewer',summary:'Verified for test',confirm:'yes',decision:'approved'};
   assert.equal((await call(p+'/review',actors.author,basic)).status,403);
@@ -132,11 +132,18 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
    const current=()=>sql.prepare('SELECT * FROM editorial_documents WHERE id=?').get(newId);
    const v=()=>({hash:current().current_revision_hash,plan:current().review_plan_hash,status:current().status,generation:String(current().generation)});
    assert.equal((await call(route+'/submit',actors.owner,v())).status,303);
-   const review={...v(),reviewerName:'Synthetic owner',summary:'Verified privately',confirm:'yes',solo:'yes',decision:'approved',...(target==='public'?{publicReleaseApproved:'yes'}:{premiumReleaseApproved:'yes'})};
+   const review={...v(),reviewerName:'Synthetic owner',summary:'Verified privately',confirm:'yes',solo:'yes',decision:'approved',releaseScope:target==='public'?'public-release':'premium-release'};
    const issues=JSON.parse(current().review_plan_json),draft=await inspectDraft('article',draftRaw);
    for(let i=0;i<issues.length;i++){review['check-'+i]='yes';review['check-note-'+i]='Evidence'}
    for(const source of draft.sources){review['source-'+source.key]='yes';review['source-note-'+source.key]='Evidence'}
-   assert.equal((await call(route+'/review',actors.owner,{...review,publicReleaseApproved:'yes',premiumReleaseApproved:'yes'})).status,422);
+   const {releaseScope,...legacyReview}=review;
+   assert.equal((await call(route+'/review',actors.owner,{...legacyReview,publicReleaseApproved:'yes',premiumReleaseApproved:'yes'})).status,422);
+   assert.equal((await call(route+'/review',actors.owner,{...review,publicReleaseApproved:'yes'})).status,422);
+   assert.equal((await call(route+'/review',actors.owner,{...review,releaseScope:'invalid'})).status,422);
+   const duplicated=new URLSearchParams(review);duplicated.append('releaseScope','restricted');
+   const duplicateResponse=await editorialRoute(new Request(site+route+'/review',{method:'POST',headers:{origin:site,'content-type':'application/x-www-form-urlencoded'},body:duplicated}),DB,actors.owner,1700000000);
+   assert.equal(duplicateResponse.status,400);
+   assert.equal(current().status,'in-review');
    assert.equal((await call(route+'/review',actors.owner,review)).status,303);
    assert.equal(JSON.parse(sql.prepare('SELECT evidence_json FROM editorial_reviews WHERE id=?').get(current().current_review_id).evidence_json).releaseScope,target==='public'?'public-release':'premium-release');
    const prepared=await call(route+'/candidate',actors.owner,{...v(),target,...(target==='public'?{publicCopy:'yes'}:{premiumCopy:'yes'})});
@@ -224,7 +231,7 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  assert.equal((await call(imagePath,actors.owner)).status,404);
  assert.equal((await call(p+'/submit',actors.author,version())).status,303);
  const reviewPage=await call(p+'?view=review',actors.reviewer);assert.match(reviewPage.headers.get('content-security-policy'),/img-src 'self'/);assert.match(await reviewPage.text(),/Featured image verification/);
- const draft=await inspectDraft('article',content()),review={...version(),reviewerName:'Reviewer',summary:'Verified',confirm:'yes',decision:'approved',publicReleaseApproved:'yes'};
+ const draft=await inspectDraft('article',content()),review={...version(),reviewerName:'Reviewer',summary:'Verified',confirm:'yes',decision:'approved',releaseScope:'public-release'};
  for(const [i] of JSON.parse(doc().review_plan_json).entries()){review['check-'+i]='yes';review['check-note-'+i]='Evidence'}
  for(const source of draft.sources){review['source-'+source.key]='yes';review['source-note-'+source.key]='Evidence'}
  assert.equal((await call(p+'/review',actors.reviewer,review)).status,422);
