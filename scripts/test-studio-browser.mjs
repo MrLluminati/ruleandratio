@@ -449,6 +449,13 @@ try{
  assert.equal(await page.getByRole('heading',{name:'Featured image verification'}).count(),1);
  assert.equal(await page.locator('.featured-proof img').count(),1);
  assert.equal(await page.getByRole('button',{name:'Record review'}).count(),1);
+ const scopes=page.getByRole('group',{name:'Publication approval scope'});
+ const restricted=scopes.getByRole('radio',{name:/Restricted review/}),publicOption=scopes.getByRole('radio',{name:/Public publication/}),premiumOption=scopes.getByRole('radio',{name:/Premium members only/});
+ assert.equal(await restricted.isChecked(),true);
+ await publicOption.check();assert.equal(await restricted.isChecked(),false);assert.equal(await premiumOption.isChecked(),false);
+ await premiumOption.check();assert.equal(await publicOption.isChecked(),false);assert.equal(await premiumOption.isChecked(),true);
+ await restricted.check();assert.equal(await premiumOption.isChecked(),false);
+ assert.deepEqual(await scopes.evaluate(el=>new FormData(el.closest('form')).getAll('releaseScope')),['restricted']);
  assert.equal(await page.getByRole('button',{name:'Prepare public candidate'}).count(),0);
  for(const width of [1440,1024,740,390,320]){
   await page.setViewportSize({width,height:850});
