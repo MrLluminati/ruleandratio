@@ -12,6 +12,7 @@ const text=(s,max,optional=false)=>typeof s==='string'&&s.length<=max&&(optional
 const hash=/^[a-f0-9]{64}$/;
 export function imageReferences(data){
  const image=data.featuredImage;
+ ensure(!Object.hasOwn(data,'inlineMedia')&&!Object.hasOwn(data,'inlineImages'),'Private inline image metadata forbidden in public article sources');
  ensure(!Object.hasOwn(data,'featuredMedia'),'Private featuredMedia is forbidden in public article sources');
  if(image===undefined)return [];
  ensure(data.draft===false&&['education','research','legislation','procedure','institution'].includes(data.type),'Public featured images require a published supported article');
@@ -41,7 +42,9 @@ function inventory(dir){
  return readdirSync(dir).sort();
 }
 function parseArticle(file){
- const m=readFileSync(file,'utf8').match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
+ const raw=readFileSync(file,'utf8');
+ ensure(!/rr-inline-image:/i.test(raw),'Private inline image marker forbidden in public article sources');
+ const m=raw.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
  ensure(m,'Missing article metadata: '+file);
  const d=parseDocument(m[1],{uniqueKeys:true});ensure(!d.errors.length,'Invalid article metadata: '+file);
  return d.toJS({maxAliasCount:20});
