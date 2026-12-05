@@ -29,7 +29,7 @@ test('regenerated private package binds all three exact artifacts and excludes p
  assert.equal(front.featuredImage.featured.src,'/media/'+generated.outputs[0].descriptor.file);
  assert.equal(front.featuredImage.thumbnail.sha256,generated.outputs[1].descriptor.sha256);
  for(const secret of ['PRIVATE TITLE','PRIVATE RIGHTS','PRIVATE SUMMARY','PRIVATE NOTE',checked.asset.id,checked.manifest.reviewId,checked.asset.sha256,'featuredMedia'])assert.ok(!article.includes(secret),secret);
- assert.ok(isTestSlug('rr-test-other'));assert.ok(isTestSlug('editorial-workflow-test'));assert.ok(isTestSlug('premium-workflow-test'));assert.ok(!isTestSlug('contract-law'));
+ assert.ok(isTestSlug('image-test-2'));assert.ok(isTestSlug('rr-test-other'));assert.ok(isTestSlug('editorial-workflow-test'));assert.ok(isTestSlug('premium-workflow-test'));assert.ok(!isTestSlug('contract-law'));
  assert.throws(()=>proposedArticle({...checked,draft:{...checked.draft,data:{...checked.draft.data,featuredImage:{src:'https://untrusted.invalid'}}}},generated.manifest.variants),/Unexpected article metadata/);
 });
 test('bundle and package verification fail closed on changed, extra and missing bytes',async()=>{
