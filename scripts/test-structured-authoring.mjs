@@ -145,10 +145,27 @@ test('private inline markers round trip as standalone visual blocks and fail clo
  const draft=await inspectDraft('article',structuredSource(f,{kind:'article',draft:base,raw}));
  assert.deepEqual(draft.inlineRefs,[{id,version:1,key}]);
  assert.notEqual(draft.hash,base.hash);
- assert.throws(()=>blockInlineRelease(draft),/private drafts only/);
- assert.throws(()=>releaseIdentity({},draft,'public'),/private drafts only/);
- assert.throws(()=>releaseIdentity({},draft,'premium'),/private drafts only/);
- assert.throws(()=>publicCandidate({},draft,{}, {},0),/private drafts only/);
- assert.throws(()=>mediaPreparationIdentity({},draft),/private drafts only/);
+ assert.throws(()=>blockInlineRelease(draft),/Inline image release is disabled/);
+ assert.throws(()=>releaseIdentity({},draft,'public'),/Inline image release is disabled/);
+ assert.throws(()=>releaseIdentity({},draft,'premium'),/Inline image release is disabled/);
+ assert.throws(()=>publicCandidate({},draft,{}, {},0),/Inline image release is disabled/);
+ assert.throws(()=>mediaPreparationIdentity({},draft),/Inline image release is disabled/);
  assert.doesNotThrow(()=>blockInlineRelease(base));
+});
+
+test('inline bindings match unique ordered asset versions and evidence matches every occurrence',async()=>{
+ const {parseInlineDraft,validateInlineBinding,inlineEvidence}=await import('../studio/inline-draft.mjs');
+ const id='12345678-1234-4234-8234-123456789abc',marker='[[rr-inline-image:'+id+':1]]',sha256='a'.repeat(64);
+ const refs=parseInlineDraft('Intro\n\n'+marker+'\n\n'+marker+'\n\nEnd');
+ const binding=[{id,sha256,version:1}];
+ assert.equal(validateInlineBinding(refs,undefined),false);
+ assert.equal(validateInlineBinding(refs,binding),true);
+ for(const invalid of [[],[...binding,...binding],[{id,sha256,version:2}],[{id,sha256:'no',version:1}],[{id,sha256,version:1,extra:1}]])assert.throws(()=>validateInlineBinding(refs,invalid),/Invalid revision-bound/);
+ for(const invalid of ['```\n\n'+marker+'\n\n```','> '+marker,'- '+marker])assert.throws(()=>parseInlineDraft(invalid));
+ const asset={...binding[0],title:'Private title',alt_text:'Alt',caption:'Caption',credit:'Credit',rights_note:'Rights',mime:'image/png',bytes:64,width:1,height:1};
+ const form=new URLSearchParams({'inline-confirm-0':'yes','inline-note-0':'First placement'});
+ assert.throws(()=>inlineEvidence([asset,asset],form),/image 2/);
+ form.set('inline-confirm-1','yes');form.set('inline-note-1','Second placement');
+ const evidence=inlineEvidence([asset,asset],form);
+ assert.equal(evidence.length,2);assert.equal(evidence[1].occurrence,2);assert.equal(evidence[1].sha256,sha256);assert.equal(evidence[1].rights,'Rights');assert.equal(evidence[1].note,'Second placement');
 });
