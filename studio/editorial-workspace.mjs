@@ -1,3 +1,4 @@
+import {parseInlineDraft,hasInlineDraft,blockInlineRelease} from './inline-draft.mjs';
 import {parseDocument} from 'yaml';
 import {mediaRoute,verifiedMediaResponse,mediaVisible,uploadForm} from './media-workspace.mjs';
 import {validArticleSeo} from '../src/lib/article-seo.mjs';
@@ -40,6 +41,9 @@ export async function inspectDraft(kind,raw){
  if(kind!=='statute'&&(!clean(data.description,1500)||!clean(data.author,300)||!clean(data.jurisdiction,200)||!Array.isArray(data.areas)||!data.areas.length||!clean(body,350000)))problem('Description, author, jurisdiction, subjects and article body required');
  if(kind==='judgment'&&data.type!=='judgment'||kind==='news'&&data.type!=='news'||kind==='article'&&!['education','research','legislation','procedure','institution'].includes(data.type))problem('Content type must match document kind');
  if(kind!=='statute'&&!validArticleSeo(data.seo))problem('Invalid article SEO metadata',422);
+ if(data.inlineMedia!==undefined||data.inlineImages!==undefined)problem('Inline image metadata is not supported yet',422);
+ const inlineRefs=parseInlineDraft(body);
+ if(inlineRefs.length&&kind!=='article')problem('Inline images require a structured article',422);
  if(data.featuredImage!==undefined)problem('Public featured image metadata belongs in verified release preparation',422);
  if(data.featuredMedia!==undefined){
   const m=data.featuredMedia;
@@ -59,7 +63,7 @@ export async function inspectDraft(kind,raw){
   record.key=await hash(JSON.stringify(record));
   if(!sources.some(x=>x.key===record.key))sources.push(record);
  }
- return {data,body,sources,hash:await hash(raw)};
+ return {data,body,sources,inlineRefs,hash:await hash(raw)};
 }
 async function planFor(kind,extra){
  const extras=extra.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
@@ -133,6 +137,20 @@ async function resolveFeatured(db,actor,form,bucket,draft){
  if(!mediaVisible(asset,actor))problem('Featured image not found or metadata changed',422);
  await verifiedMediaResponse(bucket,asset);
  return {id:asset.id,sha256:asset.sha256,version:asset.version};
+}
+// Validate accessible current registry metadata and stored bytes before a draft save.
+async function inlineGuard(db,actor,bucket,draft){
+ if(!draft.inlineRefs.length)return {sql:'',args:[]};
+ if(!bucket||(!boss(actor)&&actor.role!=='author'))problem('Inline image storage or access unavailable',422);
+ const args=[];let sql='';
+ for(const ref of new Map(draft.inlineRefs.map(r=>[r.key,r])).values()){
+  const asset=await first(db,'SELECT * FROM staff_media_current WHERE id=? AND version=?',ref.id,ref.version);
+  if(!mediaVisible(asset,actor))problem('Inline image unavailable or metadata changed; replace or remove it',422);
+  await verifiedMediaResponse(bucket,asset);
+  sql+=" AND EXISTS(SELECT 1 FROM staff_media_current WHERE id=? AND sha256=? AND version=? AND (? IN ('owner','admin') OR approved=1 OR uploaded_by=?))";
+  args.push(asset.id,asset.sha256,asset.version,actor.role,actor.id);
+ }
+ return {sql,args};
 }
 const featuredFigure=(asset,id,revision)=>asset?'<figure class="featured-proof"><img src="'+path(id)+'/featured-image?revision='+esc(revision)+'" alt="'+esc(asset.alt_text)+'"><figcaption><strong>'+esc(asset.title)+'</strong>'+(asset.caption?'<br>'+esc(asset.caption):'')+'<br>Alternative text: '+esc(asset.alt_text)+'<br>Credit: '+esc(asset.credit)+'<br>Rights: '+esc(asset.rights_note)+'<br>Metadata version: '+asset.version+'</figcaption></figure>':'';
 async function featuredEditor(db,actor,bucket,draft,d,asset){
@@ -247,10 +265,12 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    if(!structured&&f.has('featured-media'))problem('Featured image selection requires the structured editor',422);
    const featuredMedia=structured?await resolveFeatured(db,actor,f,mediaBucket,null):undefined;
    const raw=structured?structuredSource(f,{kind,featuredMedia}):f.get('raw'),draft=await inspectDraft(kind,raw),p=await planFor(kind,f.get('issues')??''),id=uuid();
+   if(!structured&&draft.inlineRefs.length)problem('Inline image selection requires the structured editor',422);
+   const inline=await inlineGuard(db,actor,mediaBucket,draft);
    if(!structured&&draft.data.featuredMedia!==undefined)problem('Featured image selection requires the structured editor',422);
    const imageGuard=featuredMedia?" AND EXISTS(SELECT 1 FROM staff_media_current WHERE id=? AND sha256=? AND version=? AND (? IN ('owner','admin') OR approved=1 OR uploaded_by=?))":"";
    const imageArgs=featuredMedia?[featuredMedia.id,featuredMedia.sha256,featuredMedia.version,actor.role,actor.id]:[];
-   await mutation(db,actor,"? IN ('owner','admin')"+imageGuard,[actor.role,...imageArgs],[
+   await mutation(db,actor,"? IN ('owner','admin')"+imageGuard+inline.sql,[actor.role,...imageArgs,...inline.args],[
     statement(db,'INSERT INTO editorial_documents(id,kind,current_revision_hash,created_at,updated_at,title,review_plan_json,review_plan_hash,last_editor_id) VALUES (?,?,?,?,?,?,?,?,?)',id,kind,draft.hash,now,now,draft.data.title,JSON.stringify(p.plan),p.hash,actor.id),
     statement(db,'INSERT INTO editorial_revisions(document_id,sha256,content,author_id,created_at) VALUES (?,?,?,?,?)',id,draft.hash,raw,actor.id,now)
    ],'draft-created',id,draft.hash,now);
@@ -291,7 +311,8 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    const editLink=structured?'<p>'+link(path(id)+'?view=edit&mode='+(editMode==='structured'?'source':'structured'),editMode==='structured'?'Advanced source editor':'Structured article editor')+'</p>':'<p class="muted">This document requires specialised source metadata. Use the advanced source editor.</p>';
    const asset=await selectedAsset(db,draft),figure=featuredFigure(asset,id,draft.hash);
    const imagePanel=view==='edit'&&editable&&editMode==='structured'?await featuredEditor(db,actor,mediaBucket,draft,d,asset):'';
-   const editor=editable?'<section'+(editMode==='structured'?' class="structured-editor-section"':'')+'>'+(editMode==='structured'?editorialActions('Save new revision',d.status==='draft',editLink)+namedForm('article-edit-form',path(id)+'/edit',versionFields+structuredFields(draft,imagePanel))+(mediaBucket?uploadForm:'')+(d.status==='draft'?namedForm('article-review-form',path(id)+'/submit',versionFields):''):'<h2>Edit saved draft</h2>'+editLink+form(path(id)+'/edit',versionFields+area('raw','Draft source',d.content),'Save new revision')+figure+(asset?'<p class="muted">Featured image changes require the structured editor.</p>':'')+(d.status==='draft'?'<div class="warning">Save any changes before submitting the saved revision for legal review.</div>'+form(path(id)+'/submit',versionFields,'Submit for legal review'):''))+'</section>':'';
+   const inlineNotice=hasInlineDraft(draft)?'<p class="warning">Inline images are private drafts only. Remove them before submitting for legal review until the next phase is enabled.</p>':'';
+   const editor=editable?'<section'+(editMode==='structured'?' class="structured-editor-section"':'')+'>'+(editMode==='structured'?editorialActions('Save new revision',d.status==='draft',editLink)+inlineNotice+namedForm('article-edit-form',path(id)+'/edit',versionFields+structuredFields(draft,imagePanel))+(mediaBucket?uploadForm:'')+(d.status==='draft'?namedForm('article-review-form',path(id)+'/submit',versionFields):''):'<h2>Edit saved draft</h2>'+editLink+form(path(id)+'/edit',versionFields+area('raw','Draft source',d.content),'Save new revision')+figure+(asset?'<p class="muted">Featured image changes require the structured editor.</p>':'')+(d.status==='draft'?'<div class="warning">Save any changes before submitting the saved revision for legal review.</div>'+form(path(id)+'/submit',versionFields,'Submit for legal review'):''))+'</section>':'';
 
    const reviewer=reviewable?'<section><h2>Legal review</h2><p>Review the exact saved version. Approval is not publication.</p>'+form(path(id)+'/review',versionFields+input('reviewerName','Actual reviewer name')+area('summary','Review summary')+'<h3>Verification checklist</h3>'+plan.map((s,i)=>'<div class="review-item">'+verifyBox('check-'+i,s)+area('check-note-'+i,'Evidence and resolution')+'</div>').join('')+(asset?'<h3>Featured image verification</h3>'+verifyBox('featured-confirm','I reviewed the exact featured image, alternative text, attribution, licence and reporting restrictions')+area('featured-note','Featured image verification evidence'):'')+'<h3>Source verification</h3>'+draft.sources.map(s=>'<div class="review-item">'+verifyBox('source-'+s.key,'Verified: '+s.title)+area('source-note-'+s.key,'Verification evidence')+'</div>').join('')+verifyBox('solo','Owner self-review acknowledgement (if you authored this revision)')+verifyBox('confirm','I personally completed this legal review')+approvalScopeFields(d.kind)+'<label>Decision<select name="decision"><option value="blocked">Return for corrections</option><option value="approved">Approve exact revision</option></select></label>','Record review')+'</section>':'';
    const reviewRows=await all(db,'SELECT id,decision,revision_hash,created_at,evidence_json FROM editorial_reviews WHERE document_id=? ORDER BY created_at DESC,id LIMIT 10',id);
@@ -309,6 +330,7 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
     if(asset)releasePanel='<section><h2>Release preparation</h2><p class="warning">Featured image delivery is not enabled. Public export remains blocked. A private preparation manifest binds the exact approved image and article for local derivative generation.</p>'+(d.status==='approved'&&d.current_review_id&&(!reserved||reserved.target==='public')?form(path(id)+'/candidate',versionFields+hidden('target','public')+hidden('mediaPrep','yes')+verifyBox('publicCopy','I authorize private preparation for public release of this reviewed article and its featured image. Neither contains confidential or premium-only material.'),'Prepare private media manifest'):'')+'</section>';
     settingsPanel='<section><h2>Assignments</h2>'+assignments.map(a=>'<p>'+esc(a.staff_id)+' · '+esc(a.capability)+'</p>').join('')+(staff.length?form(path(id)+'/assign',versionFields+'<label>Staff identity<select name="staffId">'+staff.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.id)+' · '+esc(s.role)+'</option>').join('')+'</select></label><label>Action<select name="operation"><option value="grant">Assign role capability</option><option value="revoke">Remove assignment</option></select></label>','Update assignment'):'<p>No active authors or reviewers provisioned.</p>')+(d.status==='approved'?form(path(id)+'/reopen',versionFields+area('reason','Reason for reopening'),'Reopen approved draft'):'')+'</section>';
    }
+   if(hasInlineDraft(draft))releasePanel='<section><h2>Release preparation</h2><p class="warning">Inline images are private drafts only. Legal review and release are disabled until inline review and delivery support is implemented.</p></section>';
    const proof='<article class="proof"><h2>'+esc(draft.data.title)+'</h2><p class="muted">'+esc(draft.data.description)+'</p>'+figure+preview+'</article>';
    const authorities='<section><h2>Supporting authorities</h2>'+(sourceList||'<p>No supporting authorities recorded.</p>')+'</section>';
    const metadata='<section><h2>Publication details</h2><dl class="meta-grid"><div><dt>Document kind</dt><dd>'+esc(kindNames[d.kind]??d.kind)+'</dd></div><div><dt>Slug</dt><dd>'+esc(draft.data.slug)+'</dd></div><div><dt>Author</dt><dd>'+esc(draft.data.author??'Not specified')+'</dd></div><div><dt>Jurisdiction</dt><dd>'+esc(draft.data.jurisdiction??'Not specified')+'</dd></div><div><dt>Updated (UTC)</dt><dd>'+esc(date(d.updated_at))+'</dd></div>'+(boss(actor)?'<div><dt>Reserved target</dt><dd>'+esc(reserved?.target??'Not reserved')+'</dd></div>':'')+'</dl>'+shortHash(d.current_revision_hash)+'</section>';
@@ -330,16 +352,19 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    const raw=structuredEdit?structuredSource(f,{kind:d.kind,draft,raw:d.content,featuredMedia}):f.get('raw'),next=await inspectDraft(d.kind,raw);
    if(!structuredEdit&&JSON.stringify(next.data.featuredMedia)!==JSON.stringify(draft.data.featuredMedia))problem('Featured image changes require the structured editor',422);
    if(next.data.slug!==draft.data.slug)problem('Stable slug cannot be changed');
+   if(!structuredEdit&&JSON.stringify(next.inlineRefs)!==JSON.stringify(draft.inlineRefs))problem('Inline image changes require the structured editor',422);
    if(next.hash===draft.hash)return go(path(id));
+   const inline=await inlineGuard(db,actor,mediaBucket,next);
    const changedImage=next.data.featuredMedia&&JSON.stringify(next.data.featuredMedia)!==JSON.stringify(draft.data.featuredMedia);
    const imageGuard=changedImage?" AND EXISTS(SELECT 1 FROM staff_media_current WHERE id=? AND sha256=? AND version=? AND (? IN ('owner','admin') OR approved=1 OR uploaded_by=?))":"";
    const imageArgs=changedImage?[next.data.featuredMedia.id,next.data.featuredMedia.sha256,next.data.featuredMedia.version,actor.role,actor.id]:[];
-   await mutation(db,actor,guard.sql+imageGuard,[...guard.args,...imageArgs],[
+   await mutation(db,actor,guard.sql+imageGuard+inline.sql,[...guard.args,...imageArgs,...inline.args],[
     statement(db,'INSERT INTO editorial_revisions(document_id,sha256,content,author_id,created_at) VALUES (?,?,?,?,?) ON CONFLICT(document_id,sha256) DO NOTHING',id,next.hash,raw,actor.id,now),
     statement(db,"UPDATE editorial_documents SET current_revision_hash=?,title=?,status='draft',updated_at=?,generation=generation+1,last_editor_id=?,current_review_id=NULL WHERE id=?",next.hash,next.data.title,now,actor.id,id)
    ],'draft-edited',id,next.hash,now);
   }else if(action==='submit'){
    if(!editable||d.status!=='draft')problem('Access denied',403);
+   blockInlineRelease(draft);
    if(draft.data.featuredMedia){if(!mediaBucket)problem('Private media storage unavailable',503);await verifiedMediaResponse(mediaBucket,await selectedAsset(db,draft))}
    await mutation(db,actor,guard.sql,guard.args,[statement(db,"UPDATE editorial_documents SET status='in-review',updated_at=?,generation=generation+1,current_review_id=NULL WHERE id=?",now,id)],'submitted-for-review',id,draft.hash,now);
   }else if(action==='review'){
@@ -347,6 +372,7 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    const decision=f.get('decision'),summary=f.get('summary'),reviewerName=f.get('reviewerName');
    if(!['approved','blocked'].includes(decision)||!clean(summary,4000)||!clean(reviewerName,200)||f.get('confirm')!=='yes')problem('Explicit named review and summary required',422);
    const self=d.author_id===actor.id||d.last_editor_id===actor.id;
+   if(decision==='approved')blockInlineRelease(draft);
    if(decision==='approved'&&self&&(actor.role!=='owner'||f.get('solo')!=='yes'))problem('Independent review required, except explicitly acknowledged owner self-review',422);
    // Accept old open review forms only when no new scope field is supplied.
    const legacyFields=['publicReleaseApproved','premiumReleaseApproved'],legacy=legacyFields.some(k=>f.has(k)),scope=f.get('releaseScope');
@@ -373,6 +399,7 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    const ev=JSON.parse(r.evidence_json);
    if(!clean(ev.reviewerName,200)||!clean(ev.summary,4000)||!Array.isArray(ev.checks)||ev.checks.length!==plan.length||plan.some((label,i)=>ev.checks[i]?.label!==label||!clean(ev.checks[i]?.note,4000))||!Array.isArray(ev.sources)||ev.sources.length!==draft.sources.length||draft.sources.some(source=>!ev.sources.some(e=>e.key===source.key&&clean(e.note,4000))))problem('Review evidence is incomplete',422);
    if(!draft.sources.some(source=>source.kind==='primary')||draft.sources.some(source=>source.kind==='primary'&&!source.pinpoint))problem('Primary sources and pinpoints required',422);
+   blockInlineRelease(draft);
    const mediaPrep=f.has('mediaPrep');
    if(mediaPrep&&(f.get('mediaPrep')!=='yes'||target!=='public'||!draft.data.featuredMedia))problem('Explicit featured public preparation required',422);
    const identity=mediaPrep?mediaPreparationIdentity(d,draft):releaseIdentity(d,draft,target);

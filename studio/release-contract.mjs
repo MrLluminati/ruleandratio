@@ -1,3 +1,4 @@
+import {blockInlineRelease} from './inline-draft.mjs';
 import {stringify} from 'yaml';
 // Pure construction: caller must load and validate current approval and reserve identity atomically.
 const sha=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
@@ -5,6 +6,7 @@ const id=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,79}$/.test(s);
 const sections={news:'news',judgment:'judgments',legislation:'bare-acts',procedure:'procedures',research:'research',education:'education',institution:'institutions'};
 function invalid(message){throw Object.assign(Error(message),{status:422})}
 export function releaseIdentity(document,draft,target){
+ blockInlineRelease(draft);
  if(draft.data.featuredMedia!==undefined)invalid('Featured image delivery is not enabled; release preparation is blocked until a supported media handoff exists');
  return identityCore(document,draft,target);
 }
@@ -35,6 +37,7 @@ export function releaseContract({releaseId,identity,document,draft,review,eviden
 
 // Reconstruct the exact public artifact from reviewed bytes and the original preparation time.
 export function publicCandidate(document,draft,review,evidence,preparedAt){
+ blockInlineRelease(draft);
  if(draft.data.featuredMedia!==undefined)invalid('Private featured media cannot be exported');
  const day=seconds=>new Date(seconds*1000).toISOString().slice(0,10);
  const data={...draft.data,draft:false,reviewer:evidence.reviewerName,reviewedAt:day(review.created_at)};
@@ -45,6 +48,7 @@ export function publicCandidate(document,draft,review,evidence,preparedAt){
 
 // Distinct private planning schema. The v1 article bridge intentionally rejects this record.
 export function mediaPreparationIdentity(document,draft){
+ blockInlineRelease(draft);
  if(document.kind!=='article'||!draft.data.featuredMedia)invalid('Featured article revision required');
  return identityCore(document,draft,'public');
 }

@@ -207,6 +207,18 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  const fields=()=>({...version(),mode:'structured',title:'Synthetic note',description:'Test only',slug:'test-note',type:'education',author:'Synthetic author',authorType:'Person',jurisdiction:'TEST ONLY','subject-msme-law':'yes',body:'## Test\n\nSynthetic body.','authority-0-title':'Synthetic source','authority-0-url':'https://example.invalid/law','authority-0-kind':'primary','authority-0-pinpoint':'Section 1'});
  assert.equal((await call(p+'/assign',actors.owner,{...version(),staffId:'author',operation:'grant'})).status,303);
  assert.equal((await call(p+'/assign',actors.owner,{...version(),staffId:'reviewer',operation:'grant'})).status,303);
+ const marker=(id,v=1)=>'[[rr-inline-image:'+id+':'+v+']]';
+ const inlineBody='First paragraph.\n\n'+marker(mediaId)+'\n\nLast paragraph.';
+ assert.equal((await call('/studio/create',actors.owner,{kind:'article',raw:raw+'\n\n'+marker(mediaId)+'\n'})).status,422);
+ assert.equal((await call(p+'/edit',actors.author,{...fields(),body:inlineBody})).status,422);
+ assert.equal((await call(p+'/edit',actors.owner,{...fields(),body:marker(mediaId,2)})).status,422);
+ assert.equal((await call(p+'/edit',actors.owner,{...fields(),body:marker(unusedId)})).status,503);
+ assert.equal((await call(p+'/edit',actors.owner,{...fields(),body:inlineBody})).status,303);
+ const held=version();
+ assert.equal((await call(p+'/submit',actors.owner,held)).status,422);
+ assert.deepEqual(version(),held);
+ assert.match(await (await call(p+'?view=edit',actors.owner)).text(),/Inline images are private drafts only/);
+ assert.equal((await call(p+'/edit',actors.owner,fields())).status,303);
  const old=version();
  assert.equal((await call(p+'/edit',actors.author,{...fields(),'featured-media':mediaId+':1'})).status,422);
  assert.equal((await call(p+'/edit',actors.owner,{...old,raw:injected})).status,422);
