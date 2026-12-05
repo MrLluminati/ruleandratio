@@ -13,6 +13,7 @@ const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA
 const objectKey=id=>'private/'+id;
 const bytesLabel=n=>(n/1024).toFixed(1)+' KiB';
 const textLimits={title:160,alt:500,caption:500,credit:300,rights:1000};
+const fieldNames={title:'Image title',alt:'Image description (alt text)',caption:'Caption',credit:'Image source / credit',rights:'Permission to use'};
 const elevated=a=>['owner','admin'].includes(a.role);
 const visibility='(? IN (\'owner\',\'admin\') OR approved=1 OR uploaded_by=?)';
 export const mediaVisible=(asset,actor)=>!!asset&&(elevated(actor)||asset.approved===1||asset.uploaded_by===actor.id);
@@ -74,8 +75,8 @@ async function readUpload(req){
  if(form.get('permission')!=='yes')fail('Confirm permission and reporting restrictions before uploading');
  const data={};
  for(const [k,max] of Object.entries(textLimits)){
-  const raw=form.get(k);if(typeof raw!=='string')fail('Missing '+k);
-  const value=raw.trim();if((k!=='caption'&&!value)||value.length>max||/[\u0000-\u001f\u007f]/u.test(value))fail('Invalid '+k);
+  const raw=form.get(k);if(typeof raw!=='string')fail('Enter '+fieldNames[k]+'.');
+  const value=raw.trim();if((k!=='caption'&&!value)||value.length>max||/[\u0000-\u001f\u007f]/u.test(value))fail('Check '+fieldNames[k]+' (maximum '+max+' characters).');
   data[k]=value;
  }
  const file=form.get('image');if(!(file instanceof Blob)||file.size>MAX_IMAGE_BYTES||!file.size)fail('Select an image of at most 5 MiB');
@@ -98,7 +99,7 @@ function storagePanel(records,inventory,account,lock){
  return '<section class="media-storage"><h2>Storage and cost protection</h2><div class="media-meters">'+meter('Registered media',used,MAX_TOTAL,mib(used)+' / 200 MiB',registeredLevel)+meter('Image slots',records.length,MAX_ASSETS,records.length+' / 200',usageLevel(records.length/MAX_ASSETS,.7,.8,1))+(inventory?meter('Actual bucket payload',inventory.bytes,MAX_TOTAL,mib(inventory.bytes)+' / 200 MiB',inventory.level):'')+'</div>'+discrepancies+accountPanel+(blocked?'<p class="warning" role="alert">'+esc(blocked)+'</p>':'')+'<p class="muted">Staging limits: warning at 70%, critical at 80%, upload cap at 200 MiB or 200 objects. These are current usage snapshots, not monthly billable GB-months, Class A/B operation totals or a payment cap. Billing alerts are configured separately in Cloudflare.</p><div class="actions"><a href="/studio/media/storage">Refresh usage</a><a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">Cloudflare billing and R2 metrics</a></div></section>';
 }
 const requiredMark='<span class="required-mark" aria-hidden="true"> *</span>';
-const field=(key,label,value='',required=true,hint='',placeholder='',prefix='upload')=>'<label><span>'+esc(label)+(required?requiredMark:'')+'</span><input name="'+key+'" maxlength="'+textLimits[key]+'" value="'+esc(value)+'" placeholder="'+esc(placeholder)+'"'+(required?' required':'')+' aria-describedby="media-hint-'+prefix+'-'+key+'"><small id="media-hint-'+prefix+'-'+key+'">'+esc(hint)+'</small></label>';
+const field=(key,label,value='',required=true,hint='',placeholder='',prefix='upload')=>'<label><span>'+esc(label)+(required?requiredMark:'')+'</span><input aria-label="'+esc(label)+'" name="'+key+'" maxlength="'+textLimits[key]+'" value="'+esc(value)+'" placeholder="'+esc(placeholder)+'"'+(required?' required':'')+' aria-describedby="media-hint-'+prefix+'-'+key+'"><small id="media-hint-'+prefix+'-'+key+'">'+esc(hint)+'</small></label>';
 const fields=r=>{const make=(...args)=>field(...args,r?'attachment':'upload');return make('title','Image title',r?.title,true,'A short name to identify and find this image.','e.g. Supreme Court of India')+make('alt','Image description (alt text)',r?.alt_text,true,'Describe what the image shows for readers using screen readers.','e.g. Front view of the Supreme Court building')+make('caption','Caption',r?.caption,false,'Text shown below the image, if needed.','e.g. Supreme Court, New Delhi')+make('credit','Image source / credit',r?.credit,true,'Name the creator, photographer or source.','e.g. Rule & Ratio or photographer name')+make('rights','Permission to use',r?.rights_note,true,'State why we may use this image: original work, licence or permission.','e.g. Original work; CC BY 4.0; written permission');};
 const privatePermission='<label class="check"><input type="checkbox" name="permission" value="yes" required><span>I confirm the image may be stored for editorial use and is not subject to privacy or reporting restrictions.'+requiredMark+'</span></label>';
 const uploadForm='<dialog class="media-dialog media-upload-dialog" id="media-upload-dialog" aria-labelledby="media-upload-title"><div class="heading-row"><h2 id="media-upload-title">Add Media</h2><button type="button" class="button secondary" data-close-upload>Close</button></div><p class="muted">PNG, JPEG or WebP · Maximum 5 MiB · Up to 6000 pixels per side and 24 megapixels. Do not upload confidential or restricted material.</p><p class="muted media-required-note">'+requiredMark+' Required fields</p><form method="post" action="/studio/media" enctype="multipart/form-data" data-media-upload><label><span>Choose image'+requiredMark+'</span><input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+fields(null)+privatePermission+'<p data-upload-status role="status" aria-live="polite" hidden></p><div class="actions"><button type="submit">Upload image</button><a href="/studio/media" data-check-upload hidden>Check Media Library</a></div></form></dialog>';
@@ -122,9 +123,9 @@ function mediaDialogClient(){
  if(upload&&open){
   open.addEventListener('click',()=>upload.showModal());
   upload.querySelector('[data-close-upload]').addEventListener('click',()=>upload.close());
-  upload.addEventListener('close',()=>open.focus());
+  upload.addEventListener('close',()=>{if(confirmed)location.assign('/studio/media?saved=1');else if(uncertain)location.assign('/studio/media');else open.focus()});
   const form=upload.querySelector('[data-media-upload]'),submit=form.querySelector('button[type=submit]'),close=upload.querySelector('[data-close-upload]'),status=form.querySelector('[data-upload-status]'),check=form.querySelector('[data-check-upload]');
-  let busy=false,uncertain=false;
+  let busy=false,uncertain=false,confirmed=false;
   const notify=(message,kind)=>{status.hidden=false;status.textContent=message;status.className=kind};
   upload.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
   close.addEventListener('click',e=>{if(busy)e.preventDefault()},true);
@@ -141,7 +142,7 @@ function mediaDialogClient(){
     const result=await response.json();
     if(result?.schema!=='rr.media-upload.v1')throw Error('Unconfirmed response');
     if(response.ok&&result.ok===true){
-     uncertain=true;notify('Image uploaded successfully. Open the Media Library to view it.','success');check.hidden=false;submit.textContent='Uploaded';
+     confirmed=true;uncertain=true;check.href='/studio/media?saved=1';notify('Image uploaded successfully. Open the Media Library to view it.','success');check.hidden=false;submit.textContent='Uploaded';
     }else if(result.ok===false&&typeof result.message==='string'){
      uncertain=![400,413,415,422].includes(response.status);
      notify(result.message+(uncertain?' Check the Media Library before retrying.':''),'warning');check.hidden=!uncertain;
@@ -210,7 +211,7 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
     if(!approve&&form.get('permission')!=='yes')fail('Confirm permission and reporting restrictions');
     const data={};
     if(!approve)for(const [k,max] of Object.entries(textLimits)){
-     const raw=form.get(k),v=raw?.trim();if(typeof raw!=='string'||(k!=='caption'&&!v)||v.length>max||/[\u0000-\u001f\u007f]/u.test(v))fail('Invalid '+k);data[k]=v;
+     const raw=form.get(k),v=raw?.trim();if(typeof raw!=='string'||(k!=='caption'&&!v)||v.length>max||/[\u0000-\u001f\u007f]/u.test(v))fail('Check '+fieldNames[k]+' (maximum '+max+' characters).');data[k]=v;
     }
     if(approve)await verifiedMediaResponse(bucket,selected);
     if(!approve&&data.title===selected.title&&data.alt===selected.alt_text&&data.caption===selected.caption&&data.credit===selected.credit&&data.rights===selected.rights_note)return redirect('/studio/media/'+selected.id);
