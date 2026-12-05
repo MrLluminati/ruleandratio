@@ -140,9 +140,10 @@ export function bindMediaUpload(upload,open,onSuccess=null){
     const result=await response.json();
     if(result?.schema!=='rr.media-upload.v1')throw Error('Unconfirmed response');
     if(response.ok&&result.ok===true){
-     confirmed=true;uncertain=true;submit.textContent='Uploaded';
+     uncertain=true;submit.textContent='Uploaded';
      if(onSuccess){onSuccess(result.asset);notify('Image uploaded and selected. Close this dialogue to continue editing.','success');check.hidden=true;}
      else{check.href='/studio/media?saved=1';notify('Image uploaded successfully. Open the Media Library to view it.','success');check.hidden=false;}
+     confirmed=true;
     }else if(result.ok===false&&typeof result.message==='string'){
      uncertain=![400,413,415,422].includes(response.status);
      notify(result.message+(uncertain?' Check the Media Library before retrying.':''),'warning');check.hidden=!uncertain;
