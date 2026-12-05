@@ -127,3 +127,28 @@ test('suggestions use valid public catalogue paths and exclude the current artic
  assert.deepEqual(results.map(r=>r.path),['/research/relevant/','/education/another/']);
  assert.throws(()=>suggestSeoLinks({schema:'unexpected',articles:[]}));
 });
+
+test('private inline markers round trip as standalone visual blocks and fail closed for release',async()=>{
+ const {parseInlineDraft,blockInlineRelease}=await import('../studio/inline-draft.mjs');
+ const {releaseIdentity,mediaPreparationIdentity}=await import('../studio/release-contract.mjs');
+ const id='12345678-1234-4234-8234-123456789abc',key=id+':1',marker='[[rr-inline-image:'+key+']]';
+ const body='First paragraph.\n\n'+marker+'\n\nSecond paragraph.\n';
+ assert.deepEqual(parseInlineDraft(body),[{id,version:1,key}]);
+ assert.match(visualBody(body),/data-supported="yes"/);
+ assert.match(visualBody(body),/data-inline-ref="12345678-1234-4234-8234-123456789abc:1"/);
+ assert.doesNotMatch(visualBody(body),/<img /,'Server-rendered marker has no unvalidated image URL');
+ for(const invalid of ['text '+marker,marker+'\ntext',marker.replace(':1',':0'),marker.replace(':1',':01'),marker.replace('rr-inline-image','RR-INLINE-IMAGE'),Array(9).fill(marker).join('\n\n')]){
+  assert.throws(()=>parseInlineDraft(invalid));
+  assert.match(visualBody(invalid),/data-supported="no"/);
+ }
+ const base=await inspectDraft('article',raw),f=form(base);f.set('body',body);
+ const draft=await inspectDraft('article',structuredSource(f,{kind:'article',draft:base,raw}));
+ assert.deepEqual(draft.inlineRefs,[{id,version:1,key}]);
+ assert.notEqual(draft.hash,base.hash);
+ assert.throws(()=>blockInlineRelease(draft),/private drafts only/);
+ assert.throws(()=>releaseIdentity({},draft,'public'),/private drafts only/);
+ assert.throws(()=>releaseIdentity({},draft,'premium'),/private drafts only/);
+ assert.throws(()=>publicCandidate({},draft,{}, {},0),/private drafts only/);
+ assert.throws(()=>mediaPreparationIdentity({},draft),/private drafts only/);
+ assert.doesNotThrow(()=>blockInlineRelease(base));
+});
