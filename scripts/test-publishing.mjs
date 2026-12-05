@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import {load} from 'cheerio';
-import {mkdtempSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {testSearch} from './test-search.mjs';
 import {spawnSync} from 'node:child_process';
+import sharp from 'sharp';
+import {stringify} from 'yaml';
+import {createDerivatives,digest} from './media-derivatives.mjs';
+import {inspectImage} from '../studio/media-workspace.mjs';
 
 const root='src/content/articles';
 const fixture=mkdtempSync(join(root,'rr-test-'));
@@ -110,9 +114,16 @@ sources:
     pinpoint: Test paragraph 1
 draft: false
 `;
+const mediaDir='public/media',fixtureMedia=[];
 try{
+ const original=await sharp({create:{width:80,height:40,channels:3,background:'#345678'}}).png().toBuffer();
+ const {outputs}=await createDerivatives(original,{id:'12345678-1234-4234-8234-123456789abc',sha256:digest(original),bytes:original.length,...inspectImage(original)});
+ if(!existsSync(mediaDir))mkdirSync(mediaDir);
+ for(const o of outputs){const path=join(mediaDir,o.descriptor.file);assert.ok(!existsSync(path),'Refusing to overwrite existing media');writeFileSync(path,o.data,{flag:'wx'});fixtureMedia.push(path)}
+ const ref=o=>({src:'/media/'+o.descriptor.file,sha256:o.descriptor.sha256,width:o.descriptor.width,height:o.descriptor.height});
+ const featuredImage=stringify({featuredImage:{featured:ref(outputs[0]),thumbnail:ref(outputs[1]),alt:'Synthetic featured image',caption:'Fixture caption',credit:'Fixture credit'}});
  writeFileSync(statuteFixture,JSON.stringify(statute));
- writeFileSync(join(fixture,'article.md'),basic('research','rr-test-article','RR TEST ARTICLE')+`seo:
+ writeFileSync(join(fixture,'article.md'),basic('research','rr-test-article','RR TEST ARTICLE')+featuredImage+`seo:
   title: Search fixture headline
   description: Search fixture description
   focusKeyword: private-focus-token
@@ -211,6 +222,7 @@ Synthetic digest, not legal information.
 Synthetic noindex fixture, not confidential.
 `);
  expectBuild(true);
+ for(const o of outputs)assert.deepEqual(readFileSync(join('dist/media',o.descriptor.file)),o.data);
  assert.match(html('news/digests'),/RR TEST DIGEST/);
  assert.match(html('news/rr-test-digest'),/Developments in this edition/);
  assert.ok(html('news/rr-test-digest').includes('/news/rr-test-news/'));
@@ -352,6 +364,8 @@ Invalid publication.
  expectBuild(false);
  console.log('Publication tests passed (routing, review metadata, citations, contents, related links, draft exclusion and invalid-entry rejection).');
 }finally{
+ for(const file of fixtureMedia)rmSync(file,{force:true});
+ if(existsSync(mediaDir)&&readdirSync(mediaDir).length===0)rmSync(mediaDir,{recursive:true});
  rmSync(fixture,{recursive:true,force:true});
  rmSync(statuteFixture,{force:true});
  // Always discard synthetic output and restore a clean production build.

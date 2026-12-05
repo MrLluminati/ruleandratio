@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build && pagefind --site dist && node scripts/seo.mjs && node scripts/build-public-provenance.mjs",
+    "build": "node scripts/verify-public-media.mjs && astro build && pagefind --site dist && node scripts/seo.mjs && node scripts/build-public-provenance.mjs && node scripts/verify-public-media.mjs --built",
     "preview": "astro preview",
     "test:publishing": "node scripts/test-publishing.mjs && node scripts/test-studio-browser.mjs",
     "test:studio:browser": "node scripts/test-studio-browser.mjs --run",
@@ -22,14 +22,15 @@
     "editorial:queue": "node scripts/editorial.mjs queue",
     "editorial:template": "node scripts/editorial.mjs template",
     "editorial:prepare": "node scripts/editorial.mjs prepare",
-    "test:editorial": "node --test scripts/test-editorial.mjs scripts/test-editorial-cms.mjs scripts/test-public-release-bridge.mjs scripts/test-public-release-handoff.mjs scripts/test-public-release-provenance.mjs scripts/test-public-member-catalogue-sync.mjs scripts/test-private-premium-release.mjs scripts/test-structured-authoring.mjs scripts/test-media-derivatives.mjs scripts/test-media-release-package.mjs",
+    "test:editorial": "node --test scripts/test-editorial.mjs scripts/test-editorial-cms.mjs scripts/test-public-release-bridge.mjs scripts/test-public-release-handoff.mjs scripts/test-public-release-provenance.mjs scripts/test-public-member-catalogue-sync.mjs scripts/test-private-premium-release.mjs scripts/test-structured-authoring.mjs scripts/test-media-derivatives.mjs scripts/test-media-release-package.mjs scripts/test-public-media.mjs",
     "editorial:cms": "node scripts/editorial-cms.mjs",
     "test:statutes": "node --test scripts/test-statute-versions.mjs",
     "test:studio": "node --test scripts/test-studio.mjs scripts/test-auth-worker.mjs scripts/test-editorial-workspace.mjs scripts/test-member-workspace.mjs scripts/test-billing-sandbox.mjs scripts/test-studio-integration.mjs scripts/test-media-workspace.mjs",
     "studio:preflight": "node scripts/studio-preflight.mjs",
     "media:prepare": "node scripts/prepare-media-derivatives.mjs",
     "media:prepare-release": "node scripts/media-release-preparation.mjs",
-    "media:package": "node scripts/media-release-package.mjs"
+    "media:package": "node scripts/media-release-package.mjs",
+    "media:rehearse": "node scripts/media-release-rehearsal.mjs"
   },
   "dependencies": {
     "astro": "7.4.13",

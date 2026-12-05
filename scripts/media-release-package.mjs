@@ -64,12 +64,12 @@ function realDir(dir,create=false){
  const st=lstatSync(dir);ensure(st.isDirectory()&&!st.isSymbolicLink(),'Expected real private directory');
  return dir;
 }
-function privateParent(root,folder){
+export function privateParent(root,folder){
  const parent=realDir(join(realDir(join(root,'.rr-editorial'),true),folder),true);
  git(root,['check-ignore','--','.rr-editorial/'+folder+'/probe']);
  return parent;
 }
-function child(parent,path,id){
+export function child(parent,path,id){
  const dir=resolve(path);
  ensure(dirname(dir)===parent&&basename(dir).startsWith(id+'-'),'Expected a matching release directory directly under '+parent);
  return realDir(dir);

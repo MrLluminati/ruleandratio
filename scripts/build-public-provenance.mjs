@@ -11,7 +11,7 @@ export const proofPath='/rr-public-provenance.json';
 export function publicationRoute(data,statute){
  if(data?.draft!==false)return null;
  ensure(typeof data.slug==='string'&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(data.slug),'Invalid published slug');
- ensure(!['editorial-workflow-test','premium-workflow-test'].includes(data.slug)&&!data.slug.startsWith('rr-test-'),'Staging content in production build');
+ ensure(!['editorial-workflow-test','premium-workflow-test','testing-image-upload'].includes(data.slug)&&!data.slug.startsWith('rr-test-'),'Staging content in production build');
  const section=statute?'bare-acts/acts':Object.hasOwn(sections,data.type)?sections[data.type]:null;
  ensure(section&&!(section==='news'&&data.slug==='digests'),'Invalid publication route');
  return '/'+section+'/'+data.slug+'/';
