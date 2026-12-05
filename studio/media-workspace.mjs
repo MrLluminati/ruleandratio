@@ -13,6 +13,7 @@ const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA
 const objectKey=id=>'private/'+id;
 const bytesLabel=n=>(n/1024).toFixed(1)+' KiB';
 const textLimits={title:160,alt:500,caption:500,credit:300,rights:1000};
+const fieldNames={title:'Image title',alt:'Image description (alt text)',caption:'Caption',credit:'Image source / credit',rights:'Permission to use'};
 const elevated=a=>['owner','admin'].includes(a.role);
 const visibility='(? IN (\'owner\',\'admin\') OR approved=1 OR uploaded_by=?)';
 export const mediaVisible=(asset,actor)=>!!asset&&(elevated(actor)||asset.approved===1||asset.uploaded_by===actor.id);
@@ -74,8 +75,8 @@ async function readUpload(req){
  if(form.get('permission')!=='yes')fail('Confirm permission and reporting restrictions before uploading');
  const data={};
  for(const [k,max] of Object.entries(textLimits)){
-  const raw=form.get(k);if(typeof raw!=='string')fail('Missing '+k);
-  const value=raw.trim();if((k!=='caption'&&!value)||value.length>max||/[\u0000-\u001f\u007f]/u.test(value))fail('Invalid '+k);
+  const raw=form.get(k);if(typeof raw!=='string')fail('Enter '+fieldNames[k]+'.');
+  const value=raw.trim();if((k!=='caption'&&!value)||value.length>max||/[\u0000-\u001f\u007f]/u.test(value))fail('Check '+fieldNames[k]+' (maximum '+max+' characters).');
   data[k]=value;
  }
  const file=form.get('image');if(!(file instanceof Blob)||file.size>MAX_IMAGE_BYTES||!file.size)fail('Select an image of at most 5 MiB');
@@ -97,10 +98,11 @@ function storagePanel(records,inventory,account,lock){
  const accountPanel=account.state==='available'?meter('Account-wide Standard storage (reported)',account.bytes,1e10,gb(account.bytes)+' / 10 GB',account.level)+'<p class="muted">Warning at 7 GB; critical at 8 GB; CMS upload stop at 9 GB. Cloudflare metrics may lag. Infrequent Access: '+(account.infrequentBytes===null?'not reported':gb(account.infrequentBytes))+'.</p>':'<p class="warning">'+(account.state==='not-configured'?'Account-wide storage monitoring not configured. Only the private bucket is protected.':'Configured account-wide metrics unavailable. Uploads are paused.')+'</p>'+(account.diagnostic?'<p class="muted">Monitoring diagnostic: '+esc(account.diagnostic)+'.</p>':'');
  return '<section class="media-storage"><h2>Storage and cost protection</h2><div class="media-meters">'+meter('Registered media',used,MAX_TOTAL,mib(used)+' / 200 MiB',registeredLevel)+meter('Image slots',records.length,MAX_ASSETS,records.length+' / 200',usageLevel(records.length/MAX_ASSETS,.7,.8,1))+(inventory?meter('Actual bucket payload',inventory.bytes,MAX_TOTAL,mib(inventory.bytes)+' / 200 MiB',inventory.level):'')+'</div>'+discrepancies+accountPanel+(blocked?'<p class="warning" role="alert">'+esc(blocked)+'</p>':'')+'<p class="muted">Staging limits: warning at 70%, critical at 80%, upload cap at 200 MiB or 200 objects. These are current usage snapshots, not monthly billable GB-months, Class A/B operation totals or a payment cap. Billing alerts are configured separately in Cloudflare.</p><div class="actions"><a href="/studio/media/storage">Refresh usage</a><a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">Cloudflare billing and R2 metrics</a></div></section>';
 }
-const field=(key,label,value='',required=true)=>'<label>'+esc(label)+'<input name="'+key+'" maxlength="'+textLimits[key]+'" value="'+esc(value)+'"'+(required?' required':'')+'></label>';
-const fields=r=>field('title','Image title',r?.title)+field('alt','Alternative text',r?.alt_text)+field('caption','Caption (optional)',r?.caption,false)+field('credit','Attribution / credit',r?.credit)+field('rights','Copyright or licence information',r?.rights_note);
-const privatePermission='<label class="check"><input type="checkbox" name="permission" value="yes" required> I confirm the image may be stored for editorial use and is not subject to privacy or reporting restrictions.</label>';
-const uploadForm='<dialog class="media-dialog media-upload-dialog" id="media-upload-dialog" aria-labelledby="media-upload-title"><div class="heading-row"><h2 id="media-upload-title">Add Media</h2><button type="button" class="button secondary" data-close-upload>Close</button></div><p class="muted">Private staging only. PNG, JPEG or WebP; maximum 5 MiB, 6000 pixels per side and 24 megapixels. Do not upload confidential case materials, personal data or restricted images.</p><form method="post" action="/studio/media" enctype="multipart/form-data"><label>Image file<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+fields(null)+privatePermission+'<button type="submit">Upload image</button></form></dialog>';
+const requiredMark='<span class="required-mark" aria-hidden="true"> *</span>';
+const field=(key,label,value='',required=true,hint='',placeholder='',prefix='upload')=>'<label><span>'+esc(label)+(required?requiredMark:'')+'</span><input aria-label="'+esc(label)+'" name="'+key+'" maxlength="'+textLimits[key]+'" value="'+esc(value)+'" placeholder="'+esc(placeholder)+'"'+(required?' required':'')+' aria-describedby="media-hint-'+prefix+'-'+key+'"><small id="media-hint-'+prefix+'-'+key+'">'+esc(hint)+'</small></label>';
+const fields=r=>{const make=(...args)=>field(...args,r?'attachment':'upload');return make('title','Image title',r?.title,true,'A short name to identify and find this image.','e.g. Supreme Court of India')+make('alt','Image description (alt text)',r?.alt_text,true,'Describe what the image shows for readers using screen readers.','e.g. Front view of the Supreme Court building')+make('caption','Caption',r?.caption,false,'Text shown below the image, if needed.','e.g. Supreme Court, New Delhi')+make('credit','Image source / credit',r?.credit,true,'Name the creator, photographer or source.','e.g. Rule & Ratio or photographer name')+make('rights','Permission to use',r?.rights_note,true,'State why we may use this image: original work, licence or permission.','e.g. Original work; CC BY 4.0; written permission');};
+const privatePermission='<label class="check"><input type="checkbox" name="permission" value="yes" required><span>I confirm the image may be stored for editorial use and is not subject to privacy or reporting restrictions.'+requiredMark+'</span></label>';
+const uploadForm='<dialog class="media-dialog media-upload-dialog" id="media-upload-dialog" aria-labelledby="media-upload-title"><div class="heading-row"><h2 id="media-upload-title">Add Media</h2><button type="button" class="button secondary" data-close-upload>Close</button></div><p class="muted">PNG, JPEG or WebP · Maximum 5 MiB · Up to 6000 pixels per side and 24 megapixels. Do not upload confidential or restricted material.</p><p class="muted media-required-note">'+requiredMark+' Required fields</p><form method="post" action="/studio/media" enctype="multipart/form-data" data-media-upload><label><span>Choose image'+requiredMark+'</span><input type="file" aria-label="Choose image" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+fields(null)+privatePermission+'<p data-upload-status role="status" aria-live="polite" hidden></p><div class="actions"><button type="submit">Upload image</button><a href="/studio/media" data-check-upload hidden>Check Media Library</a></div></form></dialog>';
 const mediaPath=r=>'/studio/media/'+esc(r.id);
 const statusLabel=r=>r.approved?'Approved for reuse':'Pending approval';
 const hidden=(name,value)=>'<input type="hidden" name="'+esc(name)+'" value="'+esc(value)+'">';
@@ -121,7 +123,36 @@ function mediaDialogClient(){
  if(upload&&open){
   open.addEventListener('click',()=>upload.showModal());
   upload.querySelector('[data-close-upload]').addEventListener('click',()=>upload.close());
-  upload.addEventListener('close',()=>open.focus());
+  upload.addEventListener('close',()=>{if(confirmed)location.assign('/studio/media?saved=1');else if(uncertain)location.assign('/studio/media');else open.focus()});
+  const form=upload.querySelector('[data-media-upload]'),submit=form.querySelector('button[type=submit]'),close=upload.querySelector('[data-close-upload]'),status=form.querySelector('[data-upload-status]'),check=form.querySelector('[data-check-upload]');
+  let busy=false,uncertain=false,confirmed=false;
+  const notify=(message,kind)=>{status.hidden=false;status.textContent=message;status.className=kind};
+  upload.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+  close.addEventListener('click',e=>{if(busy)e.preventDefault()},true);
+  form.addEventListener('submit',async e=>{
+   e.preventDefault();
+   if(busy||uncertain)return;
+   const data=new FormData(form);
+   busy=true;submit.disabled=true;close.disabled=true;form.setAttribute('aria-busy','true');submit.textContent='Uploading…';
+   notify('Uploading image and checking storage permissions. Please do not submit again.','muted');
+   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000);
+   try{
+    const response=await fetch('/studio/media',{method:'POST',body:data,headers:{Accept:'application/json'},credentials:'same-origin',redirect:'manual',signal:controller.signal});
+    if(response.type==='opaqueredirect'||!response.headers.get('content-type')?.includes('application/json'))throw Error('Unconfirmed response');
+    const result=await response.json();
+    if(result?.schema!=='rr.media-upload.v1')throw Error('Unconfirmed response');
+    if(response.ok&&result.ok===true){
+     confirmed=true;uncertain=true;check.href='/studio/media?saved=1';notify('Image uploaded successfully. Open the Media Library to view it.','success');check.hidden=false;submit.textContent='Uploaded';
+    }else if(result.ok===false&&typeof result.message==='string'){
+     uncertain=![400,413,415,422].includes(response.status);
+     notify(result.message+(uncertain?' Check the Media Library before retrying.':''),'warning');check.hidden=!uncertain;
+    }else throw Error('Unconfirmed response');
+   }catch{
+    uncertain=true;notify('Upload result could not be confirmed. The image may have been stored. Check the Media Library before trying again.','warning');check.hidden=false;
+   }finally{
+    clearTimeout(timer);busy=false;close.disabled=false;form.removeAttribute('aria-busy');submit.disabled=uncertain;if(submit.textContent!=='Uploaded')submit.textContent='Upload image';
+   }
+  });
  }
 }
 function renderLibrary(groups,saved,actor,query,selected,blocked){
@@ -146,7 +177,9 @@ async function metadataForm(req,keys){
 }
 const redirect=url=>new Response(null,{status:303,headers:{location:url,'cache-control':'no-store, private','referrer-policy':'no-referrer'}});
 export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
- const layout=(title,body,status=200,storage=false,dialog=false)=>studioLayout(title,body,status,{actor,active:storage?'storage':'media',breadcrumb:storage?'Administration / Storage & Usage':'Media library',mediaImages:!storage,client:dialog?mediaDialogClient.toString():null,authoring:false});
+ const jsonUpload=req.method==='POST'&&new URL(req.url).pathname==='/studio/media'&&req.headers.get('accept')==='application/json';
+ const uploadResult=(ok,message,status)=>Response.json({schema:'rr.media-upload.v1',ok,message},{status,headers:{'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
+ const layout=(title,body,status=200,storage=false,dialog=false)=>studioLayout(title,body,status,{actor,active:storage?'storage':'media',breadcrumb:storage?'Administration / Storage & Usage':'Media library',mediaImages:!storage,client:dialog?mediaDialogClient.toString():null,authoring:false,mediaConnect:dialog});
  try{
   if(!canStaff(actor,'studio:read'))fail('Access denied',403);
   if(!await first(db,'SELECT id FROM staff_accounts WHERE id=? AND role=? AND status=?',actor.id,actor.role,'active'))fail('Access denied',403);
@@ -178,7 +211,7 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
     if(!approve&&form.get('permission')!=='yes')fail('Confirm permission and reporting restrictions');
     const data={};
     if(!approve)for(const [k,max] of Object.entries(textLimits)){
-     const raw=form.get(k),v=raw?.trim();if(typeof raw!=='string'||(k!=='caption'&&!v)||v.length>max||/[\u0000-\u001f\u007f]/u.test(v))fail('Invalid '+k);data[k]=v;
+     const raw=form.get(k),v=raw?.trim();if(typeof raw!=='string'||(k!=='caption'&&!v)||v.length>max||/[\u0000-\u001f\u007f]/u.test(v))fail('Check '+fieldNames[k]+' (maximum '+max+' characters).');data[k]=v;
     }
     if(approve)await verifiedMediaResponse(bucket,selected);
     if(!approve&&data.title===selected.title&&data.alt===selected.alt_text&&data.caption===selected.caption&&data.credit===selected.credit&&data.rights===selected.rights_note)return redirect('/studio/media/'+selected.id);
@@ -244,8 +277,9 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
    statement(db,'DELETE FROM staff_media_upload_lock WHERE upload_id=?',id),
    statement(db,'DELETE FROM studio_mutation_guards WHERE id=?',tx)
   ])}catch{fail('Image registration failed; no retry is automatic. Ask an administrator to reconcile private storage.',409)}
+  if(jsonUpload)return uploadResult(true,'Image uploaded to the private library.',201);
   return new Response(null,{status:303,headers:{location:'/studio/media?saved=1','cache-control':'no-store, private','referrer-policy':'no-referrer'}});
- }catch(e){return layout('Media library','<p>'+esc(e.status?e.message:'Media storage could not complete the request. Verify the storage binding and database migration.')+'</p><a href="/studio/media">Return to media library</a>',e.status??503)}
+ }catch(e){const message=e.status?e.message:'Media storage could not complete the request. Contact an administrator.';if(jsonUpload)return uploadResult(false,message,e.status??503);return layout('Media library','<p>'+esc(message)+'</p><a href="/studio/media">Return to media library</a>',e.status??503)}
 }
 
 // Caller must establish document or library authorization before invoking this helper.

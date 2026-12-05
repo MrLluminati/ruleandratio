@@ -31,6 +31,8 @@ test('private media workspace requires active elevated staff, origin, rights, sa
  assert.equal((await call('/studio/media',actors.reviewer,upload())).status,403);
  assert.equal((await call('/studio/media',actors.owner,upload(),'https://evil.invalid')).status,403);
  const noRights=upload();noRights.delete('permission');assert.equal((await call('/studio/media',actors.owner,noRights)).status,422);
+ const jsonError=await editorialRoute(new Request(site+'/studio/media',{method:'POST',headers:{origin:site,accept:'application/json'},body:noRights}),DB,actors.owner,1700000000,bucket);
+ assert.equal(jsonError.status,422);assert.equal((await jsonError.json()).schema,'rr.media-upload.v1');
  const duplicate=upload();duplicate.append('title','another');assert.equal((await call('/studio/media',actors.owner,duplicate)).status,400);
  assert.equal((await call('/studio/media',actors.owner,upload(png,'image/jpeg'))).status,422);
  assert.equal((await call('/studio/media',actors.owner,upload(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')))).status,422);
@@ -60,7 +62,8 @@ test('private media workspace requires active elevated staff, origin, rights, sa
  sql.prepare('DELETE FROM staff_media_upload_lock').run();
  assert.equal((await call('/studio/media/not-an-id/image',actors.owner)).status,404);
  const pendingUpload=upload();pendingUpload.set('title','Author pending image');
- assert.equal((await call('/studio/media',actors.author,pendingUpload)).status,303);
+ const jsonSuccess=await editorialRoute(new Request(site+'/studio/media',{method:'POST',headers:{origin:site,accept:'application/json'},body:pendingUpload}),DB,actors.author,1700000000,bucket);
+ assert.equal(jsonSuccess.status,201);assert.deepEqual(await jsonSuccess.json(),{schema:'rr.media-upload.v1',ok:true,message:'Image uploaded to the private library.'});
  const pending=sql.prepare("SELECT * FROM staff_media_current WHERE uploaded_by='author'").get();assert.equal(pending.approved,0);
  const pendingPath='/studio/media/'+pending.id;
  const grouped=await (await call('/studio/media',actors.owner)).text();
