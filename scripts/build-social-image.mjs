@@ -1,4 +1,4 @@
-import {readFileSync,mkdirSync,existsSync,lstatSync} from 'node:fs';
+import {readFileSync,mkdirSync,existsSync,lstatSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import sharp from 'sharp';
@@ -23,9 +23,7 @@ export async function buildSocialImage(root){
  const metadata=await sharp(b).metadata();
  if(metadata.format!=='png'||metadata.width!==fallback.width||metadata.height!==fallback.height||metadata.exif||metadata.icc||metadata.xmp||b.length>1024*1024)throw Error('Invalid branded social image');
  // Astro clears dist on each build; refuse unexpected source or route collisions.
- await sharp(b).toFile(path+'.tmp.png');
- const {renameSync,rmSync}=await import('node:fs');
- try{if(existsSync(path))throw Error('Branded social image output collision');renameSync(path+'.tmp.png',path)}finally{rmSync(path+'.tmp.png',{force:true})}
+ writeFileSync(path,b,{flag:'wx'});
  return path;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)buildSocialImage(process.cwd()).then(()=>console.log('Branded social preview PNG generated')).catch(e=>{console.error('Social image build failed:',e.message);process.exitCode=1});
