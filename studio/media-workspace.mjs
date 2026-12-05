@@ -102,7 +102,7 @@ const requiredMark='<span class="required-mark" aria-hidden="true"> *</span>';
 const field=(key,label,value='',required=true,hint='',placeholder='',prefix='upload')=>'<label><span>'+esc(label)+(required?requiredMark:'')+'</span><input aria-label="'+esc(label)+'" name="'+key+'" maxlength="'+textLimits[key]+'" value="'+esc(value)+'" placeholder="'+esc(placeholder)+'"'+(required?' required':'')+' aria-describedby="media-hint-'+prefix+'-'+key+'"><small id="media-hint-'+prefix+'-'+key+'">'+esc(hint)+'</small></label>';
 const fields=r=>{const make=(...args)=>field(...args,r?'attachment':'upload');return make('title','Image title',r?.title,true,'A short name to identify and find this image.','e.g. Supreme Court of India')+make('alt','Image description (alt text)',r?.alt_text,true,'Describe what the image shows for readers using screen readers.','e.g. Front view of the Supreme Court building')+make('caption','Caption',r?.caption,false,'Text shown below the image, if needed.','e.g. Supreme Court, New Delhi')+make('credit','Image source / credit',r?.credit,true,'Name the creator, photographer or source.','e.g. Rule & Ratio or photographer name')+make('rights','Permission to use',r?.rights_note,true,'State why we may use this image: original work, licence or permission.','e.g. Original work; CC BY 4.0; written permission');};
 const privatePermission='<label class="check"><input type="checkbox" name="permission" value="yes" required><span>I confirm the image may be stored for editorial use and is not subject to privacy or reporting restrictions.'+requiredMark+'</span></label>';
-const uploadForm='<dialog class="media-dialog media-upload-dialog" id="media-upload-dialog" aria-labelledby="media-upload-title"><div class="heading-row"><h2 id="media-upload-title">Add Media</h2><button type="button" class="button secondary" data-close-upload>Close</button></div><p class="muted">PNG, JPEG or WebP · Maximum 5 MiB · Up to 6000 pixels per side and 24 megapixels. Do not upload confidential or restricted material.</p><p class="muted media-required-note">'+requiredMark+' Required fields</p><form method="post" action="/studio/media" enctype="multipart/form-data" data-media-upload><label><span>Choose image'+requiredMark+'</span><input type="file" aria-label="Choose image" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+fields(null)+privatePermission+'<p data-upload-status role="status" aria-live="polite" hidden></p><div class="actions"><button type="submit">Upload image</button><a href="/studio/media" data-check-upload hidden>Check Media Library</a></div></form></dialog>';
+export const uploadForm='<dialog class="media-dialog media-upload-dialog" id="media-upload-dialog" aria-labelledby="media-upload-title"><div class="heading-row"><h2 id="media-upload-title">Add Media</h2><button type="button" class="button secondary" data-close-upload>Close</button></div><p class="muted">PNG, JPEG or WebP · Maximum 5 MiB · Up to 6000 pixels per side and 24 megapixels. Do not upload confidential or restricted material.</p><p class="muted media-required-note">'+requiredMark+' Required fields</p><form method="post" action="/studio/media" enctype="multipart/form-data" data-media-upload><label><span>Choose image'+requiredMark+'</span><input type="file" aria-label="Choose image" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+fields(null)+privatePermission+'<p data-upload-status role="status" aria-live="polite" hidden></p><div class="actions"><button type="submit">Upload image</button><a href="/studio/media" data-check-upload hidden>Check Media Library</a></div></form></dialog>';
 const mediaPath=r=>'/studio/media/'+esc(r.id);
 const statusLabel=r=>r.approved?'Approved for reuse':'Pending approval';
 const hidden=(name,value)=>'<input type="hidden" name="'+esc(name)+'" value="'+esc(value)+'">';
@@ -112,20 +112,18 @@ function attachment(r,actor){
  const approval=elevated(actor)&&!r.approved?'<form method="post" action="'+mediaPath(r)+'/approve">'+hidden('version',r.version)+'<label class="check"><input type="checkbox" name="confirm" value="yes" required> I approve this metadata version for reuse by staff.</label><button type="submit">Approve media</button></form>':'';
  return '<dialog class="media-dialog" id="attachment-'+esc(r.id)+'" data-attachment-dialog aria-labelledby="attachment-title"><div class="heading-row"><h2 id="attachment-title">Attachment details</h2><a class="button secondary" href="/studio/media" data-close-media>Close</a></div><div class="attachment-grid"><div class="attachment-image"><img src="'+mediaPath(r)+'/image" alt="'+esc(r.alt_text)+'"></div><div class="attachment-details">'+metadata+details+approval+'<p class="muted">Metadata changes create a new version and do not alter previously saved article revisions. Standalone approval permits staff reuse, not publication.</p></div></div></dialog>';
 }
-function mediaDialogClient(){
- const attachment=document.querySelector('[data-attachment-dialog]');
- if(attachment){
-  attachment.showModal();
-  attachment.addEventListener('close',()=>location.assign('/studio/media'));
-  attachment.querySelector('[data-close-media]')?.addEventListener('click',e=>{e.preventDefault();attachment.close()});
- }
- const upload=document.getElementById('media-upload-dialog'),open=document.querySelector('[data-open-upload]');
- if(upload&&open){
-  open.addEventListener('click',()=>upload.showModal());
+// Shared browser-only upload controller; no server data in executable code.
+export function bindMediaUpload(upload,open,onSuccess=null){
+ if(!upload||!open||!upload.showModal)return;
+  open.addEventListener('click',()=>{
+   if(onSuccess&&confirmed){form.reset();confirmed=false;uncertain=false;status.hidden=true;check.hidden=true;submit.disabled=false;submit.textContent='Upload image'}
+   upload.showModal();
+  });
   upload.querySelector('[data-close-upload]').addEventListener('click',()=>upload.close());
-  upload.addEventListener('close',()=>{if(confirmed)location.assign('/studio/media?saved=1');else if(uncertain)location.assign('/studio/media');else open.focus()});
+  upload.addEventListener('close',()=>{if(onSuccess)open.focus();else if(confirmed)location.assign('/studio/media?saved=1');else if(uncertain)location.assign('/studio/media');else open.focus()});
   const form=upload.querySelector('[data-media-upload]'),submit=form.querySelector('button[type=submit]'),close=upload.querySelector('[data-close-upload]'),status=form.querySelector('[data-upload-status]'),check=form.querySelector('[data-check-upload]');
   let busy=false,uncertain=false,confirmed=false;
+  if(onSuccess){check.target='_blank';check.rel='noopener noreferrer';}
   const notify=(message,kind)=>{status.hidden=false;status.textContent=message;status.className=kind};
   upload.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
   close.addEventListener('click',e=>{if(busy)e.preventDefault()},true);
@@ -142,7 +140,9 @@ function mediaDialogClient(){
     const result=await response.json();
     if(result?.schema!=='rr.media-upload.v1')throw Error('Unconfirmed response');
     if(response.ok&&result.ok===true){
-     confirmed=true;uncertain=true;check.href='/studio/media?saved=1';notify('Image uploaded successfully. Open the Media Library to view it.','success');check.hidden=false;submit.textContent='Uploaded';
+     confirmed=true;uncertain=true;submit.textContent='Uploaded';
+     if(onSuccess){onSuccess(result.asset);notify('Image uploaded and selected. Close this dialogue to continue editing.','success');check.hidden=true;}
+     else{check.href='/studio/media?saved=1';notify('Image uploaded successfully. Open the Media Library to view it.','success');check.hidden=false;}
     }else if(result.ok===false&&typeof result.message==='string'){
      uncertain=![400,413,415,422].includes(response.status);
      notify(result.message+(uncertain?' Check the Media Library before retrying.':''),'warning');check.hidden=!uncertain;
@@ -153,7 +153,16 @@ function mediaDialogClient(){
     clearTimeout(timer);busy=false;close.disabled=false;form.removeAttribute('aria-busy');submit.disabled=uncertain;if(submit.textContent!=='Uploaded')submit.textContent='Upload image';
    }
   });
+}
+function mediaDialogClient(){
+ const attachment=document.querySelector('[data-attachment-dialog]');
+ if(attachment){
+  attachment.showModal();
+  attachment.addEventListener('close',()=>location.assign('/studio/media'));
+  attachment.querySelector('[data-close-media]')?.addEventListener('click',e=>{e.preventDefault();attachment.close()});
  }
+ /*MEDIA_UPLOAD_BINDER*/
+ bindMediaUpload(document.getElementById('media-upload-dialog'),document.querySelector('[data-open-upload]'));
 }
 function renderLibrary(groups,saved,actor,query,selected,blocked){
  const canUpload=actor.role!=='reviewer'&&!blocked;
@@ -178,8 +187,8 @@ async function metadataForm(req,keys){
 const redirect=url=>new Response(null,{status:303,headers:{location:url,'cache-control':'no-store, private','referrer-policy':'no-referrer'}});
 export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
  const jsonUpload=req.method==='POST'&&new URL(req.url).pathname==='/studio/media'&&req.headers.get('accept')==='application/json';
- const uploadResult=(ok,message,status)=>Response.json({schema:'rr.media-upload.v1',ok,message},{status,headers:{'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
- const layout=(title,body,status=200,storage=false,dialog=false)=>studioLayout(title,body,status,{actor,active:storage?'storage':'media',breadcrumb:storage?'Administration / Storage & Usage':'Media library',mediaImages:!storage,client:dialog?mediaDialogClient.toString():null,authoring:false,mediaConnect:dialog});
+ const uploadResult=(ok,message,status,asset)=>Response.json({schema:'rr.media-upload.v1',ok,message,...(asset?{asset}:{})},{status,headers:{'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
+ const layout=(title,body,status=200,storage=false,dialog=false)=>studioLayout(title,body,status,{actor,active:storage?'storage':'media',breadcrumb:storage?'Administration / Storage & Usage':'Media library',mediaImages:!storage,client:dialog?mediaDialogClient.toString().replace('/*MEDIA_UPLOAD_BINDER*/',()=>bindMediaUpload.toString()):null,authoring:false,mediaConnect:dialog});
  try{
   if(!canStaff(actor,'studio:read'))fail('Access denied',403);
   if(!await first(db,'SELECT id FROM staff_accounts WHERE id=? AND role=? AND status=?',actor.id,actor.role,'active'))fail('Access denied',403);
@@ -277,7 +286,7 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
    statement(db,'DELETE FROM staff_media_upload_lock WHERE upload_id=?',id),
    statement(db,'DELETE FROM studio_mutation_guards WHERE id=?',tx)
   ])}catch{fail('Image registration failed; no retry is automatic. Ask an administrator to reconcile private storage.',409)}
-  if(jsonUpload)return uploadResult(true,'Image uploaded to the private library.',201);
+  if(jsonUpload)return uploadResult(true,'Image uploaded to the private library.',201,{id,version:1,title:data.title,alt:data.alt,width:data.width,height:data.height,approved:elevated(actor)});
   return new Response(null,{status:303,headers:{location:'/studio/media?saved=1','cache-control':'no-store, private','referrer-policy':'no-referrer'}});
  }catch(e){const message=e.status?e.message:'Media storage could not complete the request. Contact an administrator.';if(jsonUpload)return uploadResult(false,message,e.status??503);return layout('Media library','<p>'+esc(message)+'</p><a href="/studio/media">Return to media library</a>',e.status??503)}
 }
