@@ -28,9 +28,9 @@ export function mediaBranch(m,p){
 export function verifyMediaCommit({base,head,parents,diff,tree,files}){
  ensure(oid(base)&&oid(head)&&base!==head&&parents===head+' '+base,'Media release must be exactly one commit on the expected base');
  const expected=files.map(f=>'A\t'+f.destination).sort();
- ensure(files.length===3&&new Set(files.map(f=>f.destination)).size===3&&JSON.stringify(diff.split('\n').filter(Boolean).sort())===JSON.stringify(expected),'Media release must add exactly the three reviewed files');
+ ensure(files.length===3&&new Set(files.map(f=>f.destination)).size===3&&JSON.stringify(diff.split(/\r?\n/).filter(Boolean).sort())===JSON.stringify(expected),'Media release must add exactly the three reviewed files');
  const entries=files.map(f=>{ensure(oid(f.blob),'Invalid expected blob hash');return '100644 blob '+f.blob+'\t'+f.destination}).sort();
- ensure(JSON.stringify(tree.split('\n').filter(Boolean).sort())===JSON.stringify(entries),'Media release tree does not contain the exact reviewed regular files');
+ ensure(JSON.stringify(tree.split(/\r?\n/).filter(Boolean).sort())===JSON.stringify(entries),'Media release tree does not contain the exact reviewed regular files');
 }
 export function checkMediaCommit(root,head,base,files){
  verifyMediaCommit({base,head,parents:git(root,['rev-list','--parents','-n','1',head]),diff:git(root,['diff','--name-status','--no-renames',base,head,'--']),tree:git(root,['ls-tree',head,'--',...files.map(f=>f.destination)]),files});
