@@ -40,6 +40,7 @@ export async function inspectDraft(kind,raw){
  if(kind!=='statute'&&(!clean(data.description,1500)||!clean(data.author,300)||!clean(data.jurisdiction,200)||!Array.isArray(data.areas)||!data.areas.length||!clean(body,350000)))problem('Description, author, jurisdiction, subjects and article body required');
  if(kind==='judgment'&&data.type!=='judgment'||kind==='news'&&data.type!=='news'||kind==='article'&&!['education','research','legislation','procedure','institution'].includes(data.type))problem('Content type must match document kind');
  if(kind!=='statute'&&!validArticleSeo(data.seo))problem('Invalid article SEO metadata',422);
+ if(data.featuredImage!==undefined)problem('Public featured image metadata belongs in verified release preparation',422);
  if(data.featuredMedia!==undefined){
   const m=data.featuredMedia;
   if(kind!=='article'||!m||typeof m!=='object'||Array.isArray(m)||!Object.keys(m).every(k=>['id','sha256','version'].includes(k))||!isMediaId(m.id)||!isHash(m.sha256)||m.version!==undefined&&(!Number.isSafeInteger(m.version)||m.version<1))problem('Invalid private featured image reference',422);
