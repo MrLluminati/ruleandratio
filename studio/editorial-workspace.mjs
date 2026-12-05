@@ -122,7 +122,7 @@ async function resolveFeatured(db,actor,form,bucket,draft){
  if(value==='')return null;
  const [id,v,...extra]=value.split(':'),version=Number(v);
  if(extra.length||!isMediaId(id)||!Number.isSafeInteger(version)||version<1||String(version)!==v||!bucket)problem('Select an available private media asset',422);
- const previous=draft.data.featuredMedia;
+ const previous=draft?.data.featuredMedia;
  if(previous?.id===id&&(previous.version??1)===version){
   await verifiedMediaResponse(bucket,await selectedAsset(db,draft));
   return previous;
@@ -134,7 +134,7 @@ async function resolveFeatured(db,actor,form,bucket,draft){
 }
 const featuredFigure=(asset,id,revision)=>asset?'<figure class="featured-proof"><img src="'+path(id)+'/featured-image?revision='+esc(revision)+'" alt="'+esc(asset.alt_text)+'"><figcaption><strong>'+esc(asset.title)+'</strong>'+(asset.caption?'<br>'+esc(asset.caption):'')+'<br>Alternative text: '+esc(asset.alt_text)+'<br>Credit: '+esc(asset.credit)+'<br>Rights: '+esc(asset.rights_note)+'<br>Metadata version: '+asset.version+'</figcaption></figure>':'';
 async function featuredEditor(db,actor,bucket,draft,d,asset){
- const saved=featuredFigure(asset,d.id,d.current_revision_hash);
+ const saved=asset?featuredFigure(asset,d.id,d.current_revision_hash):'';
  if(!boss(actor)&&actor.role!=='author')return saved+'<p class="muted">Featured image selection is not available.</p>';
  if(!bucket)return saved+'<p class="warning">Private media binding unavailable.</p>';
  const rows=await all(db,"SELECT id,title,alt_text,width,height,version,approved FROM staff_media_current WHERE (? IN ('owner','admin') OR approved=1 OR uploaded_by=?) ORDER BY created_at DESC,id LIMIT 200",actor.role,actor.id);
@@ -233,16 +233,22 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    if(mode==='source'){
    return layout('New publication','<p class="muted">Create a private draft. No content is distributed by saving.</p><p>'+link('/studio/create','Use structured article editor')+'</p><section><h2>Draft source</h2>'+form('/studio/create','<label>Document kind<select name="kind"><option value="article">Article</option><option value="judgment">Judgment</option><option value="statute">Bare act</option><option value="news">Legal news</option></select></label>'+area('raw','Draft Markdown with YAML front matter, or statutory JSON')+area('issues','Additional verification issues, one per line'),'Create draft')+'</section>',200,{actor,active:'create'});
    }
-   return layout('New publication','<p class="muted">Create a private article or research draft. Saving never publishes it.</p><p>'+link('/studio/create?mode=source','Advanced source editor — judgments, legal news and bare acts')+'</p><section>'+editorialActions('Create draft')+namedForm('article-edit-form','/studio/create',structuredFields()+area('issues','Additional verification issues, one per line'))+'</section>',200,{actor,active:'create',client:authoringClient});
+   const imagePanel=await featuredEditor(db,actor,mediaBucket,null,null,null);
+   return layout('New publication','<p class="muted">Create a private article or research draft. Saving never publishes it.</p><p>'+link('/studio/create?mode=source','Advanced source editor — judgments, legal news and bare acts')+'</p><section>'+editorialActions('Create draft')+namedForm('article-edit-form','/studio/create',structuredFields(null,imagePanel)+area('issues','Additional verification issues, one per line'))+'</section>',200,{actor,active:'create',client:authoringClient,mediaImages:!!mediaBucket});
 
   }
   if(url.pathname==='/studio/create'&&req.method==='POST'){
    if(!canStaff(actor,'document:create'))problem('Access denied',403);
    const f=await readForm(req),kind=f.get('kind');
    if(f.has('mode')&&f.get('mode')!=='structured')problem('Unknown authoring mode');
-   const raw=f.get('mode')==='structured'?structuredSource(f,{kind}):f.get('raw'),draft=await inspectDraft(kind,raw),p=await planFor(kind,f.get('issues')??''),id=uuid();
-   if(draft.data.featuredMedia!==undefined||f.has('featured-media'))problem('Save the draft before assigning a featured image',422);
-   await mutation(db,actor,"? IN ('owner','admin')",[actor.role],[
+   const structured=f.get('mode')==='structured';
+   if(!structured&&f.has('featured-media'))problem('Featured image selection requires the structured editor',422);
+   const featuredMedia=structured?await resolveFeatured(db,actor,f,mediaBucket,null):undefined;
+   const raw=structured?structuredSource(f,{kind,featuredMedia}):f.get('raw'),draft=await inspectDraft(kind,raw),p=await planFor(kind,f.get('issues')??''),id=uuid();
+   if(!structured&&draft.data.featuredMedia!==undefined)problem('Featured image selection requires the structured editor',422);
+   const imageGuard=featuredMedia?" AND EXISTS(SELECT 1 FROM staff_media_current WHERE id=? AND sha256=? AND version=? AND (? IN ('owner','admin') OR approved=1 OR uploaded_by=?))":"";
+   const imageArgs=featuredMedia?[featuredMedia.id,featuredMedia.sha256,featuredMedia.version,actor.role,actor.id]:[];
+   await mutation(db,actor,"? IN ('owner','admin')"+imageGuard,[actor.role,...imageArgs],[
     statement(db,'INSERT INTO editorial_documents(id,kind,current_revision_hash,created_at,updated_at,title,review_plan_json,review_plan_hash,last_editor_id) VALUES (?,?,?,?,?,?,?,?,?)',id,kind,draft.hash,now,now,draft.data.title,JSON.stringify(p.plan),p.hash,actor.id),
     statement(db,'INSERT INTO editorial_revisions(document_id,sha256,content,author_id,created_at) VALUES (?,?,?,?,?)',id,draft.hash,raw,actor.id,now)
    ],'draft-created',id,draft.hash,now);
