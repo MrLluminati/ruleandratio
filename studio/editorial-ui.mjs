@@ -49,7 +49,7 @@ const css=`
 .seo-preview{display:grid;gap:6px;border:1px solid #dce3e9;border-radius:6px;padding:14px;background:white;overflow-wrap:anywhere}
 .seo-preview-title{font-size:18px;color:#245bb3}
 .seo-site,.seo-preview-description{font-size:13px;color:#52677a}
-.featured-image-empty{min-height:100px;display:grid;place-items:center;border:1px dashed #9baebd;border-radius:6px;background:white;color:#8195a6;margin-top:12px}
+.featured-proof{margin:12px 0;overflow-wrap:anywhere}.featured-proof img{display:block;width:100%;max-height:420px;object-fit:contain;background:#f2f5f7;border-radius:6px}.featured-image-panel .featured-proof img{max-height:160px}.featured-proof figcaption{font-size:13px;color:#52677a}.featured-image-empty{min-height:100px;display:grid;place-items:center;border:1px dashed #9baebd;border-radius:6px;background:white;color:#8195a6;margin-top:12px}
 @media(max-width:690px){.shell.authoring-shell.navigation-collapsed{display:block}.authoring-shell.navigation-collapsed .sidebar{padding:6px}.authoring-shell.navigation-collapsed .sidebar nav{display:flex;flex-wrap:wrap;gap:4px}.authoring-shell.navigation-collapsed .sidebar nav a{padding:6px 10px}}
 
 /* Viewport-pinned editorial sidebars: independent scroll regions, no page-wide toggle bar. */
