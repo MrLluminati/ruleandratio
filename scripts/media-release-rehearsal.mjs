@@ -30,7 +30,7 @@ async function main(){
    ensure(!existsSync(dest),'Existing artifact collision: '+f.destination);
    writeFileSync(dest,f.data,{flag:'wx'});
   }
-  npmRun('npm',['install','--no-audit','--no-fund'],work,{inherit:true,env});
+  npmRun('npm',['install','--no-audit','--no-fund','--package-lock=false'],work,{inherit:true,env});
   npmRun('npm',['run','build'],work,{inherit:true,env});
   await verifyPublicMedia(work,{built:true});
   ensure(existsSync(join(work,'dist',m.publicPath.slice(1),'index.html')),'Expected article route not generated');
