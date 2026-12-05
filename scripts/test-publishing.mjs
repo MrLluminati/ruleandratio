@@ -116,7 +116,7 @@ draft: false
 `;
 const mediaDir='public/media',fixtureMedia=[];
 try{
- const original=await sharp({create:{width:80,height:40,channels:3,background:'#345678'}}).png().toBuffer();
+ const original=await sharp({create:{width:960,height:540,channels:3,background:'#345678'}}).png().toBuffer();
  const {outputs}=await createDerivatives(original,{id:'12345678-1234-4234-8234-123456789abc',sha256:digest(original),bytes:original.length,...inspectImage(original)});
  if(!existsSync(mediaDir))mkdirSync(mediaDir);
  for(const o of outputs){const path=join(mediaDir,o.descriptor.file);assert.ok(!existsSync(path),'Refusing to overwrite existing media');writeFileSync(path,o.data,{flag:'wx'});fixtureMedia.push(path)}
@@ -236,6 +236,30 @@ Synthetic noindex fixture, not confidential.
  const act=html('bare-acts/acts/rr-test-act');
  const provision=html('bare-acts/acts/rr-test-act/provisions/section-1');
  const amendment=html('bare-acts/acts/rr-test-act/amendments/revision');
+ const $media=load(article),hero=$media('.article-shell > .article-featured-image'),heroImg=hero.find('img');
+ const featured=outputs[0].descriptor,thumbnail=outputs[1].descriptor;
+ assert.equal(hero.length,1);
+ assert.equal(heroImg.attr('src'),'/media/'+featured.file);
+ assert.equal(heroImg.attr('alt'),'Synthetic featured image');
+ assert.equal(heroImg.attr('width'),String(featured.width));assert.equal(heroImg.attr('height'),String(featured.height));
+ assert.equal(heroImg.attr('loading'),'eager');assert.equal(heroImg.attr('fetchpriority'),'high');
+ assert.equal(hero.find('.publication-image-caption').text(),'Fixture caption');
+ assert.equal(hero.find('.publication-image-credit').text(),'Image: Fixture credit');
+ const checkCard=markup=>{
+  const $=load(markup),card=$('.publication-card').filter((_,el)=>$(el).find('h3 a[href="/research/rr-test-article/"]').length>0);
+  assert.equal(card.length,1);
+  const image=card.find('.publication-thumbnail img');
+  assert.equal(image.attr('src'),'/media/'+thumbnail.file);assert.equal(image.attr('alt'),'Synthetic featured image');
+  assert.equal(image.attr('width'),String(thumbnail.width));assert.equal(image.attr('height'),String(thumbnail.height));
+  assert.equal(image.attr('loading'),'lazy');assert.equal(image.attr('fetchpriority'),undefined);
+  assert.equal(card.find('.publication-image-credit').text(),'Image: Fixture credit');
+  assert.equal(card.find('.publication-image-caption').length,0);
+ };
+ checkCard(html('research'));checkCard(hub);checkCard(judgment);
+ if(home.includes('RR TEST ARTICLE'))checkCard(home);
+ assert.equal(load(judgment)('.article-featured-image').length,0);
+ const $listing=load(html('research'));
+ assert.equal($listing('.publication-card').filter((_,el)=>$listing(el).find('h3 a[href="/research/rr-test-noindex/"]').length>0).find('.publication-image').length,0);
  assert.match(hub,/RR TEST ARTICLE/);
  assert.match(hub,/RR TEST CASE/);
  assert.match(hub,/RR TEST STATUTE/);
@@ -376,6 +400,7 @@ Invalid publication.
  assert.ok(!existsSync('dist/news/rr-test-digest/index.html'));
  assert.doesNotMatch(html('news/digests'),/RR TEST DIGEST/);
  assert.ok(!existsSync('dist/research/rr-test-article/index.html'));
+ for(const file of fixtureMedia)assert.ok(!existsSync(join('dist/media',file.split(/[\\/]/).pop())),'Synthetic media remains in clean build');
  assert.ok(!existsSync('dist/judgments/rr-test-case/index.html'));
  assert.ok(!existsSync('dist/judgments/rr-test-later-case/index.html'));
  assert.doesNotMatch(html(''),/RR TEST (ARTICLE|CASE|HIDDEN DRAFT)/);
