@@ -1,0 +1,16 @@
+---
+import type {Article} from '../lib/publications';
+type Image=NonNullable<Article['data']['featuredImage']>;
+interface Props {image:Image;variant:'featured'|'thumbnail'}
+const {image,variant}=Astro.props;
+const hero=variant==='featured',asset=image[variant];
+---
+<figure class:list={['publication-image',hero?'article-featured-image':'publication-thumbnail']}>
+ <div class="publication-image-frame">
+  <img src={asset.src} alt={image.alt} width={asset.width} height={asset.height} loading={hero?'eager':'lazy'} decoding="async" fetchpriority={hero?'high':undefined}/>
+ </div>
+ <figcaption>
+  {hero&&image.caption&&<span class="publication-image-caption">{image.caption}</span>}
+  <span class="publication-image-credit">Image: {image.credit}</span>
+ </figcaption>
+</figure>
