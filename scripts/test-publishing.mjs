@@ -121,7 +121,8 @@ try{
  if(!existsSync(mediaDir))mkdirSync(mediaDir);
  for(const o of outputs){const path=join(mediaDir,o.descriptor.file);assert.ok(!existsSync(path),'Refusing to overwrite existing media');writeFileSync(path,o.data,{flag:'wx'});fixtureMedia.push(path)}
  const ref=o=>({src:'/media/'+o.descriptor.file,sha256:o.descriptor.sha256,width:o.descriptor.width,height:o.descriptor.height});
- const featuredImage=stringify({featuredImage:{featured:ref(outputs[0]),thumbnail:ref(outputs[1]),alt:'Synthetic featured image',caption:'Fixture caption',credit:'Fixture credit'}});
+ const inlineImage={image:ref(outputs[0]),alt:'Synthetic inline image',caption:'Inline caption <b>literal</b>',credit:'Inline fixture credit'};
+ const featuredImage=stringify({featuredImage:{featured:ref(outputs[0]),thumbnail:ref(outputs[1]),alt:'Synthetic featured image',caption:'Fixture caption',credit:'Fixture credit'},inlineImages:[inlineImage,{...inlineImage,caption:''}]});
  writeFileSync(statuteFixture,JSON.stringify(statute));
  writeFileSync(join(fixture,'article.md'),basic('research','rr-test-article','RR TEST ARTICLE')+featuredImage+`seo:
   title: Search fixture headline
@@ -137,9 +138,13 @@ statuteRefs:
 
 Fixture only, not legal information.
 
+[[rr-public-inline:1]]
+
 ### Nested heading
 
 Test article body.
+
+[[rr-public-inline:2]]
 `);
  writeFileSync(join(fixture,'judgment.md'),basic('judgment','rr-test-case','RR TEST CASE')+`judgment:
   caseName: Synthetic case, not a real judgment
@@ -216,10 +221,12 @@ Test only. No real legal development.
 Synthetic digest, not legal information.
 `;
  writeFileSync(join(fixture,'digest.md'),digestFixture);
- writeFileSync(join(fixture,'noindex.md'),basic('research','rr-test-noindex','RR TEST NOINDEX')+`seo:
+ writeFileSync(join(fixture,'noindex.md'),basic('research','rr-test-noindex','RR TEST NOINDEX')+stringify({inlineImages:[inlineImage]})+`seo:
   noindex: true
 ---
 Synthetic noindex fixture, not confidential.
+
+[[rr-public-inline:1]]
 `);
  expectBuild(true);
  for(const o of outputs)assert.deepEqual(readFileSync(join('dist/media',o.descriptor.file)),o.data);
@@ -245,6 +252,24 @@ Synthetic noindex fixture, not confidential.
  assert.equal(heroImg.attr('loading'),'eager');assert.equal(heroImg.attr('fetchpriority'),'high');
  assert.equal(hero.find('.publication-image-caption').text(),'Fixture caption');
  assert.equal(hero.find('.publication-image-credit').text(),'Image: Fixture credit');
+ const inlineFigures=$media('.article-body > figure.article-inline-image');
+ assert.equal(inlineFigures.length,2);
+ for(const f of inlineFigures.toArray()){
+  const image=$media(f).find('img');
+  assert.equal(image.attr('src'),'/media/'+featured.file);assert.equal(image.attr('alt'),'Synthetic inline image');
+  assert.equal(image.attr('width'),String(featured.width));assert.equal(image.attr('height'),String(featured.height));
+  assert.equal(image.attr('loading'),'lazy');assert.equal(image.attr('decoding'),'async');assert.equal(image.attr('fetchpriority'),undefined);
+  assert.equal($media(f).find('.publication-image-credit').text(),'Image: Inline fixture credit');
+ }
+ assert.equal(inlineFigures.eq(0).find('.publication-image-caption').text(),'Inline caption <b>literal</b>');
+ assert.equal(inlineFigures.eq(0).find('b').length,0);
+ assert.equal(inlineFigures.eq(1).find('.publication-image-caption').length,0);
+ assert.equal(inlineFigures.eq(0).prev().text(),'Fixture only, not legal information.');
+ assert.equal(inlineFigures.eq(0).next().text(),'Nested heading');
+ assert.doesNotMatch($media('.article-body').html(),/rr-public-inline:/);
+ const $inlineOnly=load(html('research/rr-test-noindex'));
+ assert.equal($inlineOnly('.article-featured-image').length,0);
+ assert.equal($inlineOnly('.article-body > figure.article-inline-image').length,1);
  const checkCard=markup=>{
   const $=load(markup),card=$('.publication-card').filter((_,el)=>$(el).find('h3 a[href="/research/rr-test-article/"]').length>0);
   assert.equal(card.length,1);

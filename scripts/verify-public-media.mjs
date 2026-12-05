@@ -6,22 +6,24 @@ import sharp from 'sharp';
 import {assertSanitizedWebp,VARIANTS,digest} from './media-derivatives.mjs';
 import {isTestSlug} from './media-release-package.mjs';
 import {git} from './public-release-bridge.mjs';
+import {publicInlineImages,validatePublicInline} from '../src/lib/public-inline-images.mjs';
 const ensure=(ok,msg)=>{if(!ok)throw Error(msg)};
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const text=(s,max,optional=false)=>typeof s==='string'&&s.length<=max&&(optional||s.trim().length>0)&&!/[\u0000-\u001f\u007f]/u.test(s);
 const hash=/^[a-f0-9]{64}$/;
+function variantReference(v,spec){
+ ensure(exact(v,['src','sha256','width','height'])&&typeof v.sha256==='string'&&hash.test(v.sha256)&&v.src==='/media/'+spec.name+'-'+v.sha256+'.webp'&&Number.isSafeInteger(v.width)&&Number.isSafeInteger(v.height)&&v.width>=1&&v.height>=1&&v.width<=spec.edge&&v.height<=spec.edge,'Invalid content-addressed '+spec.name+' reference');
+ return {src:v.src,sha256:v.sha256,width:v.width,height:v.height,name:v.src.slice(7),maxBytes:spec.maxBytes};
+}
 export function imageReferences(data){
  const image=data.featuredImage;
- ensure(!Object.hasOwn(data,'inlineMedia')&&!Object.hasOwn(data,'inlineImages'),'Private inline image metadata forbidden in public article sources');
+ ensure(!Object.hasOwn(data,'inlineMedia'),'Private inline image metadata forbidden in public article sources');
  ensure(!Object.hasOwn(data,'featuredMedia'),'Private featuredMedia is forbidden in public article sources');
- if(image===undefined)return [];
+ const refs=publicInlineImages(data).map(p=>variantReference(p.image,VARIANTS[0]));
+ if(image===undefined)return refs;
  ensure(data.draft===false&&['education','research','legislation','procedure','institution'].includes(data.type),'Public featured images require a published supported article');
  ensure(exact(image,['featured','thumbnail','alt','caption','credit'])&&text(image.alt,500)&&text(image.caption,500,true)&&text(image.credit,300),'Invalid public featured image metadata');
- return VARIANTS.map(spec=>{
-  const v=image[spec.name];
-  ensure(exact(v,['src','sha256','width','height'])&&typeof v.sha256==='string'&&hash.test(v.sha256)&&v.src==='/media/'+spec.name+'-'+v.sha256+'.webp'&&Number.isSafeInteger(v.width)&&Number.isSafeInteger(v.height)&&v.width>=1&&v.height>=1&&v.width<=spec.edge&&v.height<=spec.edge,'Invalid content-addressed '+spec.name+' reference');
-  return {...v,name:v.src.slice(7),maxBytes:spec.maxBytes};
- });
+ return [...VARIANTS.map(spec=>variantReference(image[spec.name],spec)),...refs];
 }
 function realDirectory(dir){
  const st=lstatSync(dir);ensure(st.isDirectory()&&!st.isSymbolicLink(),'Unexpected directory type: '+dir);
@@ -44,11 +46,13 @@ function inventory(dir){
 function parseArticle(file){
  const raw=readFileSync(file,'utf8');
  ensure(!/rr-inline-image:/i.test(raw),'Private inline image marker forbidden in public article sources');
- ensure(!/rr-public-inline:/i.test(raw),'Public inline image markers are not enabled for builds yet');
  const m=raw.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
  ensure(m,'Missing article metadata: '+file);
  const d=parseDocument(m[1],{uniqueKeys:true});ensure(!d.errors.length,'Invalid article metadata: '+file);
- return d.toJS({maxAliasCount:20});
+ const data=d.toJS({maxAliasCount:20});
+ ensure(!/rr-public-inline:/i.test(m[1]),'Public inline marker forbidden in article metadata');
+ validatePublicInline(data,raw.slice(m[0].length));
+ return data;
 }
 async function verifyImage(dir,v){
  const path=join(dir,v.name),st=lstatSync(path);
@@ -66,6 +70,7 @@ export async function verifyPublicMedia(root,{built=false,cloud=false}={}){
  for(const file of walk(join(root,'src/content/articles')).filter(p=>p.endsWith('.md'))){
   const d=parseArticle(file);
   if(cloud&&d.draft===false)ensure(typeof d.slug==='string'&&!isTestSlug(d.slug),'Synthetic article forbidden in Cloudflare build');
+  if(cloud)ensure(d.inlineImages===undefined,'Public inline media delivery is not enabled for Cloudflare builds yet');
   for(const v of imageReferences(d)){
    if(refs.has(v.name))ensure(JSON.stringify(refs.get(v.name))===JSON.stringify(v),'Conflicting public media metadata');
    refs.set(v.name,v);

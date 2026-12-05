@@ -56,6 +56,14 @@ export async function testSearch(){
    const heroGeometry=await hero.evaluate(img=>({naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight,width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,fit:getComputedStyle(img).objectFit,inside:img.getBoundingClientRect().left>=0&&img.getBoundingClientRect().right<=innerWidth+1}));
    assert.equal(heroGeometry.naturalWidth,960);assert.equal(heroGeometry.naturalHeight,540);
    assert.ok(heroGeometry.inside&&heroGeometry.width>0&&heroGeometry.height>0&&heroGeometry.fit==='contain');
+   const inline=page.locator('.article-body > figure.article-inline-image img');
+   assert.equal(await inline.count(),2);
+   for(const img of await inline.all()){
+    await img.scrollIntoViewIfNeeded();await img.evaluate(el=>el.decode());
+    const geometry=await img.evaluate(el=>({naturalWidth:el.naturalWidth,naturalHeight:el.naturalHeight,width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height,fit:getComputedStyle(el).objectFit,inside:el.getBoundingClientRect().left>=0&&el.getBoundingClientRect().right<=innerWidth+1}));
+    assert.equal(geometry.naturalWidth,960);assert.equal(geometry.naturalHeight,540);
+    assert.ok(geometry.inside&&geometry.width>0&&geometry.height>0&&geometry.fit==='contain');
+   }
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Article overflow at '+width);
    await page.goto(host+'/research/');
    const card=page.locator('.publication-card').filter({has:page.locator('h3 a[href="/research/rr-test-article/"]')});

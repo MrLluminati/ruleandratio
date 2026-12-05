@@ -50,10 +50,11 @@ const featuredImage=z.object({
  featured:mediaVariant('featured',1600),thumbnail:mediaVariant('thumbnail',480),
  alt:mediaText(500),caption:mediaText(500,true),credit:mediaText(300),
 }).strict();
+const inlineImage=z.object({image:mediaVariant('featured',1600),alt:mediaText(500),caption:mediaText(500,true),credit:mediaText(300)}).strict();
 const articles=defineCollection({
  loader:glob({base:'./src/content/articles',pattern:'**/*.md'}),
  schema:z.object({
- title:nonempty,description:nonempty,seo:seo.optional(),featuredImage:featuredImage.optional(),
+ title:nonempty,description:nonempty,seo:seo.optional(),featuredImage:featuredImage.optional(),inlineImages:z.array(inlineImage).min(1).max(8).optional(),
  slug:z.string().regex(slugPattern).optional(),
  type:z.enum(types),
  areas:z.array(nonempty.refine(v=>areas.some(a=>a.slug===v),'Unknown area of law')).min(1),
@@ -68,6 +69,7 @@ const articles=defineCollection({
  }).superRefine((data,ctx)=>{
  const fail=(message:string,path:string[])=>ctx.addIssue({code:'custom',message,path});
  if(data.featuredImage&&(data.draft||!['education','research','legislation','procedure','institution'].includes(data.type)))fail('Featured images require a published supported article',['featuredImage']);
+ if(data.inlineImages&&(data.draft||!['education','research','legislation','procedure','institution'].includes(data.type)))fail('Inline images require a published supported article',['inlineImages']);
  if(data.draft)return;
  if(!data.slug)fail('Published content requires a stable slug',['slug']);
  if(!data.reviewer)fail('Human reviewer is required',['reviewer']);
