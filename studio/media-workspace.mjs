@@ -286,7 +286,7 @@ export async function mediaRoute(req,db,actor,now,bucket,metrics={}){
    statement(db,'DELETE FROM staff_media_upload_lock WHERE upload_id=?',id),
    statement(db,'DELETE FROM studio_mutation_guards WHERE id=?',tx)
   ])}catch{fail('Image registration failed; no retry is automatic. Ask an administrator to reconcile private storage.',409)}
-  if(jsonUpload)return uploadResult(true,'Image uploaded to the private library.',201,{id,version:1,title:data.title,alt:data.alt,width:data.width,height:data.height,approved:elevated(actor)});
+  if(jsonUpload)return uploadResult(true,'Image uploaded to the private library.',201,{id,version:1,title:data.title,alt:data.alt,caption:data.caption,credit:data.credit,rights:data.rights,width:data.width,height:data.height,approved:elevated(actor)});
   return new Response(null,{status:303,headers:{location:'/studio/media?saved=1','cache-control':'no-store, private','referrer-policy':'no-referrer'}});
  }catch(e){const message=e.status?e.message:'Media storage could not complete the request. Contact an administrator.';if(jsonUpload)return uploadResult(false,message,e.status??503);return layout('Media library','<p>'+esc(message)+'</p><a href="/studio/media">Return to media library</a>',e.status??503)}
 }
