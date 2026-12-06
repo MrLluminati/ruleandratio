@@ -62,3 +62,16 @@ export function verifyCloudflareCheck(checks,head){
  ensure(latest&&Number.isSafeInteger(latest.id)&&latest.status==='completed'&&latest.conclusion==='success','Latest exact Cloudflare Pages check has not passed');
  return latest.id;
 }
+
+ // Only for an already verified merged PR: GitHub may remove the PR association
+ // from a historical run. Require the administrator's previously observed exact
+ // run/attempt/check IDs; never infer success from a different or newer run.
+export function historicalInlineCI(runs,{head,branch,number,pr,expected}){
+ ensure(Array.isArray(runs)&&pr?.state==='closed'&&pr.merged===true&&pr.number===number&&pr.head?.sha===head&&pr.head?.ref===branch&&pr.head?.repo?.full_name===repository&&pr.base?.ref==='main'&&pr.base?.repo?.full_name===repository&&pr.merged_at,'Historical CI requires the exact merged PR');
+ ensure(expected&&[expected.run,expected.attempt,expected.cloudflareCheck].every(n=>Number.isSafeInteger(n)&&n>0),'Explicit previously verified CI identifiers required');
+ const exact=runs.filter(r=>r.head_sha===head&&r.head_branch===branch&&r.event==='pull_request').sort((a,b)=>b.id-a.id);
+ const latest=exact[0];
+ ensure(latest&&latest.id===expected.run&&latest.run_attempt===expected.attempt&&latest.status==='completed'&&latest.conclusion==='success','Historical CI run/attempt differs or has not passed');
+ ensure(Array.isArray(latest.pull_requests)&&(latest.pull_requests.length===0||latest.pull_requests.some(p=>p.number===number)),'Historical CI has a conflicting PR association');
+ return {latest,association:latest.pull_requests.length?'github-pr-associated':'administrator-confirmed-premerge-run'};
+}

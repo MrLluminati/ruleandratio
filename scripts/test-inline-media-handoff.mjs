@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {stringify} from 'yaml';
 import {git,sha} from './public-release-bridge.mjs';
 import {blobHash,repository} from './media-handoff-contract.mjs';
-import {inlineReleaseFiles,inlineBranch,inlineAdditions,verifyInlineCommit,checkInlineCommit,verifyInlinePR,verifyCloudflareCheck} from './inline-media-handoff-contract.mjs';
+import {inlineReleaseFiles,inlineBranch,inlineAdditions,verifyInlineCommit,checkInlineCommit,verifyInlinePR,verifyCloudflareCheck,historicalInlineCI} from './inline-media-handoff-contract.mjs';
 
 const manifest={schema:'rr.inline-media-preparation.v1',slug:'reviewed-example',destination:'src/content/articles/reviewed-example.md',publicPath:'/education/reviewed-example/',target:'public',releaseId:'release-id',revisionSha256:'a'.repeat(64),reviewId:'review-id',placements:[{},{}]};
 const imageBytes=[Buffer.from('fixture image 1'),Buffer.from('fixture image 2')];
@@ -65,4 +65,14 @@ test('PR and Cloudflare checks must match exact reviewed head and dynamic file c
  const c={id:1,name:'Cloudflare Pages',head_sha:head,app:{slug:'cloudflare-workers-and-pages'},status:'completed',conclusion:'success'};
  assert.equal(verifyCloudflareCheck([c],head),1);
  for(const checks of [[],[{...c,head_sha:base}],[{...c,app:{slug:'other'}}],[c,{...c,id:2,status:'in_progress'}]])assert.throws(()=>verifyCloudflareCheck(checks,head));
+});
+
+test('historical CI requires merged PR and previously verified exact IDs; rejects conflicting or newer evidence',()=>{
+ const repo={full_name:repository},number=8,pr={number,state:'closed',merged:true,merged_at:'2026-12-05',head:{sha:head,ref:branch,repo},base:{ref:'main',repo}};
+ const expected={run:100,attempt:1,cloudflareCheck:200},context={head,branch,number,pr,expected};
+ const run={id:100,run_attempt:1,head_sha:head,head_branch:branch,event:'pull_request',status:'completed',conclusion:'success',pull_requests:[]};
+ assert.equal(historicalInlineCI([run],context).association,'administrator-confirmed-premerge-run');
+ assert.equal(historicalInlineCI([{...run,pull_requests:[{number}]}],context).association,'github-pr-associated');
+ for(const runs of [[],[{...run,pull_requests:[{number:9}]}],[{...run,pull_requests:undefined}],[{...run,head_sha:base}],[{...run,head_branch:'other'}],[{...run,event:'push'}],[{...run,run_attempt:2}],[{...run,conclusion:'failure'}],[run,{...run,id:101}],[run,{...run,id:101,conclusion:'failure'}]])assert.throws(()=>historicalInlineCI(runs,context));
+ for(const patch of [{pr:{...pr,state:'open',merged:false}},{pr:{...pr,number:9}},{pr:{...pr,head:{...pr.head,sha:base}}},{expected:undefined},{expected:{...expected,run:99}},{expected:{...expected,cloudflareCheck:0}}])assert.throws(()=>historicalInlineCI([run],{...context,...patch}));
 });
