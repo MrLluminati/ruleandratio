@@ -96,17 +96,20 @@ function expectBuild(success,launch=false){
  assert.equal(result.status===0,success,success?'Build must succeed':'Invalid publication must fail validation');
 }
 const html=path=>readFileSync(join('dist',path,'index.html'),'utf8');
-const basic=(type,slug,title)=>`---
+// Give related-card fixtures a stronger shared subject match than the
+// single-subject distractors, including real publications in the collection.
+const relatedFixtureAreas=['msme-law','civil-procedure'];
+const basic=(type,slug,title,subjects=['msme-law'],publicationDate='2020-01-02')=>`---
 title: ${title}
 description: Synthetic test content only
 slug: ${slug}
 type: ${type}
-areas: [msme-law]
+areas: ${JSON.stringify(subjects)}
 jurisdiction: TEST ONLY
 author: Synthetic test author
 reviewer: Synthetic test reviewer
-publishedAt: 2020-01-02
-reviewedAt: 2020-01-02
+publishedAt: ${publicationDate}
+reviewedAt: ${publicationDate}
 sources:
   - title: Synthetic test reference
     url: https://example.invalid/fixture
@@ -124,7 +127,7 @@ try{
  const inlineImage={image:ref(outputs[0]),alt:'Synthetic inline image',caption:'Inline caption <b>literal</b>',credit:'Inline fixture credit'};
  const featuredImage=stringify({featuredImage:{featured:ref(outputs[0]),thumbnail:ref(outputs[1]),alt:'Synthetic featured image',caption:'Fixture caption',credit:'Fixture credit'},inlineImages:[inlineImage,{...inlineImage,caption:''}]});
  writeFileSync(statuteFixture,JSON.stringify(statute));
- writeFileSync(join(fixture,'article.md'),basic('research','rr-test-article','RR TEST ARTICLE')+featuredImage+`seo:
+ writeFileSync(join(fixture,'article.md'),basic('research','rr-test-article','RR TEST ARTICLE',relatedFixtureAreas)+featuredImage+`seo:
   title: Search fixture headline
   description: Search fixture description
   focusKeyword: private-focus-token
@@ -146,7 +149,7 @@ Test article body.
 
 [[rr-public-inline:2]]
 `);
- writeFileSync(join(fixture,'judgment.md'),basic('judgment','rr-test-case','RR TEST CASE')+`judgment:
+ writeFileSync(join(fixture,'judgment.md'),basic('judgment','rr-test-case','RR TEST CASE',relatedFixtureAreas)+`judgment:
   caseName: Synthetic case, not a real judgment
   court: Synthetic court
   decisionDate: 2020-01-01
@@ -221,7 +224,9 @@ Test only. No real legal development.
 Synthetic digest, not legal information.
 `;
  writeFileSync(join(fixture,'digest.md'),digestFixture);
- writeFileSync(join(fixture,'noindex.md'),basic('research','rr-test-noindex','RR TEST NOINDEX')+stringify({inlineImages:[inlineImage]})+`seo:
+ // A newer, single-subject publication exercises competition for the four
+ // related-reading slots even when the repository has no genuine articles.
+ writeFileSync(join(fixture,'noindex.md'),basic('research','rr-test-noindex','RR TEST NOINDEX',['msme-law'],'2021-01-02')+stringify({inlineImages:[inlineImage]})+`seo:
   noindex: true
 ---
 Synthetic noindex fixture, not confidential.
@@ -270,9 +275,9 @@ Synthetic noindex fixture, not confidential.
  const $inlineOnly=load(html('research/rr-test-noindex'));
  assert.equal($inlineOnly('.article-featured-image').length,0);
  assert.equal($inlineOnly('.article-body > figure.article-inline-image').length,1);
- const checkCard=markup=>{
+ const checkCard=(markup,location)=>{
   const $=load(markup),card=$('.publication-card').filter((_,el)=>$(el).find('h3 a[href="/research/rr-test-article/"]').length>0);
-  assert.equal(card.length,1);
+  assert.equal(card.length,1,'Expected featured fixture card in '+location);
   const image=card.find('.publication-thumbnail img');
   assert.equal(image.attr('src'),'/media/'+thumbnail.file);assert.equal(image.attr('alt'),'Synthetic featured image');
   assert.equal(image.attr('width'),String(thumbnail.width));assert.equal(image.attr('height'),String(thumbnail.height));
@@ -280,8 +285,8 @@ Synthetic noindex fixture, not confidential.
   assert.equal(card.find('.publication-image-credit').text(),'Image: Fixture credit');
   assert.equal(card.find('.publication-image-caption').length,0);
  };
- checkCard(html('research'));checkCard(hub);checkCard(judgment);
- if(home.includes('RR TEST ARTICLE'))checkCard(home);
+ checkCard(html('research'),'research listing');checkCard(hub,'MSME law hub');checkCard(judgment,'related reading');
+ if(home.includes('RR TEST ARTICLE'))checkCard(home,'homepage');
  assert.equal(load(judgment)('.article-featured-image').length,0);
  const $listing=load(html('research'));
  assert.equal($listing('.publication-card').filter((_,el)=>$listing(el).find('h3 a[href="/research/rr-test-noindex/"]').length>0).find('.publication-image').length,0);
@@ -345,7 +350,7 @@ Synthetic noindex fixture, not confidential.
  const rss=readFileSync('dist/rss.xml','utf8');
  const catalogue=JSON.parse(readFileSync('dist/rr-seo-catalogue.json','utf8'));
  assert.equal(catalogue.schema,'rr.seo-catalogue.v1');
- assert.deepEqual(catalogue.articles.find(e=>e.path==='/research/rr-test-article/'),{path:'/research/rr-test-article/',title:'RR TEST ARTICLE',areas:['msme-law']});
+ assert.deepEqual(catalogue.articles.find(e=>e.path==='/research/rr-test-article/'),{path:'/research/rr-test-article/',title:'RR TEST ARTICLE',areas:relatedFixtureAreas});
  assert.ok(!catalogue.articles.some(e=>/rr-test-hidden|rr-test-noindex/.test(e.path)));
  assert.doesNotMatch(JSON.stringify(catalogue),/private-focus-token/);
  const prodArticle=html('research/rr-test-article');
