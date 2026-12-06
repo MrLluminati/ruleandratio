@@ -6,7 +6,7 @@ import {parseInlinePreparation,verifyLiveInlineMedia} from './inline-media-prepa
 import {regenerateInlinePackage} from './inline-media-package.mjs';
 import {child,privateParent,verifyPackage} from './media-release-package.mjs';
 import {repository,oid,publicMediaGuard,checkPublicImageResponse} from './media-handoff-contract.mjs';
-import {inlineReleaseFiles,inlineBranch,checkInlineCommit,verifyInlinePR,verifyCloudflareCheck} from './inline-media-handoff-contract.mjs';
+import {inlineReleaseFiles,inlineBranch,checkInlineCommit,verifyInlinePR,verifyCloudflareCheck,historicalInlineCI} from './inline-media-handoff-contract.mjs';
 import {verifyCI} from './public-release-handoff.mjs';
 import {canonicalDeployment,projectInfo,verifyLive,privateReceiptPath} from './public-release-provenance.mjs';
 
@@ -17,16 +17,23 @@ function remoteHead(root,ref){
  const value=git(root,['ls-remote','--heads','origin',ref]);if(!value)return null;
  const [head,name,...extra]=value.split(/\s+/);ensure(oid(head)&&name===ref&&!extra.length,'Unexpected remote ref');return head;
 }
-function ci(root,head,branch,number){
+function ci(root,head,branch,number,historical){
  const runs=gh(root,api+'/actions/workflows/build.yml/runs?event=pull_request&head_sha='+head+'&per_page=100').workflow_runs;
  ensure(Array.isArray(runs),'Build runs unavailable');
- const latest=runs.filter(r=>r.head_sha===head&&r.head_branch===branch&&r.event==='pull_request'&&r.pull_requests?.some(p=>p.number===number)).sort((a,b)=>b.id-a.id)[0];
+ const history=historical?historicalInlineCI(runs,{head,branch,number,...historical}):null;
+ const latest=history?.latest??runs.filter(r=>r.head_sha===head&&r.head_branch===branch&&r.event==='pull_request'&&r.pull_requests?.some(p=>p.number===number)).sort((a,b)=>b.id-a.id)[0];
  ensure(latest&&Number.isSafeInteger(latest.id)&&Number.isSafeInteger(latest.run_attempt),'No exact PR Build run');
  const jobs=gh(root,api+'/actions/runs/'+latest.id+'/attempts/'+latest.run_attempt+'/jobs?per_page=100');
  ensure(jobs.total_count===jobs.jobs?.length,'Incomplete CI job list');
  const checks=gh(root,api+'/commits/'+head+'/check-runs?filter=all&per_page=100');
  ensure(checks.total_count===checks.check_runs?.length,'Incomplete commit check list');
- return {run:verifyCI(runs,jobs.jobs,{head,branch,prNumber:number}),attempt:latest.run_attempt,cloudflareCheck:verifyCloudflareCheck(checks.check_runs,head)};
+ const cloudflareCheck=verifyCloudflareCheck(checks.check_runs,head);
+ if(history){
+  ensure(cloudflareCheck===historical.expected.cloudflareCheck,'Historical Cloudflare check differs from previously verified check');
+  ensure(jobs.jobs.every(j=>j.conclusion==='success'&&j.status==='completed')&&['build','windows-security'].every(name=>jobs.jobs.some(j=>j.name===name)),'Required historical Build jobs have not passed');
+  return {run:latest.id,attempt:latest.run_attempt,cloudflareCheck,association:history.association};
+ }
+ return {run:verifyCI(runs,jobs.jobs,{head,branch,prNumber:number}),attempt:latest.run_attempt,cloudflareCheck};
 }
 async function fetchImage(origin,artifact){
  const url=origin+'/'+artifact.destination.slice(7);
@@ -38,11 +45,12 @@ async function fetchImage(origin,artifact){
 }
 async function main(){
  const [manifestPath,packagePath,mode,confirmation,arg,projectName,receiptPath,...extra]=process.argv.slice(2);
- ensure(manifestPath&&packagePath&&/^[a-f0-9]{64}$/.test(confirmation??'')&&!extra.length&&(
+ const historical=mode==='--verify-deployment'&&extra.length===4&&extra[0]==='--historical-ci'&&extra.slice(1).every(v=>/^[1-9][0-9]*$/.test(v)&&Number.isSafeInteger(Number(v)))?{run:Number(extra[1]),attempt:Number(extra[2]),cloudflareCheck:Number(extra[3])}:null;
+ ensure(manifestPath&&packagePath&&/^[a-f0-9]{64}$/.test(confirmation??'')&&(!extra.length||historical)&&(
   mode==='--open-pr'&&arg==='--authorize-public-push'&&!projectName&&!receiptPath||
   mode==='--check-merge'&&/^[1-9][0-9]{0,9}$/.test(arg??'')&&!projectName&&!receiptPath||
   mode==='--verify-deployment'&&/^[1-9][0-9]{0,9}$/.test(arg??'')&&projectName&&receiptPath
- ),'Usage: media:inline-handoff -- <manifest> <package> --open-pr <package SHA-256> --authorize-public-push OR --check-merge <package SHA-256> <PR> OR --verify-deployment <package SHA-256> <PR> <Pages-project> <private-receipt.json>');
+ ),'Usage: media:inline-handoff -- <manifest> <package> --open-pr <package SHA-256> --authorize-public-push OR --check-merge <package SHA-256> <PR> OR --verify-deployment <package SHA-256> <PR> <Pages-project> <private-receipt.json> [--historical-ci <previously verified run> <attempt> <Cloudflare check>]');
  const root=resolve(git(process.cwd(),['rev-parse','--show-toplevel']));verifyOrigin(root);
  const raw=bytes(resolve(manifestPath)),m=parseInlinePreparation(raw);publicMediaGuard(m);
  const dir=child(privateParent(root,'inline-media-packages'),packagePath,m.releaseId);
@@ -63,7 +71,8 @@ async function main(){
   const addedCount=checkInlineCommit(root,head,parent,files).length;
   checkInlineCommit(root,commit,parent,files);
   verifyInlinePR(pr,{head,branch,number,addedCount,merged:true});
-  const build=ci(root,head,branch,number),token=process.env.RR_PAGES_READ_TOKEN;
+  const historicalContext=historical?{pr,expected:historical}:undefined;
+  const build=ci(root,head,branch,number,historicalContext),token=process.env.RR_PAGES_READ_TOKEN;
   const deployment=canonicalDeployment(await projectInfo(projectName,token),projectName,commit);
   const page=await verifyLive(deployment,commit,m.publicPath,files[0].sha256),images=[];
   for(const f of files.slice(1)){
@@ -72,8 +81,10 @@ async function main(){
   }
   await verify();
   ensure(JSON.stringify(deployment)===JSON.stringify(canonicalDeployment(await projectInfo(projectName,token),projectName,commit)),'Canonical deployment changed during verification');
-  verifyInlinePR(gh(root,api+'/pulls/'+number),{head,branch,number,addedCount,merged:true});
-  ensure(JSON.stringify(ci(root,head,branch,number))===JSON.stringify(build),'CI changed during deployment verification');
+  const finalPR=gh(root,api+'/pulls/'+number);
+  verifyInlinePR(finalPR,{head,branch,number,addedCount,merged:true});
+  ensure(finalPR.merge_commit_sha===commit,'Merged commit changed during verification');
+  ensure(JSON.stringify(ci(root,head,branch,number,historical?{pr:finalPR,expected:historical}:undefined))===JSON.stringify(build),'CI changed during deployment verification');
   const receipt={schema:'rr.inline-media-deployment-receipt.v1',state:'observed-deployed',releaseId:m.releaseId,preparationSha256:sha(raw),packageSha256:p.packageSha256,revisionSha256:m.revisionSha256,reviewId:m.reviewId,publicPath:m.publicPath,prNumber:number,prHead:head,mergeCommit:commit,ci:build,project:projectName,deployment,artifacts:p.receipt.artifacts,...page,images,observedAt:new Date().toISOString()};
   writeFileSync(target,JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o600});
   console.log('Verified canonical production article, all exact WebP responses and cache headers. Private receipt saved outside repository.');
