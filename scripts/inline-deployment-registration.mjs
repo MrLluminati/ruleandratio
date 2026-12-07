@@ -1,15 +1,22 @@
 // Privileged local CLI only. Never accept an uploaded historical receipt as proof.
-import {ensure,git,sha,staffD1} from './public-release-bridge.mjs';
+import {ensure,git,sha,parseLocalConfig} from './public-release-bridge.mjs';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {oid,publicMediaGuard} from './media-handoff-contract.mjs';
 
 const digest=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
-// SQLite string literals escape apostrophes by doubling them. The existing
-// Wrangler runner passes arguments directly, without a shell. Use compact
-// literals rather than hex expansion so approved evidence fits Windows argv.
-const q=value=>{
- const s=String(value);ensure(!s.includes('\0'),'Unexpected NUL in registration value');
- return "'"+s.replaceAll("'","''")+"'";
-};
+// Use the official D1 query endpoint with bound parameters, not bulk import.
+const account='dd1f027f6ec1fecff734b6f69b7b9579',database='39ba5a22-af4f-4556-861d-2fc0514794d7';
+const endpoint='https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+database+'/query';
+export function registrationToken(){
+ const token=process.env.RR_D1_WRITE_TOKEN;
+ ensure(typeof token==='string'&&token.trim()===token&&token.length>=20&&!/\s/.test(token),'Configure RR_D1_WRITE_TOKEN locally for staff receipt recording');
+ return token;
+}
+export function verifyRegistrationConfig(config){
+ ensure(config.name==='rr-staff-staging'&&config.vars?.APP_MODE==='staff'&&config.vars?.APP_ORIGIN==='https://admin-staging.ruleandratio.in'&&config.d1_databases?.length===1&&config.d1_databases[0].binding==='DB'&&config.d1_databases[0].database_name==='rr-staff-staging'&&config.d1_databases[0].database_id===database,'Expected pinned staff staging D1 config');
+ if(config.account_id!==undefined)ensure(config.account_id===account,'Unexpected Cloudflare account');
+}
 export function verifyRegistrationTree(tree,files){
  ensure(Array.isArray(files)&&files.length>=2&&files.length<=11&&files.every(f=>oid(f.blob))&&new Set(files.map(f=>f.destination)).size===files.length,'Invalid registration artifact inventory');
  const expected=files.map(f=>'100644 blob '+f.blob+'\t'+f.destination).sort();
@@ -30,6 +37,8 @@ export function inlineReceiptInsertSQL({manifest:m,raw,receipt,pkg,approvalSnaps
  ensure(Number.isSafeInteger(observed)&&observed>=m.preparedAt&&Number.isSafeInteger(m.generation)&&Number.isSafeInteger(m.reviewedAt)&&Number.isSafeInteger(m.preparedAt),'Invalid receipt or approval timestamps');
  // Single conditional INSERT: recheck approval, review evidence and identity at write time.
  // The private CLI's verified observation is not a signed receipt or a publication grant.
+ const params=[];
+ const q=value=>{const s=String(value);ensure(!s.includes('\0'),'Unexpected NUL in registration value');params.push(s);return '?'};
  const sql=`INSERT INTO editorial_inline_deployment_receipts(receipt_sha256,release_id,deployment_id,merge_commit,deployment_commit,observed_at,receipt_json)
  SELECT ${q(hash)},c.id,${q(receipt.deployment.id)},${q(receipt.mergeCommit)},${q(receipt.deploymentCommit)},${observed},${q(json)}
  FROM editorial_release_contracts c
@@ -52,14 +61,23 @@ export function inlineReceiptInsertSQL({manifest:m,raw,receipt,pkg,approvalSnaps
  AND a.status='active' AND a.role IN ('owner','admin','reviewer')
  AND b.status='active' AND b.role IN ('owner','admin')
  RETURNING receipt_sha256;`;
- // The Windows native process command line limit includes argument quoting.
- // Fail closed rather than use the D1 bulk-import endpoint or split the guard.
- ensure(Buffer.byteLength(sql,'utf8')<=90000&&sql.replace(/["\\]/g,'xx').length<=24000,'Registration statement exceeds conservative CLI limit');
- return {hash,sql};
+ // D1 supports at most 100 bound parameters; bound data is never in argv.
+ ensure(params.length<=100&&Buffer.byteLength(JSON.stringify({sql,params}),'utf8')<=1000000,'Registration request exceeds private size limit');
+ return {hash,sql,params};
 }
-export function recordVerifiedInlineReceipt(root,input){
- const {hash,sql}=inlineReceiptInsertSQL(input);
- const rows=staffD1(root,sql);
+export async function submitInlineReceipt({hash,sql,params},token,fetchImpl=fetch){
+ let response;
+ try{response=await fetchImpl(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql,params})})}
+ catch{throw Error('Staff D1 registration request failed; check ledger before retrying')}
+ ensure(response.ok,'Staff D1 registration HTTP error ('+response.status+'); check ledger before retrying');
+ let body;try{body=await response.json()}catch{throw Error('Staff D1 registration response invalid; check ledger before retrying')}
+ const results=body?.result;
+ ensure(body?.success===true&&Array.isArray(results)&&results.length===1&&results[0].success===true&&Array.isArray(results[0].results),'Staff D1 registration failed; check ledger before retrying');
+ const rows=results[0].results;
  ensure(rows.length===1&&rows[0].receipt_sha256===hash,'Inline receipt registration rejected by current approval guard');
  return hash;
+}
+export async function recordVerifiedInlineReceipt(root,input,token){
+ verifyRegistrationConfig(parseLocalConfig(readFileSync(join(root,'studio/wrangler.staff.jsonc'),'utf8')));
+ return submitInlineReceipt(inlineReceiptInsertSQL(input),token);
 }

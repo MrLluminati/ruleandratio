@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-import {verifyRegistrationTree,inlineReceiptInsertSQL,checkRegistrationCommit} from './inline-deployment-registration.mjs';
+import {verifyRegistrationTree,inlineReceiptInsertSQL,checkRegistrationCommit,submitInlineReceipt,verifyRegistrationConfig} from './inline-deployment-registration.mjs';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -93,7 +93,7 @@ test('inline receipt SQL uses current exact approval and append-only separate st
   CREATE TABLE editorial_reviews(id TEXT PRIMARY KEY,document_id TEXT,decision TEXT,revision_hash TEXT,review_plan_hash TEXT,evidence_json TEXT,reviewer_id TEXT,created_at INTEGER);
   CREATE TABLE staff_accounts(id TEXT PRIMARY KEY,status TEXT,role TEXT);`);
   db.exec(readFileSync(new URL('../studio/migrations/0021_inline_deployment_receipts.sql',import.meta.url),'utf8'));
-  const evidenceJson=JSON.stringify({releaseScope:'public-release',note:"test ' quoted"}),reviewPlanJson=JSON.stringify(['Review']),approvalSnapshot={evidenceJson,reviewPlanJson};
+  const evidenceJson=JSON.stringify({releaseScope:'public-release',note:"test ' quoted "+'x'.repeat(35000)}),reviewPlanJson=JSON.stringify(['Review']),approvalSnapshot={evidenceJson,reviewPlanJson};
   const m={...manifest,documentId:'doc',contentKey:'key',generation:2,requestedBy:'owner',preparedAt:100,reviewedAt:90,reviewEvidenceSha256:sha(evidenceJson),reviewPlanSha256:sha(reviewPlanJson)};
   const raw=Buffer.from(JSON.stringify(m)),receipt={schema:'rr.inline-media-deployment-receipt.v2',state:'observed-deployed',releaseId:m.releaseId,preparationSha256:sha(raw),packageSha256:p.packageSha256,revisionSha256:m.revisionSha256,reviewId:m.reviewId,publicPath:m.publicPath,prHead:head,prNumber:8,mergeCommit:base,deploymentCommit:head,deployment:{id:'a'.repeat(8)+'-aaaa-aaaa-aaaa-'+'a'.repeat(12)},proofSha256:sha('proof'),htmlSha256:sha('html'),artifacts:p.receipt.artifacts,observedAt:'2026-12-06T00:00:00Z'};
   db.prepare('INSERT INTO editorial_release_contracts VALUES (?,?,?,?,?,?,?,?,?)').run(m.releaseId,m.documentId,sha(raw),raw.toString(),m.generation,m.revisionSha256,m.reviewId,m.requestedBy,m.preparedAt);
@@ -102,6 +102,7 @@ test('inline receipt SQL uses current exact approval and append-only separate st
   db.prepare('INSERT INTO editorial_reviews VALUES (?,?,?,?,?,?,?,?)').run(m.reviewId,m.documentId,'approved',m.revisionSha256,m.reviewPlanSha256,evidenceJson,'reviewer',m.reviewedAt);
   db.exec("INSERT INTO staff_accounts VALUES ('owner','active','owner'),('reviewer','active','reviewer')");
   const input={manifest:m,raw,receipt,pkg:p,approvalSnapshot},insert=inlineReceiptInsertSQL(input);
+  assert.ok(insert.sql.length<5000);assert.ok(insert.params.includes(evidenceJson));assert.ok(!insert.sql.includes(evidenceJson));
   for(const patch of [{receipt:{...receipt,schema:'rr.inline-media-deployment-receipt.v1'}},{receipt:{...receipt,packageSha256:'f'.repeat(64)}},{receipt:{...receipt,artifacts:[]}},{approvalSnapshot:{...approvalSnapshot,evidenceJson:'{}'}}])assert.throws(()=>inlineReceiptInsertSQL({...input,...patch}));
   for(const [change,restore] of [
    ["UPDATE editorial_documents SET generation=3","UPDATE editorial_documents SET generation=2"],
@@ -110,10 +111,10 @@ test('inline receipt SQL uses current exact approval and append-only separate st
    ["UPDATE staff_accounts SET status='disabled' WHERE id='reviewer'","UPDATE staff_accounts SET status='active'"],
    ["UPDATE editorial_release_identities SET target='premium'","UPDATE editorial_release_identities SET target='public'"],
    ["UPDATE staff_accounts SET role='reviewer' WHERE id='owner'","UPDATE staff_accounts SET role='owner' WHERE id='owner'"]]){
-    db.exec(change);assert.equal(db.prepare(insert.sql).all().length,0);db.exec(restore);
+    db.exec(change);assert.equal(db.prepare(insert.sql).all(...insert.params).length,0);db.exec(restore);
   }
-  assert.equal(db.prepare(insert.sql).get().receipt_sha256,insert.hash);
-  assert.throws(()=>db.prepare(insert.sql).all());
+  assert.equal(db.prepare(insert.sql).get(...insert.params).receipt_sha256,insert.hash);
+  assert.throws(()=>db.prepare(insert.sql).all(...insert.params));
   assert.throws(()=>db.exec('UPDATE editorial_inline_deployment_receipts SET observed_at=0'));
   assert.throws(()=>db.exec('DELETE FROM editorial_inline_deployment_receipts'));
   assert.throws(()=>db.exec('INSERT OR REPLACE INTO editorial_inline_deployment_receipts SELECT * FROM editorial_inline_deployment_receipts'));
@@ -145,4 +146,17 @@ test('registration accepts an exact descendant on main but not changed artifacts
   git(root,['update-ref','refs/remotes/origin/main',changed]);
   assert.throws(()=>checkRegistrationCommit(root,merge,changed,files),/exact reviewed release blobs/);
  }finally{rmSync(root,{recursive:true,force:true})}
+});
+
+test('registration submits bounded parameters only to pinned D1 endpoint, refuses bad response and redirects',async()=>{
+ const hash='a'.repeat(64),input={hash,sql:'SELECT ?',params:["private ' evidence "+'z'.repeat(35000)]},token='synthetic-test-token';
+ const response={ok:true,status:200,json:async()=>({success:true,result:[{success:true,results:[{receipt_sha256:hash}]}]})};
+ const ok=async(url,opts)=>{assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/dd1f027f6ec1fecff734b6f69b7b9579/d1/database/39ba5a22-af4f-4556-861d-2fc0514794d7/query');assert.equal(opts.redirect,'error');assert.equal(opts.method,'POST');assert.equal(opts.headers.Authorization,'Bearer '+token);assert.deepEqual(JSON.parse(opts.body),{sql:input.sql,params:input.params});return response};
+ assert.equal(await submitInlineReceipt(input,token,ok),hash);
+ for(const bad of [{ok:false,status:403},{...response,json:async()=>({success:false})},{...response,json:async()=>({success:true,result:[{success:true,results:[]}]})},{...response,json:async()=>({success:true,result:[{success:true,results:[{receipt_sha256:'wrong'}]}]})}])await assert.rejects(()=>submitInlineReceipt(input,token,async()=>bad));
+ await assert.rejects(()=>submitInlineReceipt(input,token,async()=>{throw Error(token)}),e=>!e.message.includes(token));
+ const config={name:'rr-staff-staging',vars:{APP_MODE:'staff',APP_ORIGIN:'https://admin-staging.ruleandratio.in'},d1_databases:[{binding:'DB',database_name:'rr-staff-staging',database_id:'39ba5a22-af4f-4556-861d-2fc0514794d7'}]};
+ verifyRegistrationConfig(config);
+ assert.throws(()=>verifyRegistrationConfig({...config,d1_databases:[{...config.d1_databases[0],database_id:'other'}]}));
+ assert.throws(()=>verifyRegistrationConfig({...config,account_id:'other'}));
 });
