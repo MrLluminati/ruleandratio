@@ -3,7 +3,13 @@ import {ensure,git,sha,staffD1} from './public-release-bridge.mjs';
 import {oid,publicMediaGuard} from './media-handoff-contract.mjs';
 
 const digest=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
-const q=s=>"CAST(X'"+Buffer.from(String(s),'utf8').toString('hex')+"' AS TEXT)";
+// SQLite string literals escape apostrophes by doubling them. The existing
+// Wrangler runner passes arguments directly, without a shell. Use compact
+// literals rather than hex expansion so approved evidence fits Windows argv.
+const q=value=>{
+ const s=String(value);ensure(!s.includes('\0'),'Unexpected NUL in registration value');
+ return "'"+s.replaceAll("'","''")+"'";
+};
 export function verifyRegistrationTree(tree,files){
  ensure(Array.isArray(files)&&files.length>=2&&files.length<=11&&files.every(f=>oid(f.blob))&&new Set(files.map(f=>f.destination)).size===files.length,'Invalid registration artifact inventory');
  const expected=files.map(f=>'100644 blob '+f.blob+'\t'+f.destination).sort();
@@ -46,12 +52,14 @@ export function inlineReceiptInsertSQL({manifest:m,raw,receipt,pkg,approvalSnaps
  AND a.status='active' AND a.role IN ('owner','admin','reviewer')
  AND b.status='active' AND b.role IN ('owner','admin')
  RETURNING receipt_sha256;`;
- ensure(Buffer.byteLength(sql,'utf8')<=90000,'Registration SQL exceeds conservative private statement limit');
+ // The Windows native process command line limit includes argument quoting.
+ // Fail closed rather than use the D1 bulk-import endpoint or split the guard.
+ ensure(Buffer.byteLength(sql,'utf8')<=90000&&sql.replace(/["\\]/g,'xx').length<=24000,'Registration statement exceeds conservative CLI limit');
  return {hash,sql};
 }
 export function recordVerifiedInlineReceipt(root,input){
  const {hash,sql}=inlineReceiptInsertSQL(input);
- const rows=staffD1(root,sql,{privateFile:true});
+ const rows=staffD1(root,sql);
  ensure(rows.length===1&&rows[0].receipt_sha256===hash,'Inline receipt registration rejected by current approval guard');
  return hash;
 }
