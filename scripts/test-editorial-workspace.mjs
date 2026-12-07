@@ -282,7 +282,13 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  assert.equal((await call(p,actors.other)).status,404);
  for(const route of ['/studio','/studio/documents'])assert.match(await (await call(route,actors.owner)).text(),/Published · verified/);
  const publishedControl=await (await call(p+'?view=release',actors.owner)).text();assert.match(publishedControl,/No new release is necessary/);assert.doesNotMatch(publishedControl,/Prepare private inline media manifest/);
- for(const role of ['owner','author','reviewer']){assert.match(await (await call('/studio/documents?delivery=verified',actors[role])).text(),/1 matching publication/);assert.match(await (await call('/studio/documents?delivery=unverified',actors[role])).text(),/0 matching publications/);}
+ for(const role of ['owner','author','reviewer']){
+  const verifiedList=await (await call('/studio/documents?delivery=verified',actors[role])).text();
+  assert.match(verifiedList,/1 matching publication/);assert.ok(verifiedList.includes(p));assert.ok(!verifiedList.includes(initialPath));
+  const unverifiedList=await (await call('/studio/documents?delivery=unverified',actors[role])).text();
+  assert.match(unverifiedList,role==='owner'?/1 matching publication/:/0 matching publications/);
+  assert.equal(unverifiedList.includes(initialPath),role==='owner');assert.ok(!unverifiedList.includes(p));
+ }
  assert.match(await (await call('/studio/documents?delivery=verified',actors.other)).text(),/0 matching publications/);
  assert.equal((await call('/studio/documents?delivery=invalid',actors.owner)).status,400);
  assert.match(await (await call('/studio',actors.owner)).text(),/delivery=verified[^>]*><span>Published · verified<\/span><strong>1<\/strong>/);
