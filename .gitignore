@@ -21,3 +21,7 @@ studio/wrangler.member.jsonc
 .dev.vars
 .dev.vars.*
 .wrangler/
+
+# Local staging reader build and deployment configuration
+publishing/.generated/
+publishing/wrangler.reader.jsonc
