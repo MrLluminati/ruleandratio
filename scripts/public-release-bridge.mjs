@@ -70,16 +70,11 @@ export const releaseRowQuery=id=>`SELECT c.id AS release_id,c.document_id,c.cont
 // Windows PowerShell 5.1 may prepend a UTF-8 BOM to local JSON config files.
 // Do not normalize signed manifests, candidate bytes, or stored receipt JSON.
 export function parseLocalConfig(raw){return JSON.parse(raw.replace(/^\uFEFF/,''))}
-export function staffD1(root,sql,{privateFile=false}={}){
+export function staffD1(root,sql){
  const config=parseLocalConfig(readFileSync(join(root,'studio/wrangler.staff.jsonc'),'utf8'));
  ensure(config.name==='rr-staff-staging'&&config.vars?.APP_MODE==='staff'&&config.vars?.APP_ORIGIN==='https://admin-staging.ruleandratio.in'&&config.d1_databases?.length===1&&config.d1_databases[0].binding==='DB'&&config.d1_databases[0].database_name==='rr-staff-staging'&&config.d1_databases[0].database_id==='39ba5a22-af4f-4556-861d-2fc0514794d7','Expected staff staging config');
- const args=['wrangler@4.169.1','d1','execute','DB','--remote','--config','studio/wrangler.staff.jsonc','--json'];
- let output;
- if(privateFile){
-  // Keep long private SQL out of process arguments and the public repository.
-  const dir=mkdtempSync(join(tmpdir(),'rr-staff-sql-'));
-  try{const file=join(dir,'operation.sql');writeFileSync(file,sql,{flag:'wx',mode:0o600});output=npmRun('npx',[...args,'--file',file],root)}finally{rmSync(dir,{recursive:true,force:true})}
- }else output=npmRun('npx',[...args,'--command',sql],root);
+ const args=['wrangler@4.169.1','d1','execute','DB','--remote','--config','studio/wrangler.staff.jsonc','--json','--command'];
+ const output=npmRun('npx',[...args,sql],root);
  let result;try{result=JSON.parse(output)}catch{throw Error('Could not parse private D1 verification result')}
  ensure(Array.isArray(result)&&result.length===1&&result[0].success===true&&Array.isArray(result[0].results),'Staff D1 operation did not return a verified result');
  return result[0].results;
