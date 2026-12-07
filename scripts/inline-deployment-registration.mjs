@@ -77,7 +77,7 @@ export async function submitInlineReceipt({hash,sql,params},token,fetchImpl=fetc
  ensure(rows.length===1&&rows[0].receipt_sha256===hash,'Inline receipt registration rejected by current approval guard');
  return hash;
 }
-export async function recordVerifiedInlineReceipt(root,input){
+export async function recordVerifiedInlineReceipt(root,input,token){
  verifyRegistrationConfig(parseLocalConfig(readFileSync(join(root,'studio/wrangler.staff.jsonc'),'utf8')));
- return submitInlineReceipt(inlineReceiptInsertSQL(input),registrationToken());
+ return submitInlineReceipt(inlineReceiptInsertSQL(input),token);
 }
