@@ -335,7 +335,8 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    return new Response(record.contract_json,{headers:{'content-type':'application/json; charset=utf-8','content-disposition':'attachment; filename="rr-release-'+releaseId+'.json"','cache-control':'no-store, private','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow','x-rr-contract-sha256':record.contract_sha256}});
   }
   if(req.method==='GET'&&!action){
-   const publication=(await publicationStates(db,actor,[id],now)).get(id)??{status:'unverified'};
+   const observed=(await publicationStates(db,actor,[id],now)).get(id);
+   const publication=observed&&observed.revision===d.current_revision_hash&&observed.generation===d.generation&&observed.editorialStatus===d.status&&observed.reviewId===d.current_review_id?observed:{status:'unverified'};
    const sourceList=draft.sources.map(s=>'<div class="row"><a href="'+esc(s.url)+'" target="_blank" rel="noopener noreferrer">'+esc(s.title)+'</a><br><small>'+esc(s.kind)+' · '+esc(s.pinpoint||'Missing pinpoint')+'</small></div>').join('');
    const inlineAssets=await savedInlineAssets(db,draft);
    const preview=d.kind==='statute'?draft.data.provisions.map(p=>'<h3>'+esc(p.number)+' — '+esc(p.heading)+'</h3>'+ (p.versions??[]).map(v=>'<p class="muted">Recorded from: '+esc(v.effectiveFrom??'Undated')+'</p><pre>'+esc(v.text)+'</pre>').join('')+'<p>'+esc(p.commentary)+'</p>').join(''):renderInlineDraft(draft.body,md,(_,i)=>inlineFigure(inlineAssets[i],id,draft.hash,i));
