@@ -32,7 +32,7 @@ CREATE TABLE public_revisions (
  route_id TEXT NOT NULL REFERENCES public_routes(id),
  id TEXT NOT NULL CHECK(length(id)=36),
  created_at INTEGER NOT NULL CHECK(created_at>0),
- payload_json TEXT NOT NULL CHECK(length(CAST(payload_json AS BLOB))<=262144 AND json_valid(payload_json) AND json_extract(payload_json,'$.schema') IS 'rr.public-article.v1'),
+ payload_json TEXT NOT NULL CHECK(length(CAST(payload_json AS BLOB))<=262144 AND json_valid(payload_json) AND json_extract(payload_json,'$.schema') IN ('rr.public-article.v1','rr.public-article.v2') AND json_extract(payload_json,'$.schema') IS NOT NULL),
  payload_sha256 TEXT NOT NULL CHECK(length(payload_sha256)=64 AND payload_sha256 NOT GLOB '*[^a-f0-9]*'),
  PRIMARY KEY(route_id,id)
 );
@@ -65,4 +65,38 @@ CREATE TRIGGER public_revisions_no_update BEFORE UPDATE ON public_revisions BEGI
 END;
 CREATE TRIGGER public_revisions_no_delete BEFORE DELETE ON public_revisions BEGIN
  SELECT RAISE(ABORT,'Public revisions are retained');
+END;
+
+-- Pre-provisioning baseline: derived media lookup, never a grant by itself.
+CREATE TABLE public_revision_media (
+ route_id TEXT NOT NULL,
+ revision_id TEXT NOT NULL,
+ variant TEXT NOT NULL CHECK(variant IN ('featured','thumbnail')),
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^a-f0-9]*'),
+ PRIMARY KEY(route_id,revision_id,variant,sha256),
+ FOREIGN KEY(route_id,revision_id) REFERENCES public_revisions(route_id,id)
+);
+CREATE INDEX public_media_lookup ON public_revision_media(variant,sha256,route_id,revision_id);
+CREATE TRIGGER public_revision_media_index AFTER INSERT ON public_revisions
+ WHEN json_extract(NEW.payload_json,'$.schema')='rr.public-article.v2'
+ BEGIN
+ INSERT INTO public_revision_media(route_id,revision_id,variant,sha256)
+ SELECT NEW.route_id,NEW.id,'featured',json_extract(NEW.payload_json,'$.featuredImage.featured.sha256') WHERE json_type(NEW.payload_json,'$.featuredImage')='object'
+ UNION
+ SELECT NEW.route_id,NEW.id,'thumbnail',json_extract(NEW.payload_json,'$.featuredImage.thumbnail.sha256') WHERE json_type(NEW.payload_json,'$.featuredImage')='object'
+ UNION
+ SELECT NEW.route_id,NEW.id,'featured',json_extract(value,'$.image.sha256') FROM json_each(NEW.payload_json,'$.inlineImages');
+END;
+CREATE TRIGGER public_revision_media_insert BEFORE INSERT ON public_revision_media BEGIN
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM public_revision_media WHERE route_id=NEW.route_id AND revision_id=NEW.revision_id AND variant=NEW.variant AND sha256=NEW.sha256)
+ OR NOT EXISTS(SELECT 1 FROM public_revisions r WHERE r.route_id=NEW.route_id AND r.id=NEW.revision_id AND json_extract(r.payload_json,'$.schema')='rr.public-article.v2'
+ AND ((NEW.variant='featured' AND (json_extract(r.payload_json,'$.featuredImage.featured.sha256')=NEW.sha256 OR EXISTS(SELECT 1 FROM json_each(r.payload_json,'$.inlineImages') WHERE json_extract(value,'$.image.sha256')=NEW.sha256)))
+ OR (NEW.variant='thumbnail' AND json_extract(r.payload_json,'$.featuredImage.thumbnail.sha256')=NEW.sha256)))
+ THEN RAISE(ABORT,'Invalid public media index reference') END;
+END;
+CREATE TRIGGER public_revision_media_no_update BEFORE UPDATE ON public_revision_media BEGIN
+ SELECT RAISE(ABORT,'Public media index is immutable');
+END;
+CREATE TRIGGER public_revision_media_no_delete BEFORE DELETE ON public_revision_media BEGIN
+ SELECT RAISE(ABORT,'Public media index is retained');
 END;
