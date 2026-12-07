@@ -162,7 +162,7 @@ const css=`
 .account-permissions>div{border-bottom:1px solid #e2e8ee;padding:8px 0}
 .account-permissions strong{display:block;font-size:13px}
 .account-permissions small{display:block}
-.account-directory .status.active{background:#e5f2eb;color:#236044}
+.publication-status-stack{display:flex;flex-direction:column;align-items:flex-start;gap:4px}.publication-delivery dd{overflow-wrap:anywhere}.account-directory .status.active{background:#e5f2eb;color:#236044}
 .account-directory .status.disabled{background:#f0e9e7;color:#754f48}
 @media(max-width:690px){.sidebar-group>summary{min-height:35px;padding:7px 9px;font-size:12px}.sidebar-children{margin-left:7px}.account-summary{grid-template-columns:1fr}.account-permissions{grid-template-columns:1fr}}
 
@@ -237,8 +237,20 @@ export function studioLayout(title,body,status=200,{actor,active='documents',bre
  const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(title)+' | Rule &amp; Ratio Studio</title><style>'+css+'</style></head><body><a class="skip" href="#main">Skip to content</a><div class="shell'+(authoring?' authoring-shell':'')+'"><aside class="sidebar" id="studio-sidebar"><div class="sidebar-heading"><div class="sidebar-brand"><a class="brand" href="/studio">Rule <em>&amp;</em> Ratio</a><div class="eyebrow">Editorial Studio</div></div>'+navigationControl+'</div><nav aria-label="Studio navigation"><span class="eyebrow nav-label">Workspace</span>'+nav+adminNav+'</nav><div class="sidebar-footer">Independent Indian legal research.<br><a href="https://ruleandratio.in/" rel="noreferrer">Visit public website</a></div></aside><div class="workspace"><header class="topbar"><span class="context">'+esc(breadcrumb)+'</span><div class="actions"><strong><span class="private-dot"></span>Private staging</strong>'+(actor?'<a class="account-link" href="/studio/accounts" title="Your staff account">'+sidebarIcon('account')+'<span>'+esc(actor.role)+'</span></a>':'')+'<a href="/cdn-cgi/access/logout">Sign out</a></div></header><main class="main" id="main"><div class="eyebrow">Editorial workspace</div><h1>'+esc(title)+'</h1>'+body+'<footer class="footer">Rule &amp; Ratio · Private editorial workspace · Approval is not publication</footer></main></div></div>'+script+'</body></html>';
  return new Response(html,{status,headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, private','referrer-policy':'same-origin','x-content-type-options':'nosniff','x-frame-options':'DENY','x-robots-tag':'noindex, nofollow','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"+(mediaImages?"; img-src 'self'":"")+(nonce?"; script-src 'nonce-"+nonce+"'; connect-src "+(mediaConnect?"'self'":(editorMediaUpload?"'self' ":"")+"https://ruleandratio.in/rr-seo-catalogue.json"):"")}});
 }
-export function documentRows(rows){
- return '<div class="doc-list"><div class="doc-row doc-head" aria-hidden="true"><span>Title</span><span>Type</span><span>Editorial status</span><span>Updated (UTC)</span></div>'+ (rows.map(d=>'<div class="doc-row"><div class="doc-title">'+link('/studio/doc/'+d.id,d.title||d.id)+'</div><span>'+esc(kindNames[d.kind]??d.kind)+'</span><span>'+state(d.status)+'</span><span class="doc-date">'+esc(date(d.updated_at))+'</span></div>').join('')||'<p class="empty">No matching publications.</p>')+'</div>';
+const timestamp=s=>Number.isSafeInteger(s)&&s>0?new Date(s*1000).toISOString().replace('T',' ').replace(/\.\d{3}Z$/,' UTC'):'—';
+export function publicationBadge(p){
+ const status=p?.status??'unverified',label=status==='verified'?'Published · verified':status==='earlier'?'Earlier revision verified':'Not verified';
+ return '<span class="status '+(status==='verified'?'approved':'')+'" data-publication-status="'+esc(status)+'">'+esc(label)+'</span>';
+}
+export function publicationPanel(p,admin=false){
+ const verified=p?.status==='verified',earlier=p?.status==='earlier';
+ const fact=(k,v)=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>';
+ const evidence=verified||earlier?'<p>'+ (verified?'The current approved revision was verified on the public website.':'A previous approval or revision was verified. The current revision has not been verified for publication.')+'</p><p><a class="button secondary" href="'+esc(p.url)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">'+(verified?'View live article':'View previously verified article URL')+'</a></p><dl class="meta-grid">'+fact('Verified deployment (UTC)',timestamp(p.deployedAt))+fact('Last verified (UTC)',timestamp(p.observedAt))+'</dl><p class="muted">Point-in-time observation, not a live availability check or first publication date.</p>':'<p class="muted">No matching verified inline deployment receipt. This does not establish that the article is unpublished.</p>';
+ const technical=admin&&(verified||earlier)?'<details class="technical"><summary>Deployment evidence</summary><dl class="meta-grid">'+fact('Receipt SHA-256',p.receiptHash)+fact('Original publication commit',p.mergeCommit)+fact('Observed deployment commit',p.deploymentCommit)+fact('Recorded (UTC)',timestamp(p.recordedAt))+'</dl></details>':'';
+ return '<section class="publication-delivery"><h2>Public delivery</h2>'+publicationBadge(p)+evidence+technical+'</section>';
+}
+export function documentRows(rows,publications=new Map()){
+ return '<div class="doc-list"><div class="doc-row doc-head" aria-hidden="true"><span>Title</span><span>Type</span><span>Editorial / public delivery</span><span>Updated (UTC)</span></div>'+ (rows.map(d=>'<div class="doc-row"><div class="doc-title">'+link('/studio/doc/'+d.id,d.title||d.id)+'</div><span>'+esc(kindNames[d.kind]??d.kind)+'</span><span class="publication-status-stack">'+state(d.status)+publicationBadge(publications.get(d.id))+'</span><span class="doc-date">'+esc(date(d.updated_at))+'</span></div>').join('')||'<p class="empty">No matching publications.</p>')+'</div>';
 }
 export function documentTabs(id,selected,allowed){
  const names={overview:'Overview',edit:'Edit content',review:'Legal review',release:'Release preparation',history:'History',settings:'Settings'};

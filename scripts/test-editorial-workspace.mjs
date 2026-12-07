@@ -15,7 +15,7 @@ test('draft source guard',async()=>{
 });
 test('private workflow: assignments, immutable revisions, stale writes, review, reopening and audit',async()=>{
  const sql=new DatabaseSync(':memory:');
- for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0015_staff_profile_details.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0015_staff_profile_details.sql','0021_inline_deployment_receipts.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
  const actors={};for(const role of ['owner','admin','author','reviewer']){actors[role]={id:role,role,status:'active',kind:'staff'};sql.prepare("INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,?,?,?,?,?)").run(role,'issuer',role,role,'active',1)}
  const call=(p,actor,body,origin=site)=>editorialRoute(new Request(site+p,body?{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)}:{}),DB,actor,1700000000);
@@ -171,7 +171,7 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
 test('featured media is revision-bound, private to assigned staff, reviewed and blocked from release',async()=>{
  const sql=new DatabaseSync(':memory:');
  try{
- for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql','0020_staff_media_metadata.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql','0020_staff_media_metadata.sql','0021_inline_deployment_receipts.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
  const actors={};for(const [id,role] of [['owner','owner'],['author','author'],['reviewer','reviewer'],['other','reviewer']]){actors[id]={id,role,status:'active',kind:'staff'};sql.prepare('INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,?,?,?,?,?)').run(id,'issuer',id,role,'active',1)}
  const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aW4sAAAAASUVORK5CYII=','base64');
@@ -267,7 +267,24 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  await assert.rejects(validateInlinePreparation(inlineBytes,{...inlineRow,requester_status:'disabled'},[inlineAsset]),/no longer authorised/);
  await assert.rejects(validateInlinePreparation(inlineBytes,inlineRow,[{...inlineAsset,credit:'Changed'}]),/per-placement/);
  assert.equal(await (await call(p+'/contract?release='+inlineManifest.releaseId,actors.owner)).text(),inlineBytes.toString());
+ // Simulate a staff ledger entry only in this isolated SQLite fixture.
+ const receiptTime=1700000000;
+ const receipt={schema:'rr.inline-media-deployment-receipt.v2',state:'observed-deployed',releaseId:inlineManifest.releaseId,preparationSha256:inlineRow.contract_sha256,packageSha256:'a'.repeat(64),revisionSha256:inlineManifest.revisionSha256,reviewId:inlineManifest.reviewId,publicPath:inlineManifest.publicPath,prNumber:1,prHead:'b'.repeat(40),mergeCommit:'c'.repeat(40),deploymentCommit:'d'.repeat(40),project:'ruleandratio',deployment:{id:'fixture-deployment',endedOn:new Date((receiptTime-10)*1000).toISOString()},artifacts:[{},{}],images:[{}],proofSha256:'e'.repeat(64),htmlSha256:'f'.repeat(64),observedAt:new Date(receiptTime*1000).toISOString()};
+ const receiptJson=JSON.stringify(receipt),receiptHash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(receiptJson)),receiptDigest=Buffer.from(receiptHash).toString('hex');
+ assert.doesNotMatch(await (await call(p,actors.owner)).text(),/Published · verified/);
+ sql.prepare('INSERT INTO editorial_inline_deployment_receipts(receipt_sha256,release_id,deployment_id,merge_commit,deployment_commit,observed_at,recorded_at,receipt_json) VALUES (?,?,?,?,?,?,?,?)').run(receiptDigest,receipt.releaseId,receipt.deployment.id,receipt.mergeCommit,receipt.deploymentCommit,receiptTime,receiptTime,receiptJson);
+ for(const role of ['owner','author','reviewer']){
+  const html=await (await call(p,actors[role])).text();
+  assert.match(html,/Published · verified/);assert.ok(html.includes('https://ruleandratio.in'+receipt.publicPath));assert.match(html,/Last verified \(UTC\)/);
+  assert.equal(html.includes(receiptDigest),role==='owner');
+ }
+ assert.equal((await call(p,actors.other)).status,404);
+ for(const route of ['/studio','/studio/documents'])assert.match(await (await call(route,actors.owner)).text(),/Published · verified/);
+ assert.equal(doc().status,'approved');
+
  assert.equal((await call(p+'/reopen',actors.owner,{...version(),reason:'Continue featured image regression'})).status,303);
+ const reopenedHtml=await (await call(p,actors.owner)).text();assert.match(reopenedHtml,/Earlier revision verified/);assert.doesNotMatch(reopenedHtml,/Published · verified/);
+ assert.match(await (await call('/studio/documents',actors.owner)).text(),/Earlier revision verified/);
  assert.equal(sql.prepare(releaseRowQuery(inlineManifest.releaseId)).get(),undefined);
  await assert.rejects(validateInlinePreparation(inlineBytes,undefined,[inlineAsset]),/does not match/);
  assert.equal((await call(p+'/edit',actors.owner,fields())).status,303);

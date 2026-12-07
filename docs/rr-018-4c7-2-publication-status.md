@@ -1,0 +1,7 @@
+# RR-018.4C.7.2 — Verified public delivery in Studio
+
+Read-only, receipt-backed presentation for inline public releases. Editorial status, legal approval and existing document mutation rules remain unchanged. A current approved revision matching the registered preparation, review, generation and receipt is shown as **Published · verified**. An earlier observation is explicitly labelled **Earlier revision verified**. Missing/invalid observations are **Not verified**, not proof of non-publication.
+
+Lists and dashboard recent documents use one bounded staff-scoped projection per page. Overview and Release preparation show the public URL, observed deployment date/time and last verification time in UTC. These are historical observations, not continuous availability or the original first-publication date. Owners/admins additionally see technical evidence identifiers. Assigned authors/reviewers see only the status, public URL and timestamps for accessible documents; unassigned staff and members cannot read the receipt projection. No private receipt JSON is sent to clients.
+
+Only the inline v2 staff ledger is connected in this milestone. Legacy text-only receipts, full history, publish orchestration and filtering by public delivery are separate work. Migration 0021 must already be present; no new migration. Staff Worker deployment is needed after CI and merge. Test the actual MSME article in Studio and verify role restrictions and no editorial status change. No D1 writes, member changes or public article modifications.
