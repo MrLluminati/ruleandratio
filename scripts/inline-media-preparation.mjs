@@ -34,7 +34,7 @@ export async function validateInlinePreparation(raw,row,assets,{now=Math.floor(D
  ensure(identity.contentKey===row.reserved_key&&identity.slug===row.reserved_slug&&identity.publicPath===row.reserved_path,'Reserved identity mismatch');
  const rebuilt=inlinePreparationContract({releaseId:m.releaseId,identity,document:d,draft,review:r,evidence:ev,evidenceHash:sha(row.evidence_json),assets,actorId:row.release_actor,now:m.preparedAt});
  ensure(JSON.stringify(rebuilt)===JSON.stringify(m),'Inline preparation binding differs');
- return {manifest:m,identity,assets,draft,review:r,evidence:ev};
+ return {manifest:m,identity,assets,draft,review:r,evidence:ev,approvalSnapshot:{evidenceJson:row.evidence_json,reviewPlanJson:row.review_plan_json}};
 }
 export async function verifyLiveInlineMedia(root,raw){
  const m=parseInlinePreparation(raw),cfg=parseLocalConfig(readFileSync(join(root,'studio/wrangler.staff.jsonc'),'utf8'));
