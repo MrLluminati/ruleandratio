@@ -10,7 +10,7 @@ import {inlineReleaseFiles,inlineBranch,checkInlineCommit,verifyInlinePR,verifyC
 import {verifyCI} from './public-release-handoff.mjs';
 import {canonicalDeployment,projectInfo,verifyLive,privateReceiptPath} from './public-release-provenance.mjs';
 
-import {checkRegistrationCommit,recordVerifiedInlineReceipt} from './inline-deployment-registration.mjs';
+import {checkRegistrationCommit,recordVerifiedInlineReceipt,registrationToken} from './inline-deployment-registration.mjs';
 
 const api='repos/'+repository;
 const gh=(root,route,args=[])=>JSON.parse(run('gh',['api','--hostname','github.com',route,...args],root));
@@ -55,6 +55,7 @@ async function main(){
   mode==='--check-merge'&&/^[1-9][0-9]{0,9}$/.test(arg??'')&&!projectName&&!receiptPath||
   mode==='--verify-deployment'&&/^[1-9][0-9]{0,9}$/.test(arg??'')&&projectName&&receiptPath
  ),'Usage: media:inline-handoff -- <manifest> <package> --open-pr <package SHA-256> --authorize-public-push OR --check-merge <package SHA-256> <PR> OR --verify-deployment <package SHA-256> <PR> <Pages-project> <private-receipt.json> [--historical-ci <previously verified run> <attempt> <Cloudflare check>] [--record]');
+ if(record)registrationToken();
  const root=resolve(git(process.cwd(),['rev-parse','--show-toplevel']));verifyOrigin(root);
  const raw=bytes(resolve(manifestPath)),m=parseInlinePreparation(raw);publicMediaGuard(m);
  const dir=child(privateParent(root,'inline-media-packages'),packagePath,m.releaseId);
@@ -99,7 +100,7 @@ async function main(){
   writeFileSync(target,JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o600});
   console.log('Verified canonical production article, all exact WebP responses and cache headers. Private receipt saved outside repository.');
   if(record){
-   const hash=recordVerifiedInlineReceipt(root,{manifest:m,raw,receipt,pkg:p,approvalSnapshot:checked.approvalSnapshot});
+   const hash=await recordVerifiedInlineReceipt(root,{manifest:m,raw,receipt,pkg:p,approvalSnapshot:checked.approvalSnapshot});
    console.log('Private staff inline deployment receipt recorded:',hash);
    console.log('Historical observation only. No editorial publication status or member catalogue changes performed.');
   }else console.log('Historical observation only. No D1 or member catalogue changes performed.');
