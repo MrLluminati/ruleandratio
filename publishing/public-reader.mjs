@@ -1,9 +1,11 @@
 import MarkdownIt from 'markdown-it';
 import {resolveArticleSeo} from '../src/lib/article-seo.mjs';
-import {readPublishedArticle} from './public-catalogue.mjs';
+import {readPublishedArticle,readActiveMedia} from './public-catalogue.mjs';
+import {mediaPathPattern,replaceInlineTokens,readVerifiedDerivative} from './public-media-contract.mjs';
 
 // A staging-only reader. The generated shell and inventory come from the exact
-// same static build as the Worker assets; no private D1 or R2 binding is used.
+// same static build as the Worker assets; only public-content D1 and the
+// separate derivative bucket may be bound, never staff originals.
 export const readerOrigin='https://public-staging.ruleandratio.in';
 export const HEAD='<!--RR_PUBLIC_READER_HEAD-->',BODY='<!--RR_PUBLIC_READER_BODY-->';
 const sectionInfo={
@@ -25,7 +27,11 @@ export function fillShell(shell,head,body){
  assert(typeof shell==='string'&&shell.split(HEAD).length===2&&shell.split(BODY).length===2,'Invalid reader shell');
  return shell.replace(HEAD,()=>head).replace(BODY,()=>body);
 }
-function markdown(body){
+function figure(p,featured=false){
+ const v=featured?p.featured:p.image;
+ return '<figure class="publication-image '+(featured?'article-featured-image':'article-inline-image')+'"><div class="publication-image-frame"><img src="'+esc(v.src)+'" alt="'+esc(p.alt)+'" width="'+v.width+'" height="'+v.height+'" loading="'+(featured?'eager':'lazy')+'" decoding="async"></div><figcaption>'+(p.caption?'<span class="publication-image-caption">'+esc(p.caption)+'</span>':'')+'<span class="publication-image-credit">Image: '+esc(p.credit)+'</span></figcaption></figure>';
+}
+function markdown(body,placements=[]){
  const tokens=md.parse(body,{}),used=new Set(),toc=[];
  for(let i=0;i<tokens.length;i++){
   const t=tokens[i];if(t.type!=='heading_open')continue;
@@ -36,6 +42,7 @@ function markdown(body){
   used.add(id);t.attrSet('id',id);
   if(t.tag==='h2'||t.tag==='h3')toc.push({id,label,sub:t.tag==='h3'});
  }
+ replaceInlineTokens(tokens,placements,p=>figure(p));
  return {html:md.renderer.render(tokens,md.options,{}),toc};
 }
 const basicHead=(title,description)=>'<title>'+esc(title)+'</title>'+meta('description',description)+meta('robots','noindex, nofollow');
@@ -55,12 +62,16 @@ export function renderArticle(shell,inventory,article){
   assert(typeof name==='string'&&name&&typeof actName==='string'&&actName,'Unresolved statutory reference');
   return '<li><a href="'+esc(path)+'">'+esc(ref.provision?actName+' — '+name:name)+'</a></li>';
  }).join('');
- const content=markdown(p.body),seo=resolveArticleSeo(p.title,p.description,p.seo);
- const head=basicHead(seo.pageTitle,seo.metaDescription)+meta('og:title',seo.socialTitle,true)+meta('og:description',seo.socialDescription,true)+meta('og:type','article',true)+meta('og:site_name','Rule & Ratio',true)+meta('twitter:card','summary')+meta('twitter:title',seo.socialTitle)+meta('twitter:description',seo.socialDescription);
+ const content=markdown(p.body,p.inlineImages??[]),seo=resolveArticleSeo(p.title,p.description,p.seo);
+ let head=basicHead(seo.pageTitle,seo.metaDescription)+meta('og:title',seo.socialTitle,true)+meta('og:description',seo.socialDescription,true)+meta('og:type','article',true)+meta('og:site_name','Rule & Ratio',true)+meta('twitter:card','summary')+meta('twitter:title',seo.socialTitle)+meta('twitter:description',seo.socialDescription);
+ if(p.featuredImage){
+  const v=p.featuredImage.featured,url=readerOrigin+v.src;
+  head=head.replace(meta('twitter:card','summary'),meta('twitter:card',v.width>=300&&v.height>=157?'summary_large_image':'summary'))+meta('og:image',url,true)+meta('og:image:width',v.width,true)+meta('og:image:height',v.height,true)+meta('og:image:alt',p.featuredImage.alt,true)+meta('twitter:image',url)+meta('twitter:image:alt',p.featuredImage.alt);
+ }
  const crumbs='<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href="'+esc(sectionPath)+'">'+esc(label)+'</a><span aria-hidden="true">/</span><span aria-current="page">'+esc(p.title)+'</span></nav>';
  const sources=p.sources.map(s=>'<li><a href="'+esc(s.url)+'">'+esc(s.title)+'</a> <span class="source-kind">'+(s.kind==='primary'?'Primary source':'Secondary source')+'</span>'+(s.pinpoint?' <span class="pinpoint">'+esc(s.pinpoint)+'</span>':'')+'</li>').join('');
  const toc=content.toc.length?'<aside class="article-toc"><nav aria-label="Article contents"><h2>In this article</h2><ol>'+content.toc.map(h=>'<li'+(h.sub?' class="toc-sub"':'')+'><a href="#'+esc(h.id)+'">'+esc(h.label)+'</a></li>').join('')+'<li><a href="#sources">Sources and references</a></li></ol></nav></aside>':'';
- const body=crumbs+'<article class="article-shell"><header class="article-header"><p class="kicker">'+esc(info[1]+' · '+p.jurisdiction)+'</p><h1>'+esc(p.title)+'</h1><p class="intro">'+esc(p.description)+'</p><div class="byline"><span>By <strong>'+esc(p.author)+'</strong></span><span>Reviewed by <strong>'+esc(p.reviewer)+'</strong></span></div><div class="publication-meta"><span>Published '+dated(day(article.publishedAt))+'</span><span>Last reviewed '+dated(p.reviewedAt)+'</span></div>'+(article.updatedAt>article.publishedAt?'<p class="notice">Last updated '+dated(day(article.updatedAt))+'</p>':'')+'<div class="article-topics">'+topicLinks+'</div></header><div class="article-columns"><div class="article-main"><div class="prose article-body">'+content.html+'</div>'+(statuteLinks?'<section class="article-sources"><h2>Statutory references</h2><ul class="reference-list">'+statuteLinks+'</ul></section>':'')+'<section class="article-sources" id="sources" aria-labelledby="source-title"><h2 id="source-title">Sources and references</h2><ol>'+sources+'</ol></section><p class="notice article-disclaimer">This publication provides general legal information, not advice on individual matters. Consult the original legal sources and verify subsequent developments before relying on it.</p></div>'+toc+'</div></article>';
+ const body=crumbs+'<article class="article-shell"><header class="article-header"><p class="kicker">'+esc(info[1]+' · '+p.jurisdiction)+'</p><h1>'+esc(p.title)+'</h1><p class="intro">'+esc(p.description)+'</p><div class="byline"><span>By <strong>'+esc(p.author)+'</strong></span><span>Reviewed by <strong>'+esc(p.reviewer)+'</strong></span></div><div class="publication-meta"><span>Published '+dated(day(article.publishedAt))+'</span><span>Last reviewed '+dated(p.reviewedAt)+'</span></div>'+(article.updatedAt>article.publishedAt?'<p class="notice">Last updated '+dated(day(article.updatedAt))+'</p>':'')+'<div class="article-topics">'+topicLinks+'</div></header>'+(p.featuredImage?figure(p.featuredImage,true):'')+'<div class="article-columns"><div class="article-main"><div class="prose article-body">'+content.html+'</div>'+(statuteLinks?'<section class="article-sources"><h2>Statutory references</h2><ul class="reference-list">'+statuteLinks+'</ul></section>':'')+'<section class="article-sources" id="sources" aria-labelledby="source-title"><h2 id="source-title">Sources and references</h2><ol>'+sources+'</ol></section><p class="notice article-disclaimer">This publication provides general legal information, not advice on individual matters. Consult the original legal sources and verify subsequent developments before relying on it.</p></div>'+toc+'</div></article>';
  return fillShell(shell,head,body);
 }
 function response(request,html,status,extra={}){
@@ -84,6 +95,21 @@ export function createPublicReader({shell,inventory}){
   if(env.READER_MODE!=='staging'||env.READER_ORIGIN!==readerOrigin||url.origin!==readerOrigin)return errorPage(request,421,'Reader unavailable','This reader is restricted to its staging origin.');
   if(!['GET','HEAD'].includes(request.method))return errorPage(request,405,'Method not allowed','Only public reading is enabled.',{'Allow':'GET, HEAD'});
   try{
+   if(url.pathname==='/portal-media'||url.pathname.startsWith('/portal-media/')){
+    const m=mediaPathPattern.exec(url.pathname);
+    if(!m)return missing(request);
+    const active=await readActiveMedia(env.PUBLIC_CONTENT,m[1],m[2]);
+    if(!active||paths.has(active.article.path)||slugs.has(active.article.payload.slug))return missing(request);
+    const now=Math.floor(Date.now()/1000);
+    if(active.article.publishedAt>now||active.article.updatedAt>now)return unavailable(request);
+    const bytes=await readVerifiedDerivative(env.PUBLIC_MEDIA,active.descriptor);
+    // Verify again after object read so a concurrent withdrawal cannot be
+    // treated as an indefinitely cached authorization.
+    const current=await readActiveMedia(env.PUBLIC_CONTENT,m[1],m[2]);
+    if(!current||paths.has(current.article.path)||slugs.has(current.article.payload.slug))return missing(request);
+    if(current.article.publishedAt>now||current.article.updatedAt>now||['bytes','width','height','mime','src'].some(k=>current.descriptor[k]!==active.descriptor[k]))return unavailable(request);
+    return new Response(request.method==='HEAD'?null:bytes,{headers:{'Content-Type':'image/webp','Content-Length':String(bytes.length),'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'}});
+   }
    const m=url.pathname.match(candidate);
    if(!m||m[2].length>80)return await staticResponse(request,env);
    const canonical='/'+m[1]+'/'+m[2]+'/';
