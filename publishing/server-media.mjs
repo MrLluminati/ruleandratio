@@ -2,42 +2,17 @@
 // The future publisher must supply trusted current-review revalidation and account
 // metrics, and must not bind the derivative bucket to an unrestricted public URL.
 import {inspectImage,MAX_IMAGE_BYTES} from '../studio/media-workspace.mjs';
+import {specs,mediaDigest,inspectSanitizedWebp} from './media-format.mjs';
+export {specs,mediaDigest,inspectSanitizedWebp} from './media-format.mjs';
+const ascii=(b,p,n)=>String.fromCharCode(...b.subarray(p,p+n));
 
 export const MEDIA_PROFILE='rr.cloudflare-webp.v1';
 export const PUBLIC_MEDIA_LIMITS=Object.freeze({bytes:200*1024*1024,attempts:1000,accountStop:9e9});
-export const specs=Object.freeze([
- Object.freeze({name:'featured',edge:1600,quality:82,maxBytes:900*1024}),
- Object.freeze({name:'thumbnail',edge:480,quality:78,maxBytes:180*1024})
-]);
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const hash=/^[a-f0-9]{64}$/;
 const ensure=(ok,message)=>{if(!ok)throw Error(message)};
 const size=n=>Number.isSafeInteger(n)&&n>=0;
 const stream=b=>new Response(b).body;
-export async function mediaDigest(bytes){
- return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
-}
-const ascii=(b,p,n)=>String.fromCharCode(...b.subarray(p,p+n));
-export function inspectSanitizedWebp(b,spec){
- ensure(b instanceof Uint8Array&&b.length>=24&&b.length<=spec.maxBytes,'Invalid derivative size');
- const v=new DataView(b.buffer,b.byteOffset,b.byteLength);
- ensure(ascii(b,0,4)==='RIFF'&&ascii(b,8,4)==='WEBP'&&v.getUint32(4,true)===b.length-8,'Invalid derivative container');
- const seen=new Set();
- let p=12;
- while(p<b.length){
-  ensure(p+8<=b.length,'Truncated derivative');
-  const tag=ascii(b,p,4),len=v.getUint32(p+4,true),end=p+8+len;
-  ensure(['VP8X','ALPH','VP8 ','VP8L'].includes(tag)&&!seen.has(tag)&&end+(len%2)<=b.length,'Unsupported derivative chunk');
-  if(tag==='VP8X')ensure(p===12&&len===10&&(b[p+8]&~16)===0&&b[p+9]===0&&b[p+10]===0&&b[p+11]===0,'Unsupported extended derivative flags');
-  if(tag==='ALPH')ensure(seen.has('VP8X')&&!seen.has('VP8 ')&&!seen.has('VP8L')&&len>0,'Invalid alpha chunk');
-  if(len%2)ensure(b[end]===0,'Invalid derivative padding');
-  seen.add(tag);p=end+len%2;
- }
- ensure(Number(seen.has('VP8 '))+Number(seen.has('VP8L'))===1&&(!seen.has('ALPH')||seen.has('VP8 ')),'Expected a single static WebP image');
- const dims=inspectImage(b);
- ensure(dims.mime==='image/webp'&&dims.width<=spec.edge&&dims.height<=spec.edge,'Derivative dimensions exceed limit');
- return {width:dims.width,height:dims.height};
-}
 // Count worst-case storage and every attempted transformation, even failures and
 // deduplicated output. One atomic row update prevents concurrent oversubscription.
 // No automatic refunds: reconciliation must be an explicit administrative task.
