@@ -1,6 +1,7 @@
 // Public catalogue contract. This module has no staff/member bindings or private queries.
 import MarkdownIt from 'markdown-it';
 import {validArticleSeo} from '../src/lib/article-seo.mjs';
+import {validatePublicMedia,publicMediaDescriptors,privateMarker,publicMarker} from './public-media-contract.mjs';
 
 const sections=Object.freeze({education:'education',research:'research',legislation:'bare-acts',procedure:'procedures',institution:'institutions',news:'news',judgment:'judgments',statute:'bare-acts/acts'});
 const portalKinds=new Set(['education','research','legislation','procedure','institution']);
@@ -24,22 +25,25 @@ export function articlePath(kind,value){
  return '/'+sections[kind]+'/'+value+'/';
 }
 const forbiddenSlug=v=>['editorial-workflow-test','premium-workflow-test','testing-image-upload','image-test-2'].includes(v)||v.startsWith('rr-test-');
-const cleanMarkdown=body=>{
- if(typeof body!=='string'||!body.trim()||encoder.encode(body).length>maxBodyBytes||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(body)||/rr-(?:inline-image|public-inline):/i.test(body))return false;
+const cleanMarkdown=(body,p)=>{
+ if(typeof body!=='string'||!body.trim()||encoder.encode(body).length>maxBodyBytes||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(body)||privateMarker.test(body))return false;
  const inspect=tokens=>tokens.every(t=>!['html_block','html_inline','image'].includes(t.type)&&(!t.children||inspect(t.children)));
- return inspect(md.parse(body,{}));
+ const tokens=md.parse(body,{});
+ if(!inspect(tokens))return false;
+ if(p.schema==='rr.public-article.v2'){validatePublicMedia(p,tokens);return true}
+ return !publicMarker.test(body);
 };
-// v1 foundation accepts text-only approved-public snapshots. Media has its own
-// future versioned contract; raw HTML, image tokens and private markers are rejected.
+// v1 remains text-only; v2 permits only validated public derivative references.
+// Raw HTML, arbitrary Markdown images and private markers remain prohibited.
 export function validatePublicSnapshot(p){
- ensure(own(p,['schema','slug','type','title','description','areas','jurisdiction','author','authorType','reviewer','reviewedAt','sources','body'],['seo','statuteRefs']));
- ensure(p.schema==='rr.public-article.v1'&&portalKinds.has(p.type)&&slug(p.slug)&&!forbiddenSlug(p.slug));
+ ensure(own(p,['schema','slug','type','title','description','areas','jurisdiction','author','authorType','reviewer','reviewedAt','sources','body'],p?.schema==='rr.public-article.v2'?['seo','statuteRefs','featuredImage','inlineImages']:['seo','statuteRefs']));
+ ensure(['rr.public-article.v1','rr.public-article.v2'].includes(p.schema)&&portalKinds.has(p.type)&&slug(p.slug)&&!forbiddenSlug(p.slug));
  ensure(text(p.title,300)&&text(p.description,600)&&text(p.jurisdiction,200)&&text(p.author,200)&&['Person','Organization'].includes(p.authorType)&&text(p.reviewer,200)&&date(p.reviewedAt));
  ensure(Array.isArray(p.areas)&&p.areas.length>=1&&p.areas.length<=40&&p.areas.every(slug)&&new Set(p.areas).size===p.areas.length);
  ensure(Array.isArray(p.sources)&&p.sources.length>=1&&p.sources.length<=100&&p.sources.every(s=>own(s,['title','url','kind'],['pinpoint'])&&text(s.title,500)&&sourceUrl(s.url)&&['primary','secondary'].includes(s.kind)&&(s.kind==='primary'?text(s.pinpoint,1000):s.pinpoint===undefined||text(s.pinpoint,1000)))&&p.sources.some(s=>s.kind==='primary'));
  ensure(validArticleSeo(p.seo));
  if(p.statuteRefs!==undefined)ensure(Array.isArray(p.statuteRefs)&&p.statuteRefs.length<=100&&p.statuteRefs.every(s=>own(s,['act'],['provision'])&&slug(s.act)&&(s.provision===undefined||slug(s.provision))));
- ensure(cleanMarkdown(p.body)&&encoder.encode(JSON.stringify(p)).length<=maxPayloadBytes);
+ ensure(cleanMarkdown(p.body,p)&&encoder.encode(JSON.stringify(p)).length<=maxPayloadBytes);
  return p;
 }
 export async function publicPayloadHash(raw){
@@ -63,3 +67,15 @@ export async function readPublishedArticle(db,path){
  const row=await db.prepare('SELECT p.id AS route_id,r.id AS revision_id,p.slug,p.kind,p.path,p.origin,p.status,p.generation,p.first_published_at,p.updated_at,r.created_at AS revision_created_at,r.payload_json,r.payload_sha256 FROM public_routes p LEFT JOIN public_revisions r ON r.route_id=p.id AND r.id=p.active_revision WHERE p.path=? AND p.origin=? AND p.status=?').bind(path,'portal','published').first();
  return row?validatePublicRow(row):null;
 }
+
+ // The index is an accelerator, not authorization. Revalidate the entire active
+ // payload and match its exact descriptor before returning any object reference.
+ export async function readActiveMedia(db,variant,sha256){
+  if(!['featured','thumbnail'].includes(variant)||typeof sha256!=='string'||!digest.test(sha256))return null;
+  const row=await db.prepare('SELECT p.id AS route_id,r.id AS revision_id,p.slug,p.kind,p.path,p.origin,p.status,p.generation,p.first_published_at,p.updated_at,r.created_at AS revision_created_at,r.payload_json,r.payload_sha256 FROM public_revision_media m JOIN public_routes p ON p.id=m.route_id AND p.active_revision=m.revision_id JOIN public_revisions r ON r.route_id=p.id AND r.id=p.active_revision WHERE m.variant=? AND m.sha256=? AND p.origin=? AND p.status=? ORDER BY p.id LIMIT 1').bind(variant,sha256,'portal','published').first();
+  if(!row)return null;
+  const article=await validatePublicRow(row);
+  const descriptor=publicMediaDescriptors(article.payload).find(d=>d.variant===variant&&d.sha256===sha256);
+  if(!descriptor)throw Error('Public media index integrity check failed');
+  return {article,descriptor};
+ }
