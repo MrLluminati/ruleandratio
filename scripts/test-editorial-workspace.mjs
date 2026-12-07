@@ -267,6 +267,7 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  await assert.rejects(validateInlinePreparation(inlineBytes,{...inlineRow,requester_status:'disabled'},[inlineAsset]),/no longer authorised/);
  await assert.rejects(validateInlinePreparation(inlineBytes,inlineRow,[{...inlineAsset,credit:'Changed'}]),/per-placement/);
  assert.equal(await (await call(p+'/contract?release='+inlineManifest.releaseId,actors.owner)).text(),inlineBytes.toString());
+ const control=await (await call(p+'?view=release',actors.owner)).text();assert.match(control,/Publication control/);assert.match(control,/Current manifest available/);assert.match(control,/Download current private manifest/);assert.ok(control.includes(inlineManifest.releaseId));
  // Simulate a staff ledger entry only in this isolated SQLite fixture.
  const receiptTime=1700000000;
  const receipt={schema:'rr.inline-media-deployment-receipt.v2',state:'observed-deployed',releaseId:inlineManifest.releaseId,preparationSha256:inlineRow.contract_sha256,packageSha256:'a'.repeat(64),revisionSha256:inlineManifest.revisionSha256,reviewId:inlineManifest.reviewId,publicPath:inlineManifest.publicPath,prNumber:1,prHead:'b'.repeat(40),mergeCommit:'c'.repeat(40),deploymentCommit:'d'.repeat(40),project:'ruleandratio',deployment:{id:'fixture-deployment',endedOn:new Date((receiptTime-10)*1000).toISOString()},artifacts:[{},{}],images:[{}],proofSha256:'e'.repeat(64),htmlSha256:'f'.repeat(64),observedAt:new Date(receiptTime*1000).toISOString()};
@@ -280,6 +281,17 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  }
  assert.equal((await call(p,actors.other)).status,404);
  for(const route of ['/studio','/studio/documents'])assert.match(await (await call(route,actors.owner)).text(),/Published · verified/);
+ const publishedControl=await (await call(p+'?view=release',actors.owner)).text();assert.match(publishedControl,/No new release is necessary/);assert.doesNotMatch(publishedControl,/Prepare private inline media manifest/);
+ for(const role of ['owner','author','reviewer']){
+  const verifiedList=await (await call('/studio/documents?delivery=verified',actors[role])).text();
+  assert.match(verifiedList,/1 matching publication/);assert.ok(verifiedList.includes(p));assert.ok(!verifiedList.includes(initialPath));
+  const unverifiedList=await (await call('/studio/documents?delivery=unverified',actors[role])).text();
+  assert.match(unverifiedList,role==='owner'?/1 matching publication/:/0 matching publications/);
+  assert.equal(unverifiedList.includes(initialPath),role==='owner');assert.ok(!unverifiedList.includes(p));
+ }
+ assert.match(await (await call('/studio/documents?delivery=verified',actors.other)).text(),/0 matching publications/);
+ assert.equal((await call('/studio/documents?delivery=invalid',actors.owner)).status,400);
+ assert.match(await (await call('/studio',actors.owner)).text(),/delivery=verified[^>]*><span>Published · verified<\/span><strong>1<\/strong>/);
  assert.equal(doc().status,'approved');
  const historyPath=p+'?view=history';
  const addObservation=async(n,valid=true)=>{
@@ -312,6 +324,9 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  const historyAfterReopen=await (await call(historyPath,actors.owner)).text();assert.match(historyAfterReopen,/Historical approval \/ revision/);assert.doesNotMatch(historyAfterReopen,/Matches current approval/);
  const reopenedHtml=await (await call(p,actors.owner)).text();assert.match(reopenedHtml,/Earlier revision verified/);assert.doesNotMatch(reopenedHtml,/Published · verified/);
  assert.match(await (await call('/studio/documents',actors.owner)).text(),/Earlier revision verified/);
+ assert.match(await (await call('/studio/documents?delivery=earlier',actors.owner)).text(),/1 matching publication/);
+ assert.match(await (await call('/studio/documents?delivery=verified',actors.owner)).text(),/0 matching publications/);
+ assert.match(await (await call(p+'?view=release',actors.owner)).text(),/Updating or replacing an existing public article requires a separate controlled workflow/);
  assert.equal(sql.prepare(releaseRowQuery(inlineManifest.releaseId)).get(),undefined);
  await assert.rejects(validateInlinePreparation(inlineBytes,undefined,[inlineAsset]),/does not match/);
  assert.equal((await call(p+'/edit',actors.owner,fields())).status,303);
