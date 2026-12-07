@@ -1,6 +1,6 @@
 import {parseInlineDraft,hasInlineDraft,blockInlineRelease,validateInlineBinding,uniqueInlineRefs,renderInlineDraft,inlineEvidence} from './inline-draft.mjs';
 import {parseDocument} from 'yaml';
-import {publicationStates} from './publication-status.mjs';
+import {publicationStates,publicationHistory,parseHistoryPage} from './publication-status.mjs';
 import {mediaRoute,verifiedMediaResponse,mediaVisible,uploadForm} from './media-workspace.mjs';
 import {validArticleSeo} from '../src/lib/article-seo.mjs';
 import MarkdownIt from 'markdown-it';
@@ -8,7 +8,7 @@ import {canStaff} from './permissions.mjs';
 import {releaseIdentity,releaseContract,publicCandidate,mediaPreparationIdentity,mediaPreparationContract,inlinePreparationIdentity,inlinePreparationContract} from './release-contract.mjs';
 import {canStructure,structuredFields,structuredSource} from './structured-authoring.mjs';
 import {authoringClient} from './visual-authoring.mjs';
-import {studioLayout as layout,esc,statusNames,kindNames,state,date,shortHash,link,documentRows,documentTabs,publicationBadge,publicationPanel} from './editorial-ui.mjs';
+import {studioLayout as layout,esc,statusNames,kindNames,state,date,shortHash,link,documentRows,documentTabs,publicationBadge,publicationPanel,deploymentHistoryPanel} from './editorial-ui.mjs';
 
 const md=new MarkdownIt({html:false,linkify:false}).disable('image');
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -343,6 +343,7 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    const allowed=['overview',...(editable?['edit']:[]),...(reviewable?['review']:[]),...(boss(actor)?['release']:[]),'history',...(boss(actor)?['settings']:[])];
    const view=url.searchParams.get('view')??'overview';
    if(!allowed.includes(view))problem('Publication section unavailable',404);
+   const deployments=view==='history'?await publicationHistory(db,actor,id,now,parseHistoryPage(url.searchParams.get('deploymentPage'))):null;
    const structured=canStructure(d.kind,draft),editMode=url.searchParams.get('mode')??(structured?'structured':'source');
    if(view==='edit'&&(!['structured','source'].includes(editMode)||editMode==='structured'&&!structured))problem('Authoring mode unavailable',404);
    const editLink=structured?'<p>'+link(path(id)+'?view=edit&mode='+(editMode==='structured'?'source':'structured'),editMode==='structured'?'Advanced source editor':'Structured article editor')+'</p>':'<p class="muted">This document requires specialised source metadata. Use the advanced source editor.</p>';
@@ -380,7 +381,7 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    const metadata='<section><h2>Publication details</h2><dl class="meta-grid"><div><dt>Document kind</dt><dd>'+esc(kindNames[d.kind]??d.kind)+'</dd></div><div><dt>Slug</dt><dd>'+esc(draft.data.slug)+'</dd></div><div><dt>Author</dt><dd>'+esc(draft.data.author??'Not specified')+'</dd></div><div><dt>Jurisdiction</dt><dd>'+esc(draft.data.jurisdiction??'Not specified')+'</dd></div><div><dt>Updated (UTC)</dt><dd>'+esc(date(d.updated_at))+'</dd></div>'+(boss(actor)?'<div><dt>Reserved target</dt><dd>'+esc(reserved?.target??'Not reserved')+'</dd></div>':'')+'</dl>'+shortHash(d.current_revision_hash)+'</section>';
    const actions='<div class="actions">'+(editable?link(path(id)+'?view=edit','Edit content','button'):'')+(reviewable?link(path(id)+'?view=review','Review revision','button'):'')+(boss(actor)&&d.status==='approved'?link(path(id)+'?view=release','Prepare release','button')+link(path(id)+'?view=settings','Reopen draft','button secondary'):'')+'</div>';
    const deliveryPanel=publicationPanel(publication,boss(actor));
-   const content={overview:actions+'<div class="grid"><div>'+proof+'</div><div>'+deliveryPanel+metadata+authorities+'</div></div>',edit:editMode==='structured'?editor:'<div class="grid"><div>'+editor+'</div><div>'+metadata+authorities+'</div></div>',review:'<div class="grid"><div>'+proof+reviewer+'</div><div>'+metadata+authorities+'</div></div>',release:'<div class="grid"><div>'+deliveryPanel+releasePanel+releaseHistory+'</div><div>'+metadata+'<section><h2>Publication safeguards</h2><p>Preparation creates a private contract, not a live publication. Explicit distribution scope and verification are required before transfer.</p></section></div></div>',history:'<div class="grid"><div>'+history+releaseHistory+'</div><div>'+revisionList+'</div></div>',settings:'<div class="grid"><div>'+settingsPanel+'</div><div>'+metadata+'</div></div>'};
+   const content={overview:actions+'<div class="grid"><div>'+proof+'</div><div>'+deliveryPanel+metadata+authorities+'</div></div>',edit:editMode==='structured'?editor:'<div class="grid"><div>'+editor+'</div><div>'+metadata+authorities+'</div></div>',review:'<div class="grid"><div>'+proof+reviewer+'</div><div>'+metadata+authorities+'</div></div>',release:'<div class="grid"><div>'+deliveryPanel+releasePanel+releaseHistory+'</div><div>'+metadata+'<section><h2>Publication safeguards</h2><p>Preparation creates a private contract, not a live publication. Explicit distribution scope and verification are required before transfer.</p></section></div></div>',history:(deployments?deploymentHistoryPanel(deployments,{id,admin:boss(actor),document:d,latest:publication}):'')+'<div class="grid"><div>'+history+releaseHistory+'</div><div>'+revisionList+'</div></div>',settings:'<div class="grid"><div>'+settingsPanel+'</div><div>'+metadata+'</div></div>'};
    return layout(d.title,'<div class="doc-meta">'+state(d.status)+publicationBadge(publication)+'<span class="muted">'+esc(kindNames[d.kind]??d.kind)+'</span>'+link('/studio/documents','All publications')+'</div>'+documentTabs(id,view,allowed)+'<div class="warning">Private workspace — approval and release preparation do not deploy content.</div>'+content[view],200,{actor,active:'documents',breadcrumb:'Publications / '+(d.title||d.id),client:view==='edit'&&editMode==='structured'?authoringClient:null,mediaImages:!!asset||!!imagePanel||inlineAssets.length>0,editorMediaUpload:!!mediaBucket&&view==='edit'&&editable&&editMode==='structured'});
 
   }
