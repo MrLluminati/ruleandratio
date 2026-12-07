@@ -63,3 +63,45 @@ export async function publicationHistory(db,actor,id,now,page=1){
  for(const row of rows.slice(0,historyPageSize))items.push(await projectPublication(row,now));
  return {items,page,hasOlder:page<9999&&rows.length>historyPageSize};
 }
+
+// Exact delivery classification is computed by the same hash-validated projection
+// used by individual documents. Bound the staging scan, rather than reporting
+// an approximate count or filtering only the already-paginated rows.
+export const deliveryScanLimit=120;
+export async function classifyCollection(db,actor,rows,now){
+ if(rows.length>deliveryScanLimit)return null;
+ const states=new Map();
+ for(let i=0;i<rows.length;i+=30){
+  const batch=rows.slice(i,i+30),found=await publicationStates(db,actor,batch.map(r=>r.id),now);
+  for(const row of batch){
+   const p=found.get(row.id);
+   const consistent=p&&p.revision===row.current_revision_hash&&p.generation===row.generation&&p.editorialStatus===row.status&&p.reviewId===row.current_review_id;
+   states.set(row.id,consistent?p:{status:'unverified'});
+  }
+ }
+ return states;
+}
+// A saved preparation is not an authorization to transfer. Only return the
+// exact current inline contract, with integrity and current staff binding.
+export async function currentInlinePreparation(db,actor,doc,now){
+ if(!['owner','admin'].includes(actor.role)||doc.status!=='approved'||!doc.current_review_id)return null;
+ const row=await db.prepare(`SELECT c.id,c.contract_json,c.contract_sha256,c.created_at,i.slug,i.target,i.public_path,i.content_key,r.evidence_json,r.review_plan_hash,r.created_at AS reviewed_at
+ FROM editorial_release_contracts c JOIN editorial_release_identities i ON i.document_id=c.document_id
+ JOIN editorial_documents d ON d.id=c.document_id
+ JOIN editorial_reviews r ON r.id=d.current_review_id AND r.document_id=d.id
+ JOIN staff_accounts reviewer ON reviewer.id=r.reviewer_id
+ JOIN staff_accounts requester ON requester.id=c.requested_by
+ WHERE d.id=? AND d.status='approved' AND d.current_revision_hash=? AND d.current_review_id=? AND d.generation=? AND d.review_plan_hash=?
+ AND c.revision_hash=d.current_revision_hash AND c.review_id=d.current_review_id AND c.generation=d.generation
+ AND r.decision='approved' AND r.revision_hash=d.current_revision_hash AND r.review_plan_hash=d.review_plan_hash
+ AND reviewer.status='active' AND reviewer.role IN ('owner','admin','reviewer') AND requester.status='active' AND requester.role IN ('owner','admin')
+ AND i.target='public' AND json_extract(c.contract_json,'$.schema')='rr.inline-media-preparation.v1'
+ AND EXISTS(SELECT 1 FROM staff_accounts a WHERE a.id=? AND a.role=? AND a.status='active')
+ ORDER BY c.created_at DESC,c.id DESC LIMIT 1`).bind(doc.id,doc.current_revision_hash,doc.current_review_id,doc.generation,doc.review_plan_hash,actor.id,actor.role).first();
+ if(!row)return null;
+ try{
+  const c=JSON.parse(row.contract_json);
+  if(!digest(row.contract_sha256)||await sha(row.contract_json)!==row.contract_sha256||c.releaseId!==row.id||c.documentId!==doc.id||c.state!=='private-preparation-only'||c.target!=='public'||c.slug!==row.slug||c.contentKey!==row.content_key||c.publicPath!==row.public_path||!validPath(c.publicPath)||c.revisionSha256!==doc.current_revision_hash||c.reviewId!==doc.current_review_id||c.generation!==doc.generation||c.reviewPlanSha256!==doc.review_plan_hash||c.reviewedAt!==row.reviewed_at||c.preparedAt!==row.created_at||c.preparedAt>now||await sha(row.evidence_json)!==c.reviewEvidenceSha256||JSON.parse(row.evidence_json).releaseScope!=='public-release')return null;
+  return {id:row.id,preparedAt:row.created_at};
+ }catch{return null}
+}
