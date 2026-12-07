@@ -1,0 +1,15 @@
+# RR-018.4C.7.4c — Staged dynamic public article reader
+
+## Scope
+Existing Cloudflare Pages/Astro production stays unchanged. This stage adds a separate staging-only Cloudflare Worker with a public D1 binding and the existing Astro static build as its asset binding. It is not yet deployed. No staff/member DB, R2, publication mutation or production route is configured. The future staging origin is proposed as https://public-staging.ruleandratio.in; it is not claimed to exist. Deployment configuration remains a local example with a deliberately unconfigured database ID and no public/custom routes.
+
+## Read behavior
+The build-time reader context is generated from the real Astro 404 layout and static output. It reuses the masthead, navigation, footer, global CSS and trusted build-time scripts. It removes old page metadata and injects escaped SEO fields and server-rendered article HTML at exactly two slots. It records all built HTML paths and source article/statute slugs (including drafts and filenames). This context is part of the Worker module, not a public asset. The existing static routes have precedence; other source-reserved slugs cannot be taken over. Public reader queries only the active, hash-validated, public-only D1 snapshot. Only the supported five article sections use dynamic reading. Unknown statutory references or subject hubs fail closed.
+
+GET and HEAD only; staging origin and mode must match. All staging responses carry noindex and dynamic responses are no-store. New article pages use the existing article class names, byline, review/publication dates, topics, sources, statutory links and heading navigation. No inline HTML/image tokens or unsafe markdown links. Missing/reserved/withdrawn articles return 404 without falling back to old article assets. Corrupt or unavailable snapshots return a generic 503, never a stale revision or private diagnostic. Trailing-slash redirect only for an existing validated dynamic article.
+
+## Build and validation
+Run the ordinary non-indexing Astro build, then node scripts/build-public-reader.mjs. The script refuses indexing-enabled assets and Pages execution. The output is gitignored and outside dist. The example config in publishing/wrangler.reader.example.jsonc is not a deployment command; provision a dedicated staging DB and configure the staging hostname separately after review. CI builds the real shell, tests legacy route protection and local SQLite fixtures, and bundles with a dry-run-only Wrangler config whose database ID is a dummy. No cloud credentials are used.
+
+## Limitations / subsequent work
+Text-only snapshot v1; no portal publication enabled. Media requires a separate public media contract. The reader has no related-article catalogue, search integration, dynamic listings, RSS, sitemap or production structured data yet. Production origin and indexing, legacy inventory synchronization/reservations, static-to-dynamic migration, cache strategy and deployment cutover are separate explicit acceptance steps. Do not deploy the example configuration or route production traffic to it. No terminal publishing workflow is introduced.

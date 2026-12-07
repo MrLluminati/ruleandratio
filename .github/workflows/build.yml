@@ -24,6 +24,9 @@ jobs:
       - run: npm run test:editorial
       - run: npm run editorial:queue
       - run: npm run build
+      - run: node scripts/build-public-reader.mjs
+      - run: node scripts/test-public-reader-build.mjs
+      - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-editorial/public-reader-bundle" --config scripts/fixtures/wrangler.public-reader.jsonc
       - run: test -f dist/index.html && test -f dist/judgments/index.html && test -f dist/404.html
       - run: npx playwright install --with-deps chromium
       - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-browser-bundle" --config scripts/fixtures/wrangler.browser.jsonc
@@ -44,3 +47,5 @@ jobs:
       - run: npm run test:studio
       - run: npm run test:editorial
       - run: npm run build
+      - run: node scripts/build-public-reader.mjs
+      - run: node scripts/test-public-reader-build.mjs

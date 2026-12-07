@@ -1,0 +1,26 @@
+{
+  "name": "rr-public-reader-staging",
+  "main": "reader-worker.mjs",
+  "compatibility_date": "2026-11-27",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../dist",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "404-page",
+    "html_handling": "force-trailing-slash"
+  },
+  "vars": {
+    "READER_MODE": "staging",
+    "READER_ORIGIN": "https://public-staging.ruleandratio.in"
+  },
+  "d1_databases": [
+    {
+      "binding": "PUBLIC_CONTENT",
+      "database_name": "rr-public-content-staging",
+      "database_id": "REPLACE",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
