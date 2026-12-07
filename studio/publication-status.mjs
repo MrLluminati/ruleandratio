@@ -4,7 +4,7 @@ const digest=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const oid=s=>typeof s==='string'&&/^[a-f0-9]{40}$/.test(s);
 const sha=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 const origin='https://ruleandratio.in';
-const validPath=p=>typeof p==='string'&&/^\/(?:education|opinions|analysis|judgments|news|bare-acts\/acts)\/[a-z0-9]+(?:-[a-z0-9]+)*\/$/.test(p);
+const validPath=p=>typeof p==='string'&&/^\/(?:education|research|procedures|institutions|judgments|news|bare-acts)\/[a-z0-9]+(?:-[a-z0-9]+)*\/$/.test(p);
 const seconds=v=>typeof v==='string'?Math.floor(Date.parse(v)/1000):NaN;
 const time=v=>Number.isSafeInteger(v)&&v>0&&v<=253402300799;
 export async function projectPublication(row,now){
@@ -20,7 +20,7 @@ export async function projectPublication(row,now){
    r.project!=='ruleandratio'||r.deployment?.id!==row.deployment_id||!time(observed)||observed!==row.observed_at||!time(row.recorded_at)||row.recorded_at<observed||row.recorded_at>now||
    !time(deployed)||deployed>observed||!Array.isArray(r.artifacts)||r.artifacts.length<2||!Array.isArray(r.images)||r.images.length!==r.artifacts.length-1)return {status:'unverified'};
   const current=row.doc_status==='approved'&&row.current_revision_hash===row.release_revision&&row.current_review_id===row.release_review&&row.doc_generation===row.release_generation&&row.review_decision==='approved'&&row.review_revision===row.release_revision&&row.current_plan===c.reviewPlanSha256&&row.review_plan===c.reviewPlanSha256&&typeof row.evidence_json==='string'&&await sha(row.evidence_json)===c.reviewEvidenceSha256&&JSON.parse(row.evidence_json).releaseScope==='public-release';
-  return {status:current?'verified':'earlier',url:origin+path,observedAt:observed,deployedAt:deployed,recordedAt:row.recorded_at,receiptHash:row.receipt_sha256,mergeCommit:row.merge_commit,deploymentCommit:row.deployment_commit};
+  return {status:current?'verified':'earlier',revision:row.current_revision_hash,generation:row.doc_generation,editorialStatus:row.doc_status,reviewId:row.current_review_id,url:origin+path,observedAt:observed,deployedAt:deployed,recordedAt:row.recorded_at,receiptHash:row.receipt_sha256,mergeCommit:row.merge_commit,deploymentCommit:row.deployment_commit};
  }catch{return {status:'unverified'}}
 }
 // One bounded query for the current page. The SQL repeats the server-loaded
