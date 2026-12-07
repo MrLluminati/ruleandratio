@@ -120,3 +120,29 @@ test('inline receipt SQL uses current exact approval and append-only separate st
   assert.equal(db.prepare('SELECT status FROM editorial_documents').get().status,'approved');
  }finally{db.close()}
 });
+
+test('registration accepts an exact descendant on main but not changed artifacts or an unrelated branch',()=>{
+ const root=mkdtempSync(join(tmpdir(),'rr-inline-registration-'));
+ try{
+  git(root,['init','-q']);git(root,['config','user.name','Synthetic Test']);git(root,['config','user.email','test@example.invalid']);
+  const empty=git(root,['write-tree']),initial=git(root,['commit-tree',empty,'-m','Initial']);
+  git(root,['update-ref','HEAD',initial]);
+  for(let i=0;i<files.length;i++){
+   const f=files[i];mkdirSync(join(root,f.destination.split('/').slice(0,-1).join('/')),{recursive:true});
+   writeFileSync(join(root,f.destination),packageFiles[i].data);
+   const blob=git(root,['hash-object','-w','--no-filters','--',f.destination]);
+   git(root,['update-index','--add','--cacheinfo','100644,'+blob+','+f.destination]);
+  }
+  const approvedTree=git(root,['write-tree']),merge=git(root,['commit-tree',approvedTree,'-p',initial,'-m','Merged release']);
+  const later=git(root,['commit-tree',approvedTree,'-p',merge,'-m','Later deployment']);
+  const unrelated=git(root,['commit-tree',approvedTree,'-p',initial,'-m','Unrelated']);
+  const changed=git(root,['commit-tree',empty,'-p',later,'-m','Removed artifacts']);
+  git(root,['update-ref','refs/remotes/origin/main',later]);
+  checkRegistrationCommit(root,merge,merge,files);
+  checkRegistrationCommit(root,merge,later,files);
+  assert.throws(()=>checkRegistrationCommit(root,merge,unrelated,files));
+  assert.throws(()=>checkRegistrationCommit(root,merge,changed,files));
+  git(root,['update-ref','refs/remotes/origin/main',changed]);
+  assert.throws(()=>checkRegistrationCommit(root,merge,changed,files),/exact reviewed release blobs/);
+ }finally{rmSync(root,{recursive:true,force:true})}
+});
