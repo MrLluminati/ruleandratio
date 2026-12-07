@@ -162,7 +162,7 @@ const css=`
 .account-permissions>div{border-bottom:1px solid #e2e8ee;padding:8px 0}
 .account-permissions strong{display:block;font-size:13px}
 .account-permissions small{display:block}
-.publication-status-stack{display:flex;flex-direction:column;align-items:flex-start;gap:4px}.publication-delivery dd{overflow-wrap:anywhere}.account-directory .status.active{background:#e5f2eb;color:#236044}
+.deployment-timeline{list-style:none;padding:0;margin:16px 0}.deployment-event{border-left:2px solid #dce3e9;padding:12px 16px;margin:0 0 12px;overflow-wrap:anywhere}.deployment-event .heading-row{flex-wrap:wrap;gap:8px}.deployment-event .meta-grid{margin:12px 0}.deployment-event dd{overflow-wrap:anywhere}.publication-status-stack{display:flex;flex-direction:column;align-items:flex-start;gap:4px}.publication-delivery dd{overflow-wrap:anywhere}.account-directory .status.active{background:#e5f2eb;color:#236044}
 .account-directory .status.disabled{background:#f0e9e7;color:#754f48}
 @media(max-width:690px){.sidebar-group>summary{min-height:35px;padding:7px 9px;font-size:12px}.sidebar-children{margin-left:7px}.account-summary{grid-template-columns:1fr}.account-permissions{grid-template-columns:1fr}}
 
@@ -248,6 +248,20 @@ export function publicationPanel(p,admin=false){
  const evidence=verified||earlier?'<p>'+ (verified?'The current approved revision was verified on the public website.':'A previous approval or revision was verified. The current revision has not been verified for publication.')+'</p><p><a class="button secondary" href="'+esc(p.url)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">'+(verified?'View live article':'View previously verified article URL')+'</a></p><dl class="meta-grid">'+fact('Verified deployment (UTC)',timestamp(p.deployedAt))+fact('Last verified (UTC)',timestamp(p.observedAt))+'</dl><p class="muted">Point-in-time observation, not a live availability check or first publication date.</p>':'<p class="muted">No matching verified inline deployment receipt. This does not establish that the article is unpublished.</p>';
  const technical=admin&&(verified||earlier)?'<details class="technical"><summary>Deployment evidence</summary><dl class="meta-grid">'+fact('Receipt SHA-256',p.receiptHash)+fact('Original publication commit',p.mergeCommit)+fact('Observed deployment commit',p.deploymentCommit)+fact('Recorded (UTC)',timestamp(p.recordedAt))+'</dl></details>':'';
  return '<section class="publication-delivery"><h2>Public delivery</h2>'+publicationBadge(p)+evidence+technical+'</section>';
+}
+export function deploymentHistoryPanel(page,{id,admin,document,latest}){
+ const fact=(k,v)=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>';
+ const url='/studio/doc/'+encodeURIComponent(id)+'?view=history';
+ const entries=page.items.map(p=>{
+  if(p.status==='unverified')return '<li class="deployment-event"><p class="warning">Recorded observation could not be validated. No public link or technical evidence is displayed.</p></li>';
+  const sameSnapshot=p.revision===document.current_revision_hash&&p.generation===document.generation&&p.editorialStatus===document.status&&p.reviewId===document.current_review_id;
+  const current=sameSnapshot&&p.status==='verified';
+  const newest=sameSnapshot&&latest?.receiptHash===p.receiptHash;
+  const detail=admin?'<details class="technical"><summary>Deployment evidence</summary><dl class="meta-grid">'+fact('Release ID',p.releaseId)+fact('Deployment ID',p.deploymentId)+fact('Verified revision SHA-256',p.releaseRevision)+fact('Review ID',p.releaseReview)+fact('Release generation',p.releaseGeneration)+fact('Receipt SHA-256',p.receiptHash)+fact('Original publication commit',p.mergeCommit)+fact('Observed deployment commit',p.deploymentCommit)+fact('Recorded',timestamp(p.recordedAt))+'</dl></details>':'';
+  return '<li class="deployment-event"><div class="heading-row"><strong>Production deployment verified</strong><span class="status '+(current?'approved':'')+'">'+(current?'Matches current approval':sameSnapshot?'Historical approval / revision':'Current binding not confirmed')+'</span></div>'+(newest?'<small class="muted">Latest recorded observation</small>':'')+'<dl class="meta-grid">'+fact('Verified deployment',timestamp(p.deployedAt))+fact('Observed at',timestamp(p.observedAt))+'</dl><p><a href="'+esc(p.url)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Previously verified public URL</a> <small class="muted">(current destination, not an archived copy)</small></p>'+detail+'</li>';
+ }).join('');
+ const nav='<div class="actions"><small>Deployment history page '+esc(page.page)+'</small>'+(page.page>1?link(url+'&deploymentPage='+(page.page-1),'Newer observations','button secondary'):'')+(page.hasOlder?link(url+'&deploymentPage='+(page.page+1),'Older observations','button secondary'):'')+'</div>';
+ return '<section class="deployment-history"><h2>Publication and deployment history</h2><p class="muted">Verified inline public releases only. Newest observation first. Each entry records an observation, not necessarily a new publication or current availability.</p>'+(entries?'<ol class="deployment-timeline">'+entries+'</ol>':'<p>No recorded observations'+(page.page>1?' on this page':'')+'.</p>')+nav+'</section>';
 }
 export function documentRows(rows,publications=new Map()){
  return '<div class="doc-list"><div class="doc-row doc-head" aria-hidden="true"><span>Title</span><span>Type</span><span>Editorial / public delivery</span><span>Updated (UTC)</span></div>'+ (rows.map(d=>'<div class="doc-row"><div class="doc-title">'+link('/studio/doc/'+d.id,d.title||d.id)+'</div><span>'+esc(kindNames[d.kind]??d.kind)+'</span><span class="publication-status-stack">'+state(d.status)+publicationBadge(publications.get(d.id))+'</span><span class="doc-date">'+esc(date(d.updated_at))+'</span></div>').join('')||'<p class="empty">No matching publications.</p>')+'</div>';
