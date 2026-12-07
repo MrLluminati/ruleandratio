@@ -103,30 +103,38 @@ export async function regenerateInlinePackage(root,raw){
  return makeInlinePackage(raw,checked,generated);
 }
 
+// Shared private package preparation for the standalone and guided CLIs.
+export async function preparePrivateInlinePackage(root,raw){
+ verifyOrigin(root);
+ const m=parseInlinePreparation(raw),parent=privateParent(root,'inline-media-packages');
+ const p=await regenerateInlinePackage(root,raw);
+ const output=mkdtempSync(join(parent,m.releaseId+'-'));
+ try{
+  for(const f of p.files)writeFileSync(join(output,f.name),f.data,{flag:'wx',mode:0o600});
+  writeFileSync(join(output,'package.json'),p.receiptBytes,{flag:'wx',mode:0o600});
+  await verifyLiveInlineMedia(root,raw);verifyPackage(output,p);
+  return {directory:output,packageSha256:p.packageSha256,artifacts:p.receipt.artifacts};
+ }catch(e){rmSync(output,{recursive:true,force:true});throw e}
+}
+
 async function main(){
  const [manifestPath,mode,input,confirmation,...extra]=process.argv.slice(2);
  ensure(manifestPath&&!extra.length&&(mode==='--prepare-private'&&input===undefined&&confirmation===undefined||mode==='--confirm-private'&&input&&hash.test(confirmation??'')),'Usage: npm run media:inline-package -- <manifest.json> --prepare-private OR <manifest.json> --confirm-private <package directory> <package SHA-256>');
  const root=resolve(git(process.cwd(),['rev-parse','--show-toplevel']));verifyOrigin(root);
  const raw=bytes(resolve(manifestPath)),m=parseInlinePreparation(raw);
- const parent=privateParent(root,'inline-media-packages');
- const existing=mode==='--confirm-private'?child(parent,input,m.releaseId):null;
  console.log('Revalidating current approval and regenerating private image derivatives...');
- const p=await regenerateInlinePackage(root,raw);
- if(existing){
+ if(mode==='--confirm-private'){
+  const existing=child(privateParent(root,'inline-media-packages'),input,m.releaseId);
+  const p=await regenerateInlinePackage(root,raw);
   verifyPackage(existing,p);
   ensure(p.packageSha256===confirmation,'Confirmation hash differs from exact verified package');
   await verifyLiveInlineMedia(root,raw);verifyPackage(existing,p);
   console.log('Exact private inline package confirmation:',p.packageSha256);
  }else{
-  const output=mkdtempSync(join(parent,m.releaseId+'-'));
-  try{
-   for(const f of p.files)writeFileSync(join(output,f.name),f.data,{flag:'wx',mode:0o600});
-   writeFileSync(join(output,'package.json'),p.receiptBytes,{flag:'wx',mode:0o600});
-   await verifyLiveInlineMedia(root,raw);verifyPackage(output,p);
-   console.log('Verified private inline package:',output);
-   for(const f of p.receipt.artifacts)console.log(f.name+' · '+f.bytes+' bytes · SHA-256 '+f.sha256);
-   console.log('Package SHA-256:',p.packageSha256);
-  }catch(e){rmSync(output,{recursive:true,force:true});throw e}
+  const prepared=await preparePrivateInlinePackage(root,raw);
+  console.log('Verified private inline package:',prepared.directory);
+  for(const f of prepared.artifacts)console.log(f.name+' · '+f.bytes+' bytes · SHA-256 '+f.sha256);
+  console.log('Package SHA-256:',prepared.packageSha256);
  }
  console.log('Local preparation only. No public transfer, Git write, R2 write or publication authorized.');
 }
