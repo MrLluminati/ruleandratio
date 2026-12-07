@@ -281,8 +281,35 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  assert.equal((await call(p,actors.other)).status,404);
  for(const route of ['/studio','/studio/documents'])assert.match(await (await call(route,actors.owner)).text(),/Published · verified/);
  assert.equal(doc().status,'approved');
+ const historyPath=p+'?view=history';
+ const addObservation=async(n,valid=true)=>{
+  const time=receiptTime-n,updated={...receipt,deployment:{...receipt.deployment,id:'fixture-deployment-'+n,endedOn:new Date((time-10)*1000).toISOString()},observedAt:new Date(time*1000).toISOString()};
+  const json=JSON.stringify(updated),hash=valid?Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(json))).toString('hex'):'9'.repeat(64);
+  sql.prepare('INSERT INTO editorial_inline_deployment_receipts(receipt_sha256,release_id,deployment_id,merge_commit,deployment_commit,observed_at,recorded_at,receipt_json) VALUES (?,?,?,?,?,?,?,?)').run(hash,updated.releaseId,updated.deployment.id,updated.mergeCommit,updated.deploymentCommit,time,time,json);
+  return hash;
+ };
+ const older=[];for(let n=1;n<=11;n++)older.push(await addObservation(n,n!==10));
+ for(const role of ['owner','author','reviewer']){
+  const res=await call(historyPath,actors[role]);assert.equal(res.status,200);assert.match(res.headers.get('cache-control'),/no-store/);
+  const html=await res.text();assert.match(html,/Publication and deployment history/);assert.match(html,/Latest recorded observation/);
+  assert.equal((html.match(/class="deployment-event"/g)??[]).length,10);
+  assert.equal(html.includes(receiptDigest),role==='owner');assert.equal(html.includes('fixture-deployment'),role==='owner');
+  assert.equal(html.includes(older[0]),role==='owner');assert.ok(!html.includes(older[10]));
+  assert.match(html,/Older observations/);assert.match(html,/Matches current approval/);
+  const second=await (await call(historyPath+'&deploymentPage=2',actors[role])).text();assert.equal((second.match(/class="deployment-event"/g)??[]).length,2);
+  assert.match(second,/Newer observations/);assert.doesNotMatch(second,/Latest recorded observation/);
+  assert.match(second,/Recorded observation could not be validated/);assert.ok(!second.includes('9'.repeat(64)));assert.ok(!second.includes('fixture-deployment-10'));
+  assert.equal(second.includes(older[10]),role==='owner');
+ }
+ assert.equal((await call(historyPath,actors.other)).status,404);
+ assert.equal((await call(historyPath+'&deploymentPage=invalid',actors.owner)).status,400);
+ assert.equal((await call(historyPath+'&deploymentPage=10000',actors.owner)).status,400);
+ assert.equal((await call(historyPath,{kind:'member',id:'m',status:'active'})).status,403);
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM editorial_inline_deployment_receipts').get().n,12);
+ assert.equal(doc().status,'approved');
 
  assert.equal((await call(p+'/reopen',actors.owner,{...version(),reason:'Continue featured image regression'})).status,303);
+ const historyAfterReopen=await (await call(historyPath,actors.owner)).text();assert.match(historyAfterReopen,/Historical approval \/ revision/);assert.doesNotMatch(historyAfterReopen,/Matches current approval/);
  const reopenedHtml=await (await call(p,actors.owner)).text();assert.match(reopenedHtml,/Earlier revision verified/);assert.doesNotMatch(reopenedHtml,/Published · verified/);
  assert.match(await (await call('/studio/documents',actors.owner)).text(),/Earlier revision verified/);
  assert.equal(sql.prepare(releaseRowQuery(inlineManifest.releaseId)).get(),undefined);
