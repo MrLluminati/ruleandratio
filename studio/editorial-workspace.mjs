@@ -195,6 +195,50 @@ async function featuredEditor(db,actor,bucket,draft,d,asset){
 function docGuard(d,actor,cap){
  return {sql:'EXISTS (SELECT 1 FROM editorial_documents d WHERE d.id=? AND d.current_revision_hash=? AND d.review_plan_hash=? AND d.status=? AND d.generation=? AND '+accessSQL+')',args:[d.id,d.current_revision_hash,d.review_plan_hash,d.status,d.generation,actor.role,actor.id,cap]};
 }
+// Read-only authorization for first-time portal publication. No route exposes
+// this private object, and no existing release contract authorizes publication.
+export async function assertPortalApprovalCurrent(db,actor,binding){
+ if(!canStaff(actor,'studio:read')||!boss(actor)||!binding)problem('Administrator required',403);
+ const row=await first(db,"SELECT d.id FROM editorial_documents d JOIN editorial_revisions v ON v.document_id=d.id AND v.sha256=d.current_revision_hash JOIN editorial_reviews r ON r.id=d.current_review_id JOIN staff_accounts reviewer ON reviewer.id=r.reviewer_id WHERE d.id=? AND d.kind='article' AND d.status='approved' AND d.current_revision_hash=? AND d.generation=? AND d.review_plan_hash=? AND d.review_plan_json=? AND v.content=? AND r.id=? AND r.document_id=d.id AND r.decision='approved' AND r.revision_hash=d.current_revision_hash AND r.review_plan_hash=d.review_plan_hash AND r.reviewer_id=? AND r.created_at=? AND r.evidence_json=? AND reviewer.status='active' AND reviewer.role IN ('owner','admin','reviewer') AND "+activeSQL+" AND NOT EXISTS(SELECT 1 FROM editorial_release_identities i WHERE i.document_id=d.id OR i.slug=? OR i.public_path=?)",binding.documentId,binding.revisionHash,binding.generation,binding.planHash,binding.planJson,binding.raw,binding.reviewId,binding.reviewerId,binding.reviewedAt,binding.evidenceJson,actor.id,actor.role,binding.slug,binding.publicPath);
+ if(!row)problem('Current public approval changed or legacy release identity requires reconciliation',409);
+ return true;
+}
+export async function loadPortalApproval(db,actor,id,expected,now){
+ if(!canStaff(actor,'studio:read')||!boss(actor))problem('Administrator required',403);
+ if(!Number.isSafeInteger(now)||now<=0||!isMediaId(id)||!expected)problem('Invalid publication request',422);
+ const {d}=await getDoc(db,actor,id);
+ if(d.kind!=='article'||d.status!=='approved'||!d.current_review_id||expected.revisionHash!==d.current_revision_hash||expected.planHash!==d.review_plan_hash||expected.reviewId!==d.current_review_id||expected.generation!==d.generation)problem('Current approved article revision required',409);
+ const draft=await inspectDraft(d.kind,d.content),plan=JSON.parse(d.review_plan_json);
+ if(draft.hash!==d.current_revision_hash||!Array.isArray(plan)||!plan.length||await hash(JSON.stringify(plan))!==d.review_plan_hash||[...common,...specific.article].some((label,i)=>plan[i]!==label))problem('Stored revision or review plan failed integrity check',409);
+ const review=await first(db,"SELECT r.*,a.status AS reviewer_status,a.role AS reviewer_role FROM editorial_reviews r JOIN staff_accounts a ON a.id=r.reviewer_id WHERE r.id=? AND r.document_id=?",d.current_review_id,id);
+ if(!review||review.reviewer_status!=='active'||!['owner','admin','reviewer'].includes(review.reviewer_role)||!Number.isSafeInteger(review.created_at)||review.created_at<1||review.created_at>now||!canStaff(actor,'publication:request',{document:{id:d.id,status:d.status,currentRevisionHash:d.current_revision_hash},currentReviewPlanHash:d.review_plan_hash,review:{decision:review.decision,documentId:review.document_id,revisionHash:review.revision_hash,reviewPlanHash:review.review_plan_hash},reviewStillValid:true}))problem('Current review unavailable or invalid',422);
+ const evidence=JSON.parse(review.evidence_json);
+ if(evidence?.releaseScope!=='public-release'||!clean(evidence.reviewerName,200)||!clean(evidence.summary,4000)||!Array.isArray(evidence.checks)||evidence.checks.length!==plan.length||plan.some((label,i)=>evidence.checks[i]?.label!==label||!clean(evidence.checks[i]?.note,4000))||!Array.isArray(evidence.sources)||evidence.sources.length!==draft.sources.length||draft.sources.some(s=>!evidence.sources.some(e=>e.key===s.key&&clean(e.note,4000)))||!draft.sources.some(s=>s.kind==='primary')||draft.sources.some(s=>s.kind==='primary'&&!s.pinpoint))problem('Explicit public review and complete review evidence required',422);
+ if(/(?:^|\n)##\s+(?:Editorial verification pending|Verification before publication|Verification pending|Before publication|Editorial caution)\s*(?:\r?\n|$)/i.test(draft.body))problem('Resolve internal editorial verification sections',422);
+ const slug=draft.data.slug;
+ if(['editorial-workflow-test','premium-workflow-test','testing-image-upload','image-test-2'].includes(slug)||slug.startsWith('rr-test-'))problem('Synthetic content cannot be published',422);
+ if(!canStructure(d.kind,draft))problem('Supported structured public article required',422);
+ const commonInput={releaseId:uuid(),document:d,draft,review,evidence,evidenceHash:await hash(review.evidence_json),actorId:actor.id,now};
+ let identity,featured=null,placements=[];
+ if(draft.inlineRefs.length){
+  identity=inlinePreparationIdentity(d,draft);
+  const assets=[...new Map((await savedInlineAssets(db,draft)).map(a=>[a.id+':'+a.version,a])).values()];
+  const selected=await selectedAsset(db,draft);
+  if(selected&&!assets.some(a=>a.id===selected.id&&a.version===selected.version))assets.push(selected);
+  const c=inlinePreparationContract({...commonInput,identity,assets});featured=c.featured;placements=c.placements;
+ }else if(draft.data.featuredMedia){
+  if(evidence.inlineMedia!==undefined)problem('Unexpected inline review evidence',422);
+  identity=mediaPreparationIdentity(d,draft);
+  featured=mediaPreparationContract({...commonInput,identity,asset:await selectedAsset(db,draft)}).image;
+ }else{
+  if(evidence.inlineMedia!==undefined||evidence.featuredMedia!==undefined)problem('Unexpected media review evidence',422);
+  identity=releaseIdentity(d,draft,'public');
+ }
+ const binding={documentId:id,revisionHash:draft.hash,generation:d.generation,planHash:d.review_plan_hash,planJson:d.review_plan_json,raw:d.content,reviewId:review.id,reviewerId:review.reviewer_id,reviewedAt:review.created_at,evidenceJson:review.evidence_json,slug,publicPath:identity.publicPath};
+ await assertPortalApprovalCurrent(db,actor,binding);
+ return {binding,draft,reviewer:evidence.reviewerName,reviewedAt:review.created_at,featured,placements};
+}
+
 export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetrics={}){
  try{
   if(!canStaff(actor,'studio:read'))problem('Access denied',403);
