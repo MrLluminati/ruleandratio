@@ -1,4 +1,7 @@
 import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {verifyRegistrationTree,inlineReceiptInsertSQL,checkRegistrationCommit} from './inline-deployment-registration.mjs';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -75,4 +78,71 @@ test('historical CI requires merged PR and previously verified exact IDs; reject
  assert.equal(historicalInlineCI([{...run,pull_requests:[{number}]}],context).association,'github-pr-associated');
  for(const runs of [[],[{...run,pull_requests:[{number:9}]}],[{...run,pull_requests:undefined}],[{...run,head_sha:base}],[{...run,head_branch:'other'}],[{...run,event:'push'}],[{...run,run_attempt:2}],[{...run,conclusion:'failure'}],[run,{...run,id:101}],[run,{...run,id:101,conclusion:'failure'}]])assert.throws(()=>historicalInlineCI(runs,context));
  for(const patch of [{pr:{...pr,state:'open',merged:false}},{pr:{...pr,number:9}},{pr:{...pr,head:{...pr.head,sha:base}}},{expected:undefined},{expected:{...expected,run:99}},{expected:{...expected,cloudflareCheck:0}}])assert.throws(()=>historicalInlineCI([run],{...context,...patch}));
+});
+
+test('registration tree rejects missing, changed or nonregular artifacts',()=>{
+ verifyRegistrationTree(tree,files);
+ for(const bad of [line(files[0]),tree.replace(files[1].blob,'f'.repeat(40)),tree.replace('100644','120000'),tree+'\n'+line(files[0])])assert.throws(()=>verifyRegistrationTree(bad,files));
+});
+test('inline receipt SQL uses current exact approval and append-only separate staff ledger',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec(`CREATE TABLE editorial_release_contracts(id TEXT PRIMARY KEY,document_id TEXT,contract_sha256 TEXT,contract_json TEXT,generation INTEGER,revision_hash TEXT,review_id TEXT,requested_by TEXT,created_at INTEGER);
+  CREATE TABLE editorial_release_identities(document_id TEXT PRIMARY KEY,target TEXT,slug TEXT,content_key TEXT,public_path TEXT);
+  CREATE TABLE editorial_documents(id TEXT PRIMARY KEY,generation INTEGER,current_revision_hash TEXT,current_review_id TEXT,status TEXT,review_plan_hash TEXT,review_plan_json TEXT);
+  CREATE TABLE editorial_reviews(id TEXT PRIMARY KEY,document_id TEXT,decision TEXT,revision_hash TEXT,review_plan_hash TEXT,evidence_json TEXT,reviewer_id TEXT,created_at INTEGER);
+  CREATE TABLE staff_accounts(id TEXT PRIMARY KEY,status TEXT,role TEXT);`);
+  db.exec(readFileSync(new URL('../studio/migrations/0021_inline_deployment_receipts.sql',import.meta.url),'utf8'));
+  const evidenceJson=JSON.stringify({releaseScope:'public-release',note:"test ' quoted"}),reviewPlanJson=JSON.stringify(['Review']),approvalSnapshot={evidenceJson,reviewPlanJson};
+  const m={...manifest,documentId:'doc',contentKey:'key',generation:2,requestedBy:'owner',preparedAt:100,reviewedAt:90,reviewEvidenceSha256:sha(evidenceJson),reviewPlanSha256:sha(reviewPlanJson)};
+  const raw=Buffer.from(JSON.stringify(m)),receipt={schema:'rr.inline-media-deployment-receipt.v2',state:'observed-deployed',releaseId:m.releaseId,preparationSha256:sha(raw),packageSha256:p.packageSha256,revisionSha256:m.revisionSha256,reviewId:m.reviewId,publicPath:m.publicPath,prHead:head,prNumber:8,mergeCommit:base,deploymentCommit:head,deployment:{id:'a'.repeat(8)+'-aaaa-aaaa-aaaa-'+'a'.repeat(12)},proofSha256:sha('proof'),htmlSha256:sha('html'),artifacts:p.receipt.artifacts,observedAt:'2026-12-06T00:00:00Z'};
+  db.prepare('INSERT INTO editorial_release_contracts VALUES (?,?,?,?,?,?,?,?,?)').run(m.releaseId,m.documentId,sha(raw),raw.toString(),m.generation,m.revisionSha256,m.reviewId,m.requestedBy,m.preparedAt);
+  db.prepare('INSERT INTO editorial_release_identities VALUES (?,?,?,?,?)').run(m.documentId,'public',m.slug,m.contentKey,m.publicPath);
+  db.prepare('INSERT INTO editorial_documents VALUES (?,?,?,?,?,?,?)').run(m.documentId,m.generation,m.revisionSha256,m.reviewId,'approved',m.reviewPlanSha256,reviewPlanJson);
+  db.prepare('INSERT INTO editorial_reviews VALUES (?,?,?,?,?,?,?,?)').run(m.reviewId,m.documentId,'approved',m.revisionSha256,m.reviewPlanSha256,evidenceJson,'reviewer',m.reviewedAt);
+  db.exec("INSERT INTO staff_accounts VALUES ('owner','active','owner'),('reviewer','active','reviewer')");
+  const input={manifest:m,raw,receipt,pkg:p,approvalSnapshot},insert=inlineReceiptInsertSQL(input);
+  for(const patch of [{receipt:{...receipt,schema:'rr.inline-media-deployment-receipt.v1'}},{receipt:{...receipt,packageSha256:'f'.repeat(64)}},{receipt:{...receipt,artifacts:[]}},{approvalSnapshot:{...approvalSnapshot,evidenceJson:'{}'}}])assert.throws(()=>inlineReceiptInsertSQL({...input,...patch}));
+  for(const [change,restore] of [
+   ["UPDATE editorial_documents SET generation=3","UPDATE editorial_documents SET generation=2"],
+   ["UPDATE editorial_documents SET status='draft'","UPDATE editorial_documents SET status='approved'"],
+   ["UPDATE editorial_reviews SET evidence_json='{}'","UPDATE editorial_reviews SET evidence_json="+ "'"+evidenceJson.replaceAll("'","''")+"'"],
+   ["UPDATE staff_accounts SET status='disabled' WHERE id='reviewer'","UPDATE staff_accounts SET status='active'"],
+   ["UPDATE editorial_release_identities SET target='premium'","UPDATE editorial_release_identities SET target='public'"],
+   ["UPDATE staff_accounts SET role='reviewer' WHERE id='owner'","UPDATE staff_accounts SET role='owner' WHERE id='owner'"]]){
+    db.exec(change);assert.equal(db.prepare(insert.sql).all().length,0);db.exec(restore);
+  }
+  assert.equal(db.prepare(insert.sql).get().receipt_sha256,insert.hash);
+  assert.throws(()=>db.prepare(insert.sql).all());
+  assert.throws(()=>db.exec('UPDATE editorial_inline_deployment_receipts SET observed_at=0'));
+  assert.throws(()=>db.exec('DELETE FROM editorial_inline_deployment_receipts'));
+  assert.throws(()=>db.exec('INSERT OR REPLACE INTO editorial_inline_deployment_receipts SELECT * FROM editorial_inline_deployment_receipts'));
+  assert.equal(db.prepare('SELECT status FROM editorial_documents').get().status,'approved');
+ }finally{db.close()}
+});
+
+test('registration accepts an exact descendant on main but not changed artifacts or an unrelated branch',()=>{
+ const root=mkdtempSync(join(tmpdir(),'rr-inline-registration-'));
+ try{
+  git(root,['init','-q']);git(root,['config','user.name','Synthetic Test']);git(root,['config','user.email','test@example.invalid']);
+  const empty=git(root,['write-tree']),initial=git(root,['commit-tree',empty,'-m','Initial']);
+  git(root,['update-ref','HEAD',initial]);
+  for(let i=0;i<files.length;i++){
+   const f=files[i];mkdirSync(join(root,f.destination.split('/').slice(0,-1).join('/')),{recursive:true});
+   writeFileSync(join(root,f.destination),packageFiles[i].data);
+   const blob=git(root,['hash-object','-w','--no-filters','--',f.destination]);
+   git(root,['update-index','--add','--cacheinfo','100644,'+blob+','+f.destination]);
+  }
+  const approvedTree=git(root,['write-tree']),merge=git(root,['commit-tree',approvedTree,'-p',initial,'-m','Merged release']);
+  const later=git(root,['commit-tree',approvedTree,'-p',merge,'-m','Later deployment']);
+  const unrelated=git(root,['commit-tree',approvedTree,'-p',initial,'-m','Unrelated']);
+  const changed=git(root,['commit-tree',empty,'-p',later,'-m','Removed artifacts']);
+  git(root,['update-ref','refs/remotes/origin/main',later]);
+  checkRegistrationCommit(root,merge,merge,files);
+  checkRegistrationCommit(root,merge,later,files);
+  assert.throws(()=>checkRegistrationCommit(root,merge,unrelated,files));
+  assert.throws(()=>checkRegistrationCommit(root,merge,changed,files));
+  git(root,['update-ref','refs/remotes/origin/main',changed]);
+  assert.throws(()=>checkRegistrationCommit(root,merge,changed,files),/exact reviewed release blobs/);
+ }finally{rmSync(root,{recursive:true,force:true})}
 });

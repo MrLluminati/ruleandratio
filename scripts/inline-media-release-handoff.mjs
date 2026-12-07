@@ -10,6 +10,8 @@ import {inlineReleaseFiles,inlineBranch,checkInlineCommit,verifyInlinePR,verifyC
 import {verifyCI} from './public-release-handoff.mjs';
 import {canonicalDeployment,projectInfo,verifyLive,privateReceiptPath} from './public-release-provenance.mjs';
 
+import {checkRegistrationCommit,recordVerifiedInlineReceipt} from './inline-deployment-registration.mjs';
+
 const api='repos/'+repository;
 const gh=(root,route,args=[])=>JSON.parse(run('gh',['api','--hostname','github.com',route,...args],root));
 const refresh=root=>{verifyOrigin(root);git(root,['fetch','origin','main']);return git(root,['rev-parse','origin/main'])};
@@ -45,19 +47,21 @@ async function fetchImage(origin,artifact){
 }
 async function main(){
  const [manifestPath,packagePath,mode,confirmation,arg,projectName,receiptPath,...extra]=process.argv.slice(2);
+ const record=mode==='--verify-deployment'&&extra.at(-1)==='--record';
+ if(record)extra.pop();
  const historical=mode==='--verify-deployment'&&extra.length===4&&extra[0]==='--historical-ci'&&extra.slice(1).every(v=>/^[1-9][0-9]*$/.test(v)&&Number.isSafeInteger(Number(v)))?{run:Number(extra[1]),attempt:Number(extra[2]),cloudflareCheck:Number(extra[3])}:null;
  ensure(manifestPath&&packagePath&&/^[a-f0-9]{64}$/.test(confirmation??'')&&(!extra.length||historical)&&(
   mode==='--open-pr'&&arg==='--authorize-public-push'&&!projectName&&!receiptPath||
   mode==='--check-merge'&&/^[1-9][0-9]{0,9}$/.test(arg??'')&&!projectName&&!receiptPath||
   mode==='--verify-deployment'&&/^[1-9][0-9]{0,9}$/.test(arg??'')&&projectName&&receiptPath
- ),'Usage: media:inline-handoff -- <manifest> <package> --open-pr <package SHA-256> --authorize-public-push OR --check-merge <package SHA-256> <PR> OR --verify-deployment <package SHA-256> <PR> <Pages-project> <private-receipt.json> [--historical-ci <previously verified run> <attempt> <Cloudflare check>]');
+ ),'Usage: media:inline-handoff -- <manifest> <package> --open-pr <package SHA-256> --authorize-public-push OR --check-merge <package SHA-256> <PR> OR --verify-deployment <package SHA-256> <PR> <Pages-project> <private-receipt.json> [--historical-ci <previously verified run> <attempt> <Cloudflare check>] [--record]');
  const root=resolve(git(process.cwd(),['rev-parse','--show-toplevel']));verifyOrigin(root);
  const raw=bytes(resolve(manifestPath)),m=parseInlinePreparation(raw);publicMediaGuard(m);
  const dir=child(privateParent(root,'inline-media-packages'),packagePath,m.releaseId);
  const p=await regenerateInlinePackage(root,raw);
  verifyPackage(dir,p);ensure(p.packageSha256===confirmation,'Exact confirmed package SHA-256 required');
  const files=inlineReleaseFiles(p,m),branch=inlineBranch(m,p),ref='refs/heads/'+branch;
- const verify=async()=>{await verifyLiveInlineMedia(root,raw);verifyPackage(dir,p)};
+ const verify=async()=>{const checked=await verifyLiveInlineMedia(root,raw);verifyPackage(dir,p);return checked};
  const base=refresh(root);
  run('gh',['auth','status','--hostname','github.com'],root);
  if(mode==='--verify-deployment'){
@@ -73,22 +77,32 @@ async function main(){
   verifyInlinePR(pr,{head,branch,number,addedCount,merged:true});
   const historicalContext=historical?{pr,expected:historical}:undefined;
   const build=ci(root,head,branch,number,historicalContext),token=process.env.RR_PAGES_READ_TOKEN;
-  const deployment=canonicalDeployment(await projectInfo(projectName,token),projectName,commit);
-  const page=await verifyLive(deployment,commit,m.publicPath,files[0].sha256),images=[];
+  const project=await projectInfo(projectName,token);
+  // Registration can freshly observe a later canonical descendant, never a local receipt import.
+  const deploymentCommit=record?project.canonical_deployment?.deployment_trigger?.metadata?.commit_hash:commit;
+  ensure(oid(deploymentCommit),'Canonical deployment commit unavailable');
+  const deployment=canonicalDeployment(project,projectName,deploymentCommit);
+  if(record){refresh(root);checkRegistrationCommit(root,commit,deploymentCommit,files)}
+  const page=await verifyLive(deployment,deploymentCommit,m.publicPath,files[0].sha256),images=[];
   for(const f of files.slice(1)){
    const immutable=await fetchImage(deployment.url,f),canonical=await fetchImage('https://ruleandratio.in',f);
    images.push({path:'/'+f.destination.slice(7),immutable,canonical});
   }
-  await verify();
-  ensure(JSON.stringify(deployment)===JSON.stringify(canonicalDeployment(await projectInfo(projectName,token),projectName,commit)),'Canonical deployment changed during verification');
+  const checked=await verify();
+  ensure(JSON.stringify(deployment)===JSON.stringify(canonicalDeployment(await projectInfo(projectName,token),projectName,deploymentCommit)),'Canonical deployment changed during verification');
   const finalPR=gh(root,api+'/pulls/'+number);
   verifyInlinePR(finalPR,{head,branch,number,addedCount,merged:true});
   ensure(finalPR.merge_commit_sha===commit,'Merged commit changed during verification');
   ensure(JSON.stringify(ci(root,head,branch,number,historical?{pr:finalPR,expected:historical}:undefined))===JSON.stringify(build),'CI changed during deployment verification');
-  const receipt={schema:'rr.inline-media-deployment-receipt.v1',state:'observed-deployed',releaseId:m.releaseId,preparationSha256:sha(raw),packageSha256:p.packageSha256,revisionSha256:m.revisionSha256,reviewId:m.reviewId,publicPath:m.publicPath,prNumber:number,prHead:head,mergeCommit:commit,ci:build,project:projectName,deployment,artifacts:p.receipt.artifacts,...page,images,observedAt:new Date().toISOString()};
+  if(record){refresh(root);checkRegistrationCommit(root,commit,deploymentCommit,files)}
+  const receipt={schema:record?'rr.inline-media-deployment-receipt.v2':'rr.inline-media-deployment-receipt.v1',...(record?{deploymentCommit}:{}),state:'observed-deployed',releaseId:m.releaseId,preparationSha256:sha(raw),packageSha256:p.packageSha256,revisionSha256:m.revisionSha256,reviewId:m.reviewId,publicPath:m.publicPath,prNumber:number,prHead:head,mergeCommit:commit,ci:build,project:projectName,deployment,artifacts:p.receipt.artifacts,...page,images,observedAt:new Date().toISOString()};
   writeFileSync(target,JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o600});
   console.log('Verified canonical production article, all exact WebP responses and cache headers. Private receipt saved outside repository.');
-  console.log('Historical observation only. No D1 or member catalogue changes performed.');
+  if(record){
+   const hash=recordVerifiedInlineReceipt(root,{manifest:m,raw,receipt,pkg:p,approvalSnapshot:checked.approvalSnapshot});
+   console.log('Private staff inline deployment receipt recorded:',hash);
+   console.log('Historical observation only. No editorial publication status or member catalogue changes performed.');
+  }else console.log('Historical observation only. No D1 or member catalogue changes performed.');
   return;
  }
  const head=git(root,['rev-parse',ref]);
