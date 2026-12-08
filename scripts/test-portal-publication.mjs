@@ -14,7 +14,20 @@ const actor={id:'owner',role:'owner',kind:'staff',status:'active'};
 const plan=['Primary-source authenticity','Legal accuracy','Current law and jurisdiction','Rights, privacy and reporting restrictions','Publication copy','Internal references','Provision or topic scope','Practical guidance and authorities'];
 const data={title:'Publication example',description:'Reviewed explanation',slug:'portal-example',type:'education',areas:['msme-law'],jurisdiction:'India',author:'Public author',authorType:'Person',draft:true,sources:[{title:'Act',url:'https://example.org/act',kind:'primary',pinpoint:'Section 1'}],seo:{title:'Public SEO title'}};
 const metadata={title:'PRIVATE image name',alt:'Accessible image',caption:'Image caption',credit:'Public credit',rights:'PRIVATE rights evidence'};
-function adapter(sql){return {prepare(q){return {bind(...args){return {first:async()=>sql.prepare(q).get(...args)??null,all:async()=>({results:sql.prepare(q).all(...args)})}}}}}
+function adapter(sql){
+ return {
+  prepare(query){
+   return {
+    bind(...args){
+     return {
+      first:async()=>sql.prepare(query).get(...args)??null,
+      all:async()=>({results:sql.prepare(query).all(...args)})
+     };
+    }
+   };
+  }
+ };
+}
 function migrate(sql,folder,names){sql.exec('PRAGMA foreign_keys=ON');for(const n of names)sql.exec(readFileSync(new URL('../'+folder+'/migrations/'+n,import.meta.url),'utf8'))}
 async function fixture({media=false,scope='public-release',patch={}}={}){
  const sql=new DatabaseSync(':memory:'),pub=new DatabaseSync(':memory:');
