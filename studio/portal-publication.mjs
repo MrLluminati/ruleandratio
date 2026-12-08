@@ -51,7 +51,7 @@ export function preflightPortalSnapshot(approval){
    return {variant:spec.name,sha256:source.sha256,bytes:24,mime:'image/webp',width:Math.max(1,Math.round(source.width*scale)),height:Math.max(1,Math.round(source.height*scale)),src:'/portal-media/'+spec.name+'-'+source.sha256+'.webp'};
   }));
  }
- assemblePortalSnapshot(approval,sample);
+ return assemblePortalSnapshot(approval,sample);
 }
 export async function preparePortalSnapshot({staffDb,actor,documentId,expected,now,privateBucket,images,publicDb,derivativeBucket,accountStorage}){
  const approval=await loadPortalApproval(staffDb,actor,documentId,expected,now);
