@@ -111,6 +111,7 @@ async function finish(args,j,state){
 export async function publishPortalArticle(args){
  runtime(args);await authorizeActor(args.staffDb,args.actor);
  let j=await rowFor(args.staffDb,args.documentId);
+ if(args.requiredJobId!==undefined)check(j?.id===args.requiredJobId,'Publication recovery job changed');
  if(!j)j=await begin(args);
  check(j.revision_hash===args.expected?.revisionHash&&j.review_id===args.expected?.reviewId&&j.generation===args.expected?.generation,'Publication job belongs to a different revision');
  const payload=await checkedPayload(j);
@@ -136,4 +137,26 @@ export async function cancelPortalPublication(args){
  const f=await fence(args.publicDb,j);
  check(f?.disposition==='cancelled','Publication already activated or cancellation unconfirmed; reconcile instead');
  return finish(args,j,'cancelled');
+}
+
+// Internal UI projection. Verification is a recorded observation, not a live guarantee.
+export async function portalReadiness(args){
+ runtime(args);await authorizeActor(args.staffDb,args.actor);
+ const j=await rowFor(args.staffDb,args.documentId);
+ if(j){
+  const payload=await checkedPayload(j);
+  const same=j.revision_hash===args.expected?.revisionHash&&j.review_id===args.expected?.reviewId&&j.generation===args.expected?.generation;
+  if(j.state==='verified'){
+   let active=false;
+   try{preflight(args.readerContext,payload,j.public_path,args.now);await exactActive(args.publicDb,j);active=true}catch{}
+   return {state:same?'verified':'earlier',path:active?j.public_path:null,finishedAt:j.finished_at};
+  }
+  check(j.state==='ready','Unknown publication job state');
+  const f=await fence(args.publicDb,j);
+  return {state:'ready',jobId:j.id,canRetry:same&&f?.disposition!=='cancelled',canCancel:f?.disposition!=='activated',activated:f?.disposition==='activated',cancelled:f?.disposition==='cancelled'};
+ }
+ const approval=await loadPortalApproval(args.staffDb,args.actor,args.documentId,args.expected,args.now);
+ preflight(args.readerContext,preflightPortalSnapshot(approval),approval.binding.publicPath,args.now);
+ check(!await first(args.publicDb,'SELECT id FROM public_routes WHERE slug=? OR path=?',approval.binding.slug,approval.binding.publicPath),'Public route already reserved');
+ return {state:'eligible',path:approval.binding.publicPath};
 }
