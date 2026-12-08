@@ -4,11 +4,12 @@ import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import sharp from 'sharp';
 import {stringify} from 'yaml';
-import {inspectDraft,loadPortalApproval,assertPortalApprovalCurrent} from '../studio/editorial-workspace.mjs';
+import {editorialRoute,inspectDraft,loadPortalApproval,assertPortalApprovalCurrent} from '../studio/editorial-workspace.mjs';
 import {preparePortalSnapshot,assemblePortalSnapshot,preflightPortalSnapshot} from '../studio/portal-publication.mjs';
 import {publicPayloadHash} from '../publishing/public-catalogue.mjs';
 import {mediaDigest} from '../publishing/media-format.mjs';
 import {publishPortalArticle,cancelPortalPublication} from '../studio/portal-activation.mjs';
+import {createPortalRuntime} from '../studio/portal-runtime.mjs';
 import {createPublicReader,readerOrigin,HEAD,BODY} from '../publishing/public-reader.mjs';
 
 const now=1796600000,id='12345678-1234-4234-8234-123456789abc',rid='12345678-1234-4234-8234-123456789abd',assetId='12345678-1234-4234-8234-123456789abe';
@@ -38,7 +39,7 @@ function adapter(sql){
 function migrate(sql,folder,names){sql.exec('PRAGMA foreign_keys=ON');for(const n of names)sql.exec(readFileSync(new URL('../'+folder+'/migrations/'+n,import.meta.url),'utf8'))}
 async function fixture({media=false,scope='public-release',patch={}}={}){
  const sql=new DatabaseSync(':memory:'),pub=new DatabaseSync(':memory:');
- migrate(sql,'studio',['0001_identity_and_editorial.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql','0020_staff_media_metadata.sql','0022_portal_publication_jobs.sql']);
+ migrate(sql,'studio',['0001_identity_and_editorial.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql','0020_staff_media_metadata.sql','0021_inline_deployment_receipts.sql','0022_portal_publication_jobs.sql']);
  migrate(pub,'publishing',['0001_public_catalogue.sql','0002_public_media_budget.sql','0003_public_activation_fences.sql']);
  for(const [staff,role] of [['owner','owner'],['reviewer','reviewer'],['author','author']])sql.prepare("INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,'issuer',?,?,'active',?)").run(staff,staff,role,now-1);
  let draftData={...data,...patch},body='## Heading\n\nReviewed text.',original=null,source=null;
@@ -178,5 +179,45 @@ test('legacy route and stale approval preflight block activation and job creatio
   await assert.rejects(publishPortalArticle({...args,mode:'production'}),/Staging publishing unavailable/);
   assert.equal(f.sql.prepare('SELECT count(*) AS n FROM portal_publication_jobs').get().n,0);
   assert.equal(f.pub.prepare('SELECT count(*) AS n FROM public_routes').get().n,0);
+ }finally{f.close()}
+});
+
+const studioOrigin='https://admin-staging.ruleandratio.in';
+function uiFixture(f,overrides={}){
+ const args=activationArgs(f);
+ const env={APP_MODE:'staff',APP_ORIGIN:studioOrigin,PORTAL_PUBLISHING_MODE:'staging',DB:f.args.staffDb,PUBLIC_CONTENT:f.args.publicDb,MEDIA:{},PUBLIC_MEDIA:{},IMAGES:{},PUBLIC_READER:args.reader,R2_METRICS_ACCOUNT_ID:'a'.repeat(32),R2_METRICS_TOKEN:'fixture',...overrides};
+ const portal=createPortalRuntime(env,readerContext);
+ const route='/studio/doc/'+id;
+ const request=(path,body,origin=studioOrigin,who=actor)=>editorialRoute(new Request(studioOrigin+route+path,body?{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)}:{}),f.args.staffDb,who,now,null,{},portal);
+ const form={hash:f.expected.revisionHash,plan:f.expected.planHash,status:'approved',generation:String(f.expected.generation),reviewId:f.expected.reviewId,confirm:'yes'};
+ return {env,portal,request,form,args};
+}
+test('Studio portal actions require explicit staging runtime, current fields and same-origin POST',async()=>{
+ const f=await fixture();try{
+  const ui=uiFixture(f);
+  const view=await ui.request('?view=release');assert.equal(view.status,200);assert.match(await view.text(),/Publish article to staging/);
+  assert.equal((await ui.request('/portal-publish',{...ui.form,confirm:'no'})).status,409);
+  assert.equal((await ui.request('/portal-publish',ui.form,'https://other.invalid')).status,403);
+  assert.equal((await ui.request('/portal-publish',{...ui.form,reviewId:'wrong'})).status,409);
+  assert.equal((await ui.request('/portal-publish',{...ui.form,unexpected:'yes'})).status,400);
+  assert.equal((await ui.request('/portal-publish')).status,405);
+  const disabled=uiFixture(f,{PORTAL_PUBLISHING_MODE:'disabled'});
+  assert.equal(disabled.portal,null);assert.equal((await disabled.request('/portal-publish',ui.form)).status,503);
+  const mismatch=uiFixture(f,{PUBLIC_READER:{fetch:async()=>new Response('different',{headers:{'X-Robots-Tag':'noindex'}})}});
+  const blocked=await mismatch.request('/portal-publish',ui.form);assert.equal(blocked.status,303);assert.match(blocked.headers.get('Location'),/attention/);
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM portal_publication_jobs').get().n,0);
+  const published=await ui.request('/portal-publish',ui.form);assert.equal(published.status,303);assert.doesNotMatch(published.headers.get('Location'),/attention/);
+  assert.equal(f.sql.prepare('SELECT state FROM portal_publication_jobs').get().state,'verified');
+  assert.match(await (await ui.request('?view=release')).text(),/View staging article/);
+  assert.match(await (await ui.request('?view=history')).text(),/Staging delivery verified/);
+  assert.equal(f.pub.prepare('SELECT count(*) AS n FROM public_routes').get().n,1);
+ }finally{f.close()}
+});
+test('Studio retry cannot start a new job with a stale recovery ID',async()=>{
+ const f=await fixture();try{
+  const ui=uiFixture(f);
+  const result=await ui.request('/portal-retry',{...ui.form,jobId:'12345678-1234-4234-8234-123456789abc'});
+  assert.equal(result.status,303);assert.match(result.headers.get('Location'),/attention/);
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM portal_publication_jobs').get().n,0);
  }finally{f.close()}
 });
