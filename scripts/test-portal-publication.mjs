@@ -8,6 +8,8 @@ import {inspectDraft,loadPortalApproval,assertPortalApprovalCurrent} from '../st
 import {preparePortalSnapshot,assemblePortalSnapshot,preflightPortalSnapshot} from '../studio/portal-publication.mjs';
 import {publicPayloadHash} from '../publishing/public-catalogue.mjs';
 import {mediaDigest} from '../publishing/media-format.mjs';
+import {publishPortalArticle,cancelPortalPublication} from '../studio/portal-activation.mjs';
+import {createPublicReader,readerOrigin,HEAD,BODY} from '../publishing/public-reader.mjs';
 
 const now=1796600000,id='12345678-1234-4234-8234-123456789abc',rid='12345678-1234-4234-8234-123456789abd',assetId='12345678-1234-4234-8234-123456789abe';
 const actor={id:'owner',role:'owner',kind:'staff',status:'active'};
@@ -21,18 +23,23 @@ function adapter(sql){
     bind(...args){
      return {
       first:async()=>sql.prepare(query).get(...args)??null,
-      all:async()=>({results:sql.prepare(query).all(...args)})
+      all:async()=>({results:sql.prepare(query).all(...args)}),
+      run:async()=>sql.prepare(query).run(...args)
      };
     }
    };
+  },
+  async batch(statements){
+   sql.exec('BEGIN');
+   try{const results=[];for(const stmt of statements)results.push(await stmt.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}
   }
  };
 }
 function migrate(sql,folder,names){sql.exec('PRAGMA foreign_keys=ON');for(const n of names)sql.exec(readFileSync(new URL('../'+folder+'/migrations/'+n,import.meta.url),'utf8'))}
 async function fixture({media=false,scope='public-release',patch={}}={}){
  const sql=new DatabaseSync(':memory:'),pub=new DatabaseSync(':memory:');
- migrate(sql,'studio',['0001_identity_and_editorial.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql','0020_staff_media_metadata.sql']);
- migrate(pub,'publishing',['0001_public_catalogue.sql','0002_public_media_budget.sql']);
+ migrate(sql,'studio',['0001_identity_and_editorial.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql','0020_staff_media_metadata.sql','0022_portal_publication_jobs.sql']);
+ migrate(pub,'publishing',['0001_public_catalogue.sql','0002_public_media_budget.sql','0003_public_activation_fences.sql']);
  for(const [staff,role] of [['owner','owner'],['reviewer','reviewer'],['author','author']])sql.prepare("INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,'issuer',?,?,'active',?)").run(staff,staff,role,now-1);
  let draftData={...data,...patch},body='## Heading\n\nReviewed text.',original=null,source=null;
  if(media){
@@ -100,5 +107,76 @@ test('featured and repeated inline placements reuse exact processed source and s
   const approval=await loadPortalApproval(f.staffDb,actor,id,f.expected,now);
   assert.throws(()=>assemblePortalSnapshot(approval,new Map()),/inventory/);
   assert.doesNotThrow(()=>preflightPortalSnapshot(approval));
+ }finally{f.close()}
+});
+
+const readerContext={shell:'<html><head>'+HEAD+'</head><body><main>'+BODY+'</main></body></html>',inventory:{paths:['/education/'],slugs:['legacy-article'],labels:{'/education/':'Legal education','/areas-of-law/msme-law/':'MSME law'}}};
+function activationArgs(f){
+ const live=createPublicReader(readerContext),env={READER_MODE:'staging',READER_ORIGIN:readerOrigin,PUBLIC_CONTENT:f.args.publicDb,ASSETS:{fetch:async()=>new Response('static')}};
+ return {...f.args,mode:'staging',readerContext,reader:{fetch:req=>live.fetch(req,env)}};
+}
+test('portal activation creates exactly one public revision, verifies reader, and records durable audit',async()=>{
+ const f=await fixture();try{
+  const args=activationArgs(f),result=await publishPortalArticle(args);
+  assert.equal(result.state,'verified');assert.equal(result.path,'/education/portal-example/');
+  const job=f.sql.prepare('SELECT * FROM portal_publication_jobs').get(),route=f.pub.prepare('SELECT * FROM public_routes').get();
+  assert.equal(job.state,'verified');assert.equal(route.id,job.route_id);assert.equal(route.active_revision,job.revision_id);assert.equal(route.generation,1);
+  assert.notEqual(route.id,id);assert.notEqual(job.revision_id,rid);
+  assert.equal(f.pub.prepare('SELECT count(*) AS n FROM public_revisions').get().n,1);
+  assert.equal(f.pub.prepare('SELECT disposition FROM public_activation_fences').get().disposition,'activated');
+  assert.deepEqual(await publishPortalArticle(args),result);
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM audit_events').get().n,2);
+  assert.throws(()=>f.sql.prepare("INSERT INTO editorial_release_identities VALUES (?,'rr-legacy','portal-example','public','/education/portal-example/')").run(id),/Portal publication identity reserved/);
+  f.sql.exec("UPDATE editorial_documents SET status='draft',generation=4,current_review_id=NULL");
+  assert.equal(f.sql.prepare('SELECT status FROM editorial_documents').get().status,'draft');
+ }finally{f.close()}
+});
+test('delivery failure retains exact ready job and blocks changes; retry verifies without another activation',async()=>{
+ const f=await fixture();try{
+  const args=activationArgs(f);
+  await assert.rejects(publishPortalArticle({...args,reader:{fetch:async()=>new Response('unavailable',{status:503})}}),/delivery not verified/);
+  const job=f.sql.prepare('SELECT * FROM portal_publication_jobs').get();
+  assert.equal(job.state,'ready');assert.equal(f.pub.prepare('SELECT status FROM public_routes').get().status,'published');
+  assert.throws(()=>f.sql.exec("UPDATE editorial_documents SET status='draft'"),/commit in progress/);
+  assert.throws(()=>f.sql.exec("UPDATE staff_accounts SET status='disabled' WHERE id='reviewer'"),/commit in progress/);
+  assert.throws(()=>f.sql.exec("UPDATE editorial_reviews SET evidence_json='{}'"),/commit in progress/);
+  assert.throws(()=>f.sql.exec("UPDATE editorial_revisions SET content='changed'"),/commit in progress/);
+  await assert.rejects(cancelPortalPublication({...args,jobId:job.id}),/already activated/);
+  const result=await publishPortalArticle(args);
+  assert.equal(result.jobId,job.id);assert.equal(result.state,'verified');
+  assert.equal(f.pub.prepare('SELECT count(*) AS n FROM public_revisions').get().n,1);
+ }finally{f.close()}
+});
+test('lost public batch response is reconciled by durable fence and exact readback',async()=>{
+ const f=await fixture();try{
+  const args=activationArgs(f),db=args.publicDb,original=db.batch.bind(db);
+  db.batch=async stmts=>{await original(stmts);throw Error('lost response')};
+  assert.equal((await publishPortalArticle(args)).state,'verified');
+  assert.equal(f.pub.prepare('SELECT count(*) AS n FROM public_routes').get().n,1);
+ }finally{f.close()}
+});
+test('failed preactivation batch can be fenced off and cancelled; a new job gets new public IDs',async()=>{
+ const f=await fixture();try{
+  const args=activationArgs(f),db=args.publicDb,original=db.batch.bind(db);
+  db.batch=async()=>{throw Error('before commit')};
+  await assert.rejects(publishPortalArticle(args),/activation interrupted/);
+  const old=f.sql.prepare('SELECT * FROM portal_publication_jobs').get();
+  assert.equal(old.state,'ready');assert.equal(f.pub.prepare('SELECT count(*) AS n FROM public_routes').get().n,0);
+  assert.equal((await cancelPortalPublication({...args,jobId:old.id})).state,'cancelled');
+  assert.equal(f.pub.prepare('SELECT disposition FROM public_activation_fences WHERE revision_id=?').get(old.revision_id).disposition,'cancelled');
+  db.batch=original;
+  const result=await publishPortalArticle(args);assert.equal(result.state,'verified');assert.notEqual(result.jobId,old.id);
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM portal_publication_jobs').get().n,2);
+  assert.equal(f.pub.prepare('SELECT count(*) AS n FROM public_routes').get().n,1);
+ }finally{f.close()}
+});
+test('legacy route and stale approval preflight block activation and job creation',async()=>{
+ const f=await fixture();try{
+  const args=activationArgs(f);
+  await assert.rejects(publishPortalArticle({...args,readerContext:{...readerContext,inventory:{...readerContext.inventory,slugs:['portal-example']}}}),/static content/);
+  await assert.rejects(publishPortalArticle({...args,expected:{...args.expected,generation:2}}));
+  await assert.rejects(publishPortalArticle({...args,mode:'production'}),/Staging publishing unavailable/);
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM portal_publication_jobs').get().n,0);
+  assert.equal(f.pub.prepare('SELECT count(*) AS n FROM public_routes').get().n,0);
  }finally{f.close()}
 });
