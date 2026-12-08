@@ -243,7 +243,7 @@ export async function loadPortalApproval(db,actor,id,expected,now){
  return {binding,draft,reviewer:evidence.reviewerName,reviewedAt:review.created_at,featured,placements};
 }
 
-export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetrics={}){
+export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetrics={},portal=null){
  try{
   if(!canStaff(actor,'studio:read'))problem('Access denied',403);
   const url=new URL(req.url);
@@ -360,13 +360,15 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
    ],'draft-created',id,draft.hash,now);
    return go(path(id));
   }
-  const match=url.pathname.match(/^\/studio\/doc\/([a-z0-9-]{1,80})(?:\/(edit|submit|review|reopen|assign|candidate|contract|featured-image|inline-image))?$/);
+  const match=url.pathname.match(/^\/studio\/doc\/([a-z0-9-]{1,80})(?:\/(edit|submit|review|reopen|assign|candidate|contract|featured-image|inline-image|portal-publish|portal-retry|portal-cancel))?$/);
   if(!match)problem('Not found',404);
   const [,id,action]=match,{d,ctx}=await getDoc(db,actor,id),draft=await inspectDraft(d.kind,d.content);
   const plan=JSON.parse(d.review_plan_json);
   if(!Array.isArray(plan)||!plan.length||await hash(JSON.stringify(plan))!==d.review_plan_hash||draft.hash!==d.current_revision_hash)problem('Stored revision or review plan failed integrity check',409);
   const editable=canStaff(actor,'document:edit',ctx),reviewable=canStaff(actor,'document:review',ctx);
   const versionFields=hidden('hash',d.current_revision_hash)+hidden('plan',d.review_plan_hash)+hidden('status',d.status)+hidden('generation',d.generation);
+  const portalExpected={revisionHash:d.current_revision_hash,planHash:d.review_plan_hash,reviewId:d.current_review_id,generation:d.generation};
+  const portalArgs={staffDb:db,actor,documentId:id,expected:portalExpected,now};
   if(action==='inline-image'){
    if(req.method!=='GET')problem('Method not allowed',405);
    const n=url.searchParams.get('index'),index=Number(n);
@@ -440,18 +442,56 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
      releasePanel=inlineReleaseControls({id,publication,eligible:reviewActive,prepared,preparationForm});
     }
    }
+   let portalPanel='',portalHistory='';
+   if(portal&&boss(actor)&&['overview','release','history'].includes(view)&&d.kind==='article'){
+    if(view==='history'){
+     try{
+      const jobs=await portal.history(portalArgs);
+      portalHistory='<section><h2>Staging publication history</h2><p class="muted">Recorded staging attempts; not production deployments.</p>'+(jobs.length?jobs.map(j=>'<div class="row"><strong>'+esc(j.state==='verified'?'Staging delivery verified':j.state==='cancelled'?'Cancelled before activation':'Awaiting reconciliation')+'</strong><br><small>'+esc(date(j.created_at))+' UTC</small>'+shortHash(j.payload_sha256,'Public snapshot')+'</div>').join(''):'<p>No portal publication attempts recorded.</p>')+'</section>';
+     }catch{portalHistory='<section><h2>Staging publication history</h2><p class="warning">Publication history unavailable.</p></section>'}
+    }else{
+     let readiness;
+     try{readiness=await portal.inspect(portalArgs)}catch{readiness={state:'blocked'}}
+     const fields=versionFields+hidden('reviewId',d.current_review_id??'');
+     const confirm=(action,label,note,jobId=null)=>form(path(id)+'/'+action,fields+(jobId?hidden('jobId',jobId):'')+verifyBox('confirm',note),label);
+     const attention=url.searchParams.get('portal')==='attention'?'<p class="warning">Request not completed. Inspect the recorded state before retrying; an article may already be visible on staging.</p>':'';
+     let details='';
+     if(readiness.state==='eligible'){
+      details='<p>Current public legal approval, content and route checks passed. Media processing and final checks occur during publication.</p><p><strong>Destination:</strong> Staging only, no search indexing.</p>'+(view==='release'?confirm('portal-publish','Publish article to staging','I confirm this exact reviewed article and its images are intended for public staging delivery and contain no confidential or premium-only material.'):link(path(id)+'?view=release','Publication controls','button secondary'));
+     }else if(readiness.state==='ready'){
+      details='<p class="warning">Publication requires reconciliation. '+(readiness.activated?'Public activation recorded; delivery verification may still be pending.':readiness.cancelled?'Cancellation fence recorded; complete cancellation to release the lock.':'Activation has not been confirmed. Do not assume the article is unpublished.')+' Document changes and involved staff role changes remain locked.</p>'+(view==='release'?(readiness.canRetry?confirm('portal-retry','Resume publication','Resume the same recorded publication job.',readiness.jobId):'')+(readiness.canCancel?confirm('portal-cancel','Cancel before activation','Cancel this job only if public activation has not occurred.',readiness.jobId):''):link(path(id)+'?view=release','Recover publication','button secondary'));
+     }else if(['verified','earlier'].includes(readiness.state)){
+      details='<p><strong>'+esc(readiness.state==='verified'?'Staging delivery verified':'Earlier revision verified on staging')+'</strong></p><p>Recorded verification: '+esc(date(readiness.finishedAt))+' UTC. This is not a production publication or a live availability guarantee.</p>'+(readiness.path?'<p><a href="https://public-staging.ruleandratio.in'+esc(readiness.path)+'" target="_blank" rel="noopener noreferrer">View staging article</a></p>':'<p class="warning">Current public database binding could not be confirmed.</p>')+'<p>Updates and withdrawal require a separate controlled workflow.</p>';
+     }else details='<p class="warning">Not ready for portal publication. Current explicit public approval, supported metadata, a free route, completed migrations and matching staging infrastructure are required. Existing legacy reservations are not eligible.</p>';
+     portalPanel='<section class="publication-delivery" data-portal-state="'+esc(readiness.state)+'"><h2>Staging publication</h2>'+attention+details+'</section>';
+     if(view==='release'&&!reserved&&readiness.state!=='blocked')releasePanel=portalPanel;
+     else if(view==='release')releasePanel=portalPanel+releasePanel;
+    }
+   }
    const proof='<article class="proof"><h2>'+esc(draft.data.title)+'</h2><p class="muted">'+esc(draft.data.description)+'</p>'+figure+preview+'</article>';
    const authorities='<section><h2>Supporting authorities</h2>'+(sourceList||'<p>No supporting authorities recorded.</p>')+'</section>';
    const metadata='<section><h2>Publication details</h2><dl class="meta-grid"><div><dt>Document kind</dt><dd>'+esc(kindNames[d.kind]??d.kind)+'</dd></div><div><dt>Slug</dt><dd>'+esc(draft.data.slug)+'</dd></div><div><dt>Author</dt><dd>'+esc(draft.data.author??'Not specified')+'</dd></div><div><dt>Jurisdiction</dt><dd>'+esc(draft.data.jurisdiction??'Not specified')+'</dd></div><div><dt>Updated (UTC)</dt><dd>'+esc(date(d.updated_at))+'</dd></div>'+(boss(actor)?'<div><dt>Reserved target</dt><dd>'+esc(reserved?.target??'Not reserved')+'</dd></div>':'')+'</dl>'+shortHash(d.current_revision_hash)+'</section>';
    const actions='<div class="actions">'+(editable?link(path(id)+'?view=edit','Edit content','button'):'')+(reviewable?link(path(id)+'?view=review','Review revision','button'):'')+(boss(actor)&&d.status==='approved'?link(path(id)+'?view=release',publication.status==='verified'?'Publication details':publication.status==='earlier'?'Review publication options':'Prepare release','button')+link(path(id)+'?view=settings','Reopen draft','button secondary'):'')+'</div>';
    const deliveryPanel=publicationPanel(publication,boss(actor));
-   const content={overview:actions+'<div class="grid"><div>'+proof+'</div><div>'+deliveryPanel+metadata+authorities+'</div></div>',edit:editMode==='structured'?editor:'<div class="grid"><div>'+editor+'</div><div>'+metadata+authorities+'</div></div>',review:'<div class="grid"><div>'+proof+reviewer+'</div><div>'+metadata+authorities+'</div></div>',release:'<div class="grid"><div>'+deliveryPanel+releasePanel+releaseHistory+'</div><div>'+metadata+'<section><h2>Publication safeguards</h2><p>Preparation creates a private contract, not a live publication. Explicit distribution scope and verification are required before transfer.</p></section></div></div>',history:(deployments?deploymentHistoryPanel(deployments,{id,admin:boss(actor),document:d,latest:publication}):'')+'<div class="grid"><div>'+history+releaseHistory+'</div><div>'+revisionList+'</div></div>',settings:'<div class="grid"><div>'+settingsPanel+'</div><div>'+metadata+'</div></div>'};
+   const content={overview:actions+'<div class="grid"><div>'+proof+'</div><div>'+portalPanel+deliveryPanel+metadata+authorities+'</div></div>',edit:editMode==='structured'?editor:'<div class="grid"><div>'+editor+'</div><div>'+metadata+authorities+'</div></div>',review:'<div class="grid"><div>'+proof+reviewer+'</div><div>'+metadata+authorities+'</div></div>',release:'<div class="grid"><div>'+deliveryPanel+releasePanel+releaseHistory+'</div><div>'+metadata+'<section><h2>Publication safeguards</h2><p>Preparation creates a private contract, not a live publication. Explicit distribution scope and verification are required before transfer.</p></section></div></div>',history:portalHistory+(deployments?deploymentHistoryPanel(deployments,{id,admin:boss(actor),document:d,latest:publication}):'')+'<div class="grid"><div>'+history+releaseHistory+'</div><div>'+revisionList+'</div></div>',settings:'<div class="grid"><div>'+settingsPanel+'</div><div>'+metadata+'</div></div>'};
    return layout(d.title,'<div class="doc-meta">'+state(d.status)+publicationBadge(publication)+'<span class="muted">'+esc(kindNames[d.kind]??d.kind)+'</span>'+link('/studio/documents','All publications')+'</div>'+documentTabs(id,view,allowed)+'<div class="warning">Private workspace — approval and release preparation do not deploy content.</div>'+content[view],200,{actor,active:'documents',breadcrumb:'Publications / '+(d.title||d.id),client:view==='edit'&&editMode==='structured'?authoringClient:null,mediaImages:!!asset||!!imagePanel||inlineAssets.length>0,editorMediaUpload:!!mediaBucket&&view==='edit'&&editable&&editMode==='structured'});
 
   }
   if(req.method!=='POST'||!action)problem('Method not allowed',405);
   const f=await readForm(req);
   if(f.get('hash')!==d.current_revision_hash||f.get('plan')!==d.review_plan_hash||f.get('status')!==d.status||f.get('generation')!==String(d.generation))problem('Document changed. Reload.',409);
+  if(['portal-publish','portal-retry','portal-cancel'].includes(action)){
+   if(!boss(actor))problem('Administrator required',403);
+   if(!portal)problem('Portal publishing is disabled',503);
+   if(d.kind!=='article'||d.status!=='approved'||!d.current_review_id||f.get('reviewId')!==d.current_review_id||f.get('confirm')!=='yes')problem('Current approval and explicit confirmation required',409);
+   const recovery=action!=='portal-publish',jobId=f.get('jobId');
+   const allowedFields=['hash','plan','status','generation','reviewId','confirm',...(recovery?['jobId']:[])];
+   if([...f.keys()].some(k=>!allowedFields.includes(k))||recovery&&!isId(jobId)||!recovery&&f.has('jobId'))problem('Invalid publication request',400);
+   try{
+    await portal.execute(action,{...portalArgs,...(recovery?{jobId}:{})});
+    return go(path(id)+'?view=release');
+   }catch{return go(path(id)+'?view=release&portal=attention')}
+  }
   const guard=docGuard(d,actor,action==='review'?'review':'edit');
   if(action==='edit'){
    if(!editable)problem('Access denied',403);
