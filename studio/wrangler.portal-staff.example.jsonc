@@ -1,0 +1,48 @@
+{
+  "name": "rr-staff-staging",
+  "main": "portal-staff-worker.mjs",
+  "compatibility_date": "2026-11-27",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "APP_MODE": "staff",
+    "APP_ORIGIN": "https://admin-staging.ruleandratio.in",
+    "ACCESS_ISSUER": "https://REPLACE.cloudflareaccess.com",
+    "ACCESS_AUDIENCE": "REPLACE",
+    "STUDIO_ENABLED": "false",
+    "PORTAL_PUBLISHING_MODE": "disabled"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rr-staff-staging",
+      "database_id": "REPLACE",
+      "migrations_dir": "migrations"
+    },
+    {
+      "binding": "PUBLIC_CONTENT",
+      "database_name": "rr-public-content-staging",
+      "database_id": "REPLACE",
+      "migrations_dir": "../publishing/migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "rr-media-staging"
+    },
+    {
+      "binding": "PUBLIC_MEDIA",
+      "bucket_name": "rr-public-derivatives-staging"
+    }
+  ],
+  "images": {
+    "binding": "IMAGES"
+  },
+  "services": [
+    {
+      "binding": "PUBLIC_READER",
+      "service": "rr-public-reader-staging"
+    }
+  ]
+}
