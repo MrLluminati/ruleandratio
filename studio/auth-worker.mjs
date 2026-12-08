@@ -63,7 +63,7 @@ export async function verifyMemberToken(token,issuer,clientId,nonce,keyset){
 const nativeTokenFetch=(url,options)=>globalThis.fetch(url,options);
 // Only constant stage/outcome labels and HTTP status codes; never log request URLs or exceptions.
 const authDiagnostic=event=>console.info(JSON.stringify(event));
-export function makeWorker({keyset=keys,fetchToken=nativeTokenFetch,clock=nowSeconds,diagnostic=authDiagnostic}={}){
+export function makeWorker({keyset=keys,fetchToken=nativeTokenFetch,clock=nowSeconds,diagnostic=authDiagnostic,portalRuntime=()=>null}={}){
  return {async scheduled(controller,env){await auditBilling(env,Math.floor(controller.scheduledTime/1000));},async fetch(req,env){
   let callbackStage=null;
   const report=(outcome,status)=>{if(callbackStage)try{diagnostic({event:'rr.auth.callback',stage:callbackStage,outcome,...(Number.isInteger(status)?{status}:{})})}catch{/* Diagnostics must not change authentication. */}};
@@ -82,7 +82,7 @@ export function makeWorker({keyset=keys,fetchToken=nativeTokenFetch,clock=nowSec
     const row=await first(db,'SELECT id,role,status FROM staff_accounts WHERE issuer=? AND subject=?',issuer,claims.sub);
     const actor=row&&{...row,kind:'staff',accessEmail:validEmail(claims.email)?claims.email:undefined};
     if(!canStaff(actor,'studio:read'))return forbidden();
-    if(env.STUDIO_ENABLED==='true'&&(u.pathname==='/studio'||u.pathname.startsWith('/studio/')))return editorialRoute(req,db,actor,now,env.MEDIA,{accountId:env.R2_METRICS_ACCOUNT_ID,token:env.R2_METRICS_TOKEN});
+    if(env.STUDIO_ENABLED==='true'&&(u.pathname==='/studio'||u.pathname.startsWith('/studio/')))return editorialRoute(req,db,actor,now,env.MEDIA,{accountId:env.R2_METRICS_ACCOUNT_ID,token:env.R2_METRICS_TOKEN},portalRuntime(env));
     if(req.method!=='GET')return response('Method not allowed',405,{allow:'GET'});
     if(!['/','/api/session'].includes(u.pathname))return page('Not found','<p>No such staff route.</p>',404);
     if(u.pathname==='/'&&env.STUDIO_ENABLED==='true')return redirect('/studio');
