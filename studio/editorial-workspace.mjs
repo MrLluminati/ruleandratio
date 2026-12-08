@@ -197,9 +197,13 @@ function docGuard(d,actor,cap){
 }
 // Read-only authorization for first-time portal publication. No route exposes
 // this private object, and no existing release contract authorizes publication.
+export function portalApprovalQuery(actor,binding){
+ return {sql:"SELECT d.id FROM editorial_documents d JOIN editorial_revisions v ON v.document_id=d.id AND v.sha256=d.current_revision_hash JOIN editorial_reviews r ON r.id=d.current_review_id JOIN staff_accounts reviewer ON reviewer.id=r.reviewer_id WHERE d.id=? AND d.kind='article' AND d.status='approved' AND d.current_revision_hash=? AND d.generation=? AND d.review_plan_hash=? AND d.review_plan_json=? AND v.content=? AND r.id=? AND r.document_id=d.id AND r.decision='approved' AND r.revision_hash=d.current_revision_hash AND r.review_plan_hash=d.review_plan_hash AND r.reviewer_id=? AND r.created_at=? AND r.evidence_json=? AND reviewer.status='active' AND reviewer.role IN ('owner','admin','reviewer') AND "+activeSQL+" AND NOT EXISTS(SELECT 1 FROM editorial_release_identities i WHERE i.document_id=d.id OR i.slug=? OR i.public_path=?)",args:[binding.documentId,binding.revisionHash,binding.generation,binding.planHash,binding.planJson,binding.raw,binding.reviewId,binding.reviewerId,binding.reviewedAt,binding.evidenceJson,actor.id,actor.role,binding.slug,binding.publicPath]};
+}
 export async function assertPortalApprovalCurrent(db,actor,binding){
  if(!canStaff(actor,'studio:read')||!boss(actor)||!binding)problem('Administrator required',403);
- const row=await first(db,"SELECT d.id FROM editorial_documents d JOIN editorial_revisions v ON v.document_id=d.id AND v.sha256=d.current_revision_hash JOIN editorial_reviews r ON r.id=d.current_review_id JOIN staff_accounts reviewer ON reviewer.id=r.reviewer_id WHERE d.id=? AND d.kind='article' AND d.status='approved' AND d.current_revision_hash=? AND d.generation=? AND d.review_plan_hash=? AND d.review_plan_json=? AND v.content=? AND r.id=? AND r.document_id=d.id AND r.decision='approved' AND r.revision_hash=d.current_revision_hash AND r.review_plan_hash=d.review_plan_hash AND r.reviewer_id=? AND r.created_at=? AND r.evidence_json=? AND reviewer.status='active' AND reviewer.role IN ('owner','admin','reviewer') AND "+activeSQL+" AND NOT EXISTS(SELECT 1 FROM editorial_release_identities i WHERE i.document_id=d.id OR i.slug=? OR i.public_path=?)",binding.documentId,binding.revisionHash,binding.generation,binding.planHash,binding.planJson,binding.raw,binding.reviewId,binding.reviewerId,binding.reviewedAt,binding.evidenceJson,actor.id,actor.role,binding.slug,binding.publicPath);
+ const {sql,args}=portalApprovalQuery(actor,binding);
+ const row=await first(db,sql,...args);
  if(!row)problem('Current public approval changed or legacy release identity requires reconciliation',409);
  return true;
 }

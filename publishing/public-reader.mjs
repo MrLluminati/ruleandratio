@@ -1,6 +1,6 @@
 import MarkdownIt from 'markdown-it';
 import {resolveArticleSeo} from '../src/lib/article-seo.mjs';
-import {readPublishedArticle,readActiveMedia} from './public-catalogue.mjs';
+import {readPublishedArticle,readActiveMedia,publicPayloadHash} from './public-catalogue.mjs';
 import {mediaPathPattern,replaceInlineTokens,readVerifiedDerivative} from './public-media-contract.mjs';
 
 // A staging-only reader. The generated shell and inventory come from the exact
@@ -121,7 +121,7 @@ export function createPublicReader({shell,inventory}){
    if(!article)return missing(request);
    if(article.publishedAt>Math.floor(Date.now()/1000)||article.updatedAt>Math.floor(Date.now()/1000))return unavailable(request);
    if(url.pathname!==canonical)return response(request,'',308,{'Location':canonical+url.search});
-   return response(request,renderArticle(shell,inventory,article),200);
+   return response(request,renderArticle(shell,inventory,article),200,{'X-RR-Public-Payload-SHA256':await publicPayloadHash(JSON.stringify(article.payload)),'X-RR-Public-Generation':String(article.generation)});
   }catch{return unavailable(request)}
  }};
 }
