@@ -6,6 +6,7 @@ import {mediaPathPattern,replaceInlineTokens,readVerifiedDerivative} from './pub
 // A staging-only reader. The generated shell and inventory come from the exact
 // same static build as the Worker assets; only public-content D1 and the
 // separate derivative bucket may be bound, never staff originals.
+export const readerContextPath='/rr-reader-context-check';
 export const readerOrigin='https://public-staging.ruleandratio.in';
 export const HEAD='<!--RR_PUBLIC_READER_HEAD-->',BODY='<!--RR_PUBLIC_READER_BODY-->';
 const sectionInfo={
@@ -95,6 +96,7 @@ export function createPublicReader({shell,inventory}){
   if(env.READER_MODE!=='staging'||env.READER_ORIGIN!==readerOrigin||url.origin!==readerOrigin)return errorPage(request,421,'Reader unavailable','This reader is restricted to its staging origin.');
   if(!['GET','HEAD'].includes(request.method))return errorPage(request,405,'Method not allowed','Only public reading is enabled.',{'Allow':'GET, HEAD'});
   try{
+   if(url.pathname===readerContextPath)return new Response(request.method==='HEAD'?null:await publicPayloadHash(JSON.stringify({shell,inventory})),{headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow','X-Content-Type-Options':'nosniff'}});
    if(url.pathname==='/portal-media'||url.pathname.startsWith('/portal-media/')){
     const m=mediaPathPattern.exec(url.pathname);
     if(!m)return missing(request);
