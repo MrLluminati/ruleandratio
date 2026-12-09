@@ -7,6 +7,7 @@ import {inspectDraft} from '../studio/editorial-workspace.mjs';
 import {publicCandidate} from '../studio/release-contract.mjs';
 import {projectInfo,canonicalDeployment,verifyLive} from './public-release-provenance.mjs';
 import {loadInlineCatalogueRelease,verifyInlineCatalogueTrees,verifyInlineCatalogueLive} from './inline-member-catalogue.mjs';
+import {loadFeaturedCatalogueRelease} from './featured-member-catalogue.mjs';
 
 const uuid=s=>typeof s==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(s);
 const digest=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
@@ -55,6 +56,7 @@ async function loadRelease(root,id,prior){
  const contract=JSON.parse(row.contract_json);
  ensure(contract?.releaseId===id&&row.release_id===id&&row.contract_sha256===sha(manifestBytes),'Requested release does not match the staff contract');
  if(contract.schema==='rr.inline-media-preparation.v1')return loadInlineCatalogueRelease(root,manifestBytes,prior);
+ if(contract.schema==='rr.media-preparation.v1')return loadFeaturedCatalogueRelease(root,manifestBytes,prior);
  ensure(contract.schema==='rr.release.v1','Unsupported release contract for member catalogue synchronisation');
  const m=parseManifest(manifestBytes);
  const draft=await inspectDraft(row.kind,row.content);
@@ -104,12 +106,12 @@ export async function synchronisePublicCatalogue(root,id,mode){
  const deployment=canonicalDeployment(info,project,commit);
  git(root,['merge-base','--is-ancestor',commit,'origin/main']);
  git(root,['merge-base','--is-ancestor',receipt.mergeCommit,commit]);
- if(release.source==='inline')verifyInlineCatalogueTrees(root,release,commit);
+ if(release.source==='inline'||release.source==='featured')verifyInlineCatalogueTrees(root,release,commit);
  else{
   const blob=createHash('sha1').update('blob '+candidate.length+'\0').update(candidate).digest('hex');
   for(const ref of [receipt.mergeCommit,commit])ensure(git(root,['ls-tree',ref,'--',checked.identity.destination])==='100644 blob '+blob+'\t'+checked.identity.destination,'Approved source bytes missing or changed in production history');
  }
- const live=release.source==='inline'?await verifyInlineCatalogueLive(release,deployment,commit):await verifyLive(deployment,commit,m.publicPath,m.artifactSha256);
+ const live=(release.source==='inline'||release.source==='featured')?await verifyInlineCatalogueLive(release,deployment,commit):await verifyLive(deployment,commit,m.publicPath,m.artifactSha256);
  const record=catalogueRecord(m,receiptHash,deployment,commit,live,Math.floor(Date.now()/1000));
  return completeCatalogueSync({record,mode,getState:()=>existing(root,record),insert:()=>memberD1(root,insertSQL(record)),revalidate:async()=>{
  const again=await loadRelease(root,id,release);
@@ -120,7 +122,7 @@ export async function synchronisePublicCatalogue(root,id,mode){
 async function main(){
  const args=process.argv.slice(2),root=git(process.cwd(),['rev-parse','--show-toplevel']);
  if(args.length===1&&args[0]==='--inventory'){
-  const staff=staffD1(root,'SELECT (SELECT COUNT(*) FROM editorial_public_deployment_receipts) AS staff_receipts,(SELECT COUNT(*) FROM editorial_inline_deployment_receipts) AS inline_staff_receipts');
+  const staff=staffD1(root,'SELECT (SELECT COUNT(*) FROM editorial_public_deployment_receipts) AS staff_receipts,(SELECT COUNT(*) FROM editorial_inline_deployment_receipts) AS inline_staff_receipts,(SELECT COUNT(*) FROM editorial_featured_deployment_receipts) AS featured_staff_receipts');
   const member=memberD1(root,"SELECT (SELECT COUNT(*) FROM member_public_catalogue_sync) AS managed_publications,(SELECT COUNT(*) FROM member_content_catalog WHERE access_level='public' AND status='published') AS public_catalogue,(SELECT COUNT(*) FROM member_content_catalog WHERE access_level='premium') AS premium_catalogue");
   console.log(JSON.stringify({staff:staff[0],member:member[0]}));return;
  }
