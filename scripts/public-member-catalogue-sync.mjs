@@ -51,7 +51,9 @@ function existing(root,r){
 }
 async function loadRelease(root,id,prior){
  const row=liveRow(root,id),manifestBytes=Buffer.from(row.contract_json);
- if(JSON.parse(row.contract_json)?.schema==='rr.inline-media-preparation.v1')return loadInlineCatalogueRelease(root,manifestBytes,prior);
+ const contract=JSON.parse(row.contract_json);
+ ensure(contract?.releaseId===id&&row.release_id===id&&row.contract_sha256===sha(manifestBytes),'Requested release does not match the staff contract');
+ if(contract.schema==='rr.inline-media-preparation.v1')return loadInlineCatalogueRelease(root,manifestBytes,prior);
  const m=parseManifest(manifestBytes);
  const draft=await inspectDraft(row.kind,row.content);
  const candidate=Buffer.from(publicCandidate({kind:row.kind},draft,{created_at:row.review_created},JSON.parse(row.evidence_json),m.preparedAt),'utf8');
