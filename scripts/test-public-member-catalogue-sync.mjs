@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {sha,parseLocalConfig} from './public-release-bridge.mjs';
-import {memberConfig,receiptBinding,catalogueRecord,insertSQL,existingState} from './public-member-catalogue-sync.mjs';
+import {memberConfig,receiptBinding,catalogueRecord,insertSQL,existingState,completeCatalogueSync} from './public-member-catalogue-sync.mjs';
 const doc='11111111-1111-1111-1111-111111111111',id='22222222-2222-2222-2222-222222222222',deployment={id:'33333333-3333-3333-3333-333333333333'},commit='a'.repeat(40),artifact='b'.repeat(64),html='c'.repeat(64),proof='d'.repeat(64);
 const m={documentId:doc,releaseId:id,contentKey:'rr-'+doc,title:'Reviewed legal note',slug:'reviewed-note',kind:'article',target:'public',publicPath:'/education/reviewed-note/',artifactSha256:artifact,preparedAt:1700000000};
 const manifest=Buffer.from(JSON.stringify(m)),r={schema:'rr.public-deployment-receipt.v1',state:'observed-deployed',releaseId:id,contractSha256:sha(manifest),artifactSha256:artifact,publicPath:m.publicPath,project:'ruleandratio',mergeCommit:commit,deployment,htmlSha256:html,proofSha256:proof,observedAt:'2023-11-15T00:00:00Z'};
@@ -104,4 +104,33 @@ test('inline sync requires live article and every derivative at both production 
  assert.deepEqual(calls,[['page',current,commit,m.publicPath,release.m.artifactSha256],...release.files.slice(1).flatMap(f=>[['image',current.url,f],['image','https://ruleandratio.in',f]])]);
  for(const origin of [current.url,'https://ruleandratio.in'])await assert.rejects(()=>verifyInlineCatalogueLive(release,current,commit,{page,image:async(u)=>{if(u===origin)throw Error('Media verification failed')}}),/Media verification failed/);
  await assert.rejects(()=>verifyInlineCatalogueLive(release,current,commit,{page:async()=>{throw Error('Page verification failed')},image}),/Page verification failed/);
+});
+
+test('sync completion gates check and apply behind current approval and deployment revalidation',async()=>{
+ for(const [mode,state,outcome] of [['--check','new','eligible'],['--check','already-synced','already-synced'],['--apply','already-synced','already-synced'],['--apply','new','inserted']]){
+  let current=state;const calls=[];
+  const result=await completeCatalogueSync({record,mode,getState:()=>{calls.push('read');return current},revalidate:async()=>{calls.push('revalidate')},insert:()=>{calls.push('insert');current='already-synced';return [{content_key:record.content_key}]}});
+  assert.deepEqual(result,{outcome,contentKey:record.content_key});
+  assert.deepEqual(calls,outcome==='inserted'?['read','revalidate','insert','read']:['read','revalidate','read']);
+ }
+ let writes=0;
+ await assert.rejects(()=>completeCatalogueSync({record,mode:'--apply',getState:()=> 'new',revalidate:async()=>{throw Error('Approval or deployment changed')},insert:()=>{writes++}}),/Approval or deployment changed/);
+ assert.equal(writes,0);
+ let read=0;
+ await assert.rejects(()=>completeCatalogueSync({record,mode:'--check',getState:()=>++read===1?'new':'already-synced',revalidate:async()=>{},insert:()=>{writes++}}),/Catalogue changed during verification/);
+ assert.equal(writes,0);
+});
+test('uncertain catalogue insert is reconciled only by exact guarded readback and never replayed',async()=>{
+ for(const state of ['already-synced','new','conflict','unavailable']){
+  let reads=0,writes=0;
+  const attempt=()=>completeCatalogueSync({record,mode:'--apply',getState:()=>{if(++reads===1)return 'new';if(state==='conflict'||state==='unavailable')throw Error('Unsafe readback');return state},revalidate:async()=>{},insert:()=>{writes++;throw Error('Uncertain transport result')}});
+  if(state==='already-synced')assert.deepEqual(await attempt(),{outcome:'reconciled',contentKey:record.content_key});
+  else await assert.rejects(attempt(),/inspect ledger before retrying/);
+  assert.equal(writes,1);assert.equal(reads,2);
+ }
+});
+test('explicit member Cloudflare account must match pinned staging account',()=>{
+ const config={name:'rr-members-staging',vars:{APP_MODE:'member',APP_ORIGIN:'https://account-staging.ruleandratio.in',PUBLIC_SITE_ORIGIN:'https://ruleandratio.in'},d1_databases:[{binding:'DB',database_name:'rr-members-staging',database_id:'76ee8d45-b917-4b2b-81ac-acceb7c1b1b1'}]};
+ assert.doesNotThrow(()=>memberConfig({...config,account_id:'dd1f027f6ec1fecff734b6f69b7b9579'}));
+ assert.throws(()=>memberConfig({...config,account_id:'wrong-account'}),/Unexpected member Cloudflare account/);
 });
