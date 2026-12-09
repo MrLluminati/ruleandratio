@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {inspectDraft} from '../studio/editorial-workspace.mjs';
 import {releaseIdentity,releaseContract,publicCandidate} from '../studio/release-contract.mjs';
-import {parseManifest,validatePublicRelease,checkCollision} from './public-release-bridge.mjs';
+import {parseManifest,validatePublicRelease,checkCollision,releaseChildEnvironment,run} from './public-release-bridge.mjs';
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const raw='---\ntitle: Synthetic public release\ndescription: Test only\nslug: bridge-fixture\ntype: education\nareas: [constitutional-law]\nauthor: Synthetic author\njurisdiction: TEST ONLY\ndraft: true\nsources:\n  - title: Synthetic source\n    url: https://example.invalid/source\n    kind: primary\n    pinpoint: Test paragraph\n---\nSynthetic content.\n';
 async function fixture(scope='restricted',slug='bridge-fixture'){
@@ -62,4 +62,14 @@ test('bridge rejects destination, nested slug, draft, statutory and generated-ro
   assert.throws(()=>checkCollision(root,identity),/generated route collision/);
  }finally{rmSync(root,{recursive:true,force:true})}
  assert.equal(releaseIdentity({id:'test-statute',kind:'statute'},{data:{slug:'test-act'}},'public').publicPath,'/bare-acts/acts/test-act/');
+});
+
+test('parent-only verification credentials never enter bridge subprocesses',()=>{
+ const env={...process.env,RR_PAGES_READ_TOKEN:'fixture-read',rr_access_client_id:'fixture-id',RR_ACCESS_CLIENT_SECRET:'fixture-secret',Rr_D1_Write_Token:'fixture-write',RR_FIXTURE_KEEP:'retained'};
+ const filtered=releaseChildEnvironment(env);
+ for(const key of ['RR_PAGES_READ_TOKEN','rr_access_client_id','RR_ACCESS_CLIENT_SECRET','Rr_D1_Write_Token'])assert.equal(Object.hasOwn(filtered,key),false);
+ assert.equal(filtered.RR_FIXTURE_KEEP,'retained');
+ assert.equal(env.RR_PAGES_READ_TOKEN,'fixture-read');
+ const out=run(process.execPath,['-e',"const denied=/^RR_(PAGES_READ_TOKEN|ACCESS_CLIENT_ID|ACCESS_CLIENT_SECRET|D1_WRITE_TOKEN)$/i; console.log(JSON.stringify({leaked:Object.keys(process.env).filter(k=>denied.test(k)),kept:process.env.RR_FIXTURE_KEEP}))"],process.cwd(),{env});
+ assert.deepEqual(JSON.parse(out),{leaked:[],kept:'retained'});
 });
