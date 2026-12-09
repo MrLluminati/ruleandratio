@@ -28,7 +28,7 @@ export async function validateMediaPreparation(raw,row,asset,{now=Math.floor(Dat
  ensure(identity.contentKey===row.reserved_key&&identity.slug===row.reserved_slug&&identity.publicPath===row.reserved_path,'Reserved identity mismatch');
  const rebuilt=mediaPreparationContract({releaseId:m.releaseId,identity,document:d,draft,review:r,evidence:ev,evidenceHash:sha(row.evidence_json),asset,actorId:row.release_actor,now:m.preparedAt});
  ensure(JSON.stringify(rebuilt)===JSON.stringify(m),'Media preparation binding differs');
- return {manifest:m,identity,asset,draft,review:r,evidence:ev};
+ return {manifest:m,identity,asset,draft,review:r,evidence:ev,approvalSnapshot:{evidenceJson:row.evidence_json,reviewPlanJson:row.review_plan_json}};
 }
 function privateDir(root,name){
  const dir=join(root,name);
