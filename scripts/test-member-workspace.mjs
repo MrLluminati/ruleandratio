@@ -101,6 +101,60 @@ test('authenticated member workflow: profile ownership, bookmarks, collections, 
   assert.equal((await call('/account/bookmarks',tokenA,{key:'public-note',operation:'add'})).headers.get('location'),'/account/library');assert.ok(library.includes('https://www.example.invalid/judgments/public-note/'));assert.ok(!library.includes('SECRET-PREMIUM-TEXT'));
   const deleted=await call('/account/collections/'+cid,tokenA,{operation:'delete',confirm:'yes'});assert.equal(deleted.status,303);assert.equal(deleted.headers.get('location'),'/account/collections');
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM member_collection_items').get().n,0);
+  // Direct list-based collection assignment: retain filters, ownership,
+  // existing bookmark requirement, capacity and duplicate protection.
+  assert.match(await (await call('/account/bookmarks')).text(),/Create collection/);
+  assert.equal((await call('/account/collections',tokenA,{name:'Quick cases'})).status,303);
+  assert.equal((await call('/account/collections',tokenA,{name:'Second cases'})).status,303);
+  assert.equal((await call('/account/collections',tokenB,{name:'Private B folder'})).status,303);
+  const quickId=sql.prepare("SELECT id FROM member_collections WHERE member_id='a' AND name='Quick cases'").get().id;
+  const secondId=sql.prepare("SELECT id FROM member_collections WHERE member_id='a' AND name='Second cases'").get().id;
+  const foreignId=sql.prepare("SELECT id FROM member_collections WHERE member_id='b'").get().id;
+  const quickPath='/account/collections/add-publication';
+  const quick={collectionId:quickId,key:'public-note',from:'bookmarks',q:'Public',kind:'all',access:'all'};
+  for(const page of ['/account/bookmarks?q=Public','/account/library?q=Public&kind=judgment&access=public']){
+   const list=await (await call(page)).text();
+   assert.match(list,/Add to collection/);assert.match(list,/Quick cases/);assert.match(list,/Second cases/);
+   assert.match(list,/name="collectionId" required/);assert.match(list,/action="\/account\/collections\/add-publication"/);
+   assert.doesNotMatch(list,/Private B folder/);
+  }
+  assert.doesNotMatch(await (await call('/account/library',tokenB)).text(),/Quick cases|Second cases|Add to collection/);
+  assert.equal((await call(quickPath,null,quick)).status,401);
+  assert.equal((await call(quickPath,tokenA,quick,'https://evil.invalid')).status,403);
+  assert.equal((await call(quickPath,tokenA,{...quick,collectionId:foreignId})).status,404);
+  assert.equal((await call(quickPath,tokenB,quick)).status,404);
+  assert.equal((await call(quickPath,tokenA,{...quick,from:'https://evil.invalid'})).status,400);
+  assert.equal((await call(quickPath,tokenA,{...quick,memberId:'b'})).status,400);
+  for(const key of ['unknown','withdrawn-note','private-note'])assert.equal((await call(quickPath,tokenA,{...quick,key})).status,409);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM member_collection_items').get().n,0);
+  const added=await call(quickPath,tokenA,quick);
+  assert.equal(added.status,303);assert.equal(added.headers.get('location'),'/account/bookmarks?q=Public&collection=added');
+  assert.match(await (await call(added.headers.get('location'))).text(),/Quick cases \(already added\)/);
+  assert.match(await (await call(added.headers.get('location'))).text(),/Publication is in your selected collection/);
+  assert.equal((await call(quickPath,tokenA,quick)).status,303);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM member_collection_items').get().n,1);
+  const libraryAdd=await call(quickPath,tokenA,{...quick,collectionId:secondId,from:'library',kind:'judgment',access:'public'});
+  assert.equal(libraryAdd.status,303);assert.equal(libraryAdd.headers.get('location'),'/account/library?q=Public&kind=judgment&access=public&collection=added');
+  assert.match(await (await call(libraryAdd.headers.get('location'))).text(),/In all collections/);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM member_collection_items').get().n,2);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM member_bookmarks').get().n,1);
+  assert.match(await (await call('/account/collections/'+secondId)).text(),/Public note/);
+  assert.equal((await call('/account/collections/'+secondId,tokenA,{operation:'remove',key:'public-note'})).status,303);
+  assert.match(await (await call('/account/bookmarks')).text(),/Add to collection/);
+  // A full collection must not silently report success or accept a 101st item.
+  for(let n=0;n<100;n++){
+   const k='capacity-test-'+n;
+   sql.prepare("INSERT INTO member_content_catalog VALUES (?,?,'article','public',?,'published')").run(k,k,'/education/'+k+'/');
+   sql.prepare('INSERT INTO member_collection_items VALUES (?,?,?,?)').run(secondId,'a',k,now);
+  }
+  assert.equal((await call(quickPath,tokenA,{...quick,collectionId:secondId})).status,409);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM member_collection_items WHERE collection_id=?').get(secondId).n,100);
+  assert.match(await (await call('/account/bookmarks')).text(),/No available collections/);
+  sql.exec("DELETE FROM member_collection_items WHERE collection_id='"+secondId+"'");
+  sql.exec("DELETE FROM member_content_catalog WHERE content_key LIKE 'capacity-test-%'");
+  assert.equal((await call('/account/collections/'+quickId,tokenA,{operation:'delete',confirm:'yes'})).status,303);
+  assert.equal((await call('/account/collections/'+secondId,tokenA,{operation:'delete',confirm:'yes'})).status,303);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM member_collection_items').get().n,0);
   sql.exec("UPDATE member_profiles SET status='suspended' WHERE id='a'");
   assert.equal((await call('/account')).status,401);
   assert.equal((await memberRoute(new Request(site+'/account'),DB,{id:'a',kind:'staff',role:'owner',status:'active'},await digest(tokenA),now,publicSite)).status,401);
