@@ -15,6 +15,7 @@ const q=value=>"CAST(X'"+Buffer.from(String(value),'utf8').toString('hex')+"' AS
 const project='ruleandratio';
 export function memberConfig(config){
  ensure(config.name==='rr-members-staging'&&config.vars?.APP_MODE==='member'&&config.vars?.APP_ORIGIN==='https://account-staging.ruleandratio.in'&&config.vars?.PUBLIC_SITE_ORIGIN==='https://ruleandratio.in'&&config.d1_databases?.length===1&&config.d1_databases[0].binding==='DB'&&config.d1_databases[0].database_name==='rr-members-staging'&&config.d1_databases[0].database_id==='76ee8d45-b917-4b2b-81ac-acceb7c1b1b1','Expected pinned member staging configuration');
+ if(config.account_id!==undefined)ensure(config.account_id==='dd1f027f6ec1fecff734b6f69b7b9579','Unexpected member Cloudflare account');
 }
 export function memberD1(root,sql){
  memberConfig(parseLocalConfig(readFileSync(join(root,'studio/wrangler.member.jsonc'),'utf8')));
@@ -24,9 +25,9 @@ export function memberD1(root,sql){
  return result[0].results;
 }
 export function receiptBinding(m,manifestBytes,row){
- ensure(row&&digest(row.receipt_sha256)&&sha(Buffer.from(row.receipt_json))===row.receipt_sha256,'Staff deployment receipt digest mismatch');
+ ensure(row&&typeof row.receipt_json==='string'&&Buffer.byteLength(row.receipt_json)<=256*1024&&digest(row.receipt_sha256)&&sha(Buffer.from(row.receipt_json))===row.receipt_sha256,'Staff deployment receipt digest mismatch');
  const r=JSON.parse(row.receipt_json);
- ensure(r.schema==='rr.public-deployment-receipt.v1'&&r.state==='observed-deployed'&&r.releaseId===m.releaseId&&row.release_id===m.releaseId&&r.contractSha256===sha(manifestBytes)&&r.artifactSha256===m.artifactSha256&&r.publicPath===m.publicPath&&r.project===project&&oid(r.mergeCommit)&&r.mergeCommit===row.merge_commit&&uuid(r.deployment?.id)&&r.deployment.id===row.deployment_id&&digest(r.htmlSha256)&&digest(r.proofSha256)&&Number.isSafeInteger(row.observed_at)&&Math.floor(Date.parse(r.observedAt)/1000)===row.observed_at&&row.observed_at>=m.preparedAt&&row.observed_at<=Math.floor(Date.now()/1000),'Receipt does not bind exact reviewed public release');
+ ensure(r?.schema==='rr.public-deployment-receipt.v1'&&r.state==='observed-deployed'&&r.releaseId===m.releaseId&&row.release_id===m.releaseId&&r.contractSha256===sha(manifestBytes)&&r.artifactSha256===m.artifactSha256&&r.publicPath===m.publicPath&&r.project===project&&oid(r.mergeCommit)&&r.mergeCommit===row.merge_commit&&uuid(r.deployment?.id)&&r.deployment.id===row.deployment_id&&digest(r.htmlSha256)&&digest(r.proofSha256)&&Number.isSafeInteger(row.observed_at)&&Math.floor(Date.parse(r.observedAt)/1000)===row.observed_at&&row.observed_at>=m.preparedAt&&row.observed_at<=Math.floor(Date.now()/1000),'Receipt does not bind exact reviewed public release');
  return r;
 }
 export function catalogueRecord(m,receiptHash,deployment,commit,live,observed){
@@ -54,6 +55,7 @@ async function loadRelease(root,id,prior){
  const contract=JSON.parse(row.contract_json);
  ensure(contract?.releaseId===id&&row.release_id===id&&row.contract_sha256===sha(manifestBytes),'Requested release does not match the staff contract');
  if(contract.schema==='rr.inline-media-preparation.v1')return loadInlineCatalogueRelease(root,manifestBytes,prior);
+ ensure(contract.schema==='rr.release.v1','Unsupported release contract for member catalogue synchronisation');
  const m=parseManifest(manifestBytes);
  const draft=await inspectDraft(row.kind,row.content);
  const candidate=Buffer.from(publicCandidate({kind:row.kind},draft,{created_at:row.review_created},JSON.parse(row.evidence_json),m.preparedAt),'utf8');
@@ -63,15 +65,37 @@ async function loadRelease(root,id,prior){
  const receipt=receiptBinding(m,manifestBytes,receipts[0]);
  return {m,checked,candidate,receipt,receiptHash:receipts[0].receipt_sha256,manifestHash:sha(manifestBytes),source:'standard'};
 }
-async function main(){
- const args=process.argv.slice(2),root=git(process.cwd(),['rev-parse','--show-toplevel']);
- if(args.length===1&&args[0]==='--inventory'){
-  const staff=staffD1(root,'SELECT (SELECT COUNT(*) FROM editorial_public_deployment_receipts) AS staff_receipts,(SELECT COUNT(*) FROM editorial_inline_deployment_receipts) AS inline_staff_receipts');
-  const member=memberD1(root,"SELECT (SELECT COUNT(*) FROM member_public_catalogue_sync) AS managed_publications,(SELECT COUNT(*) FROM member_content_catalog WHERE access_level='public' AND status='published') AS public_catalogue,(SELECT COUNT(*) FROM member_content_catalog WHERE access_level='premium') AS premium_catalogue");
-  console.log(JSON.stringify({staff:staff[0],member:member[0]}));return;
+// No automatic replay after an uncertain write. Read the existing guarded
+// catalogue identity once, and distinguish a reconciled result from a known insert.
+export async function completeCatalogueSync({record,mode,getState,revalidate,insert}){
+ ensure(['--check','--apply'].includes(mode),'Invalid catalogue sync mode');
+ const state=await getState();
+ ensure(['new','already-synced'].includes(state),'Invalid catalogue state');
+ await revalidate();
+ if(mode==='--check'||state==='already-synced'){
+  const current=await getState();
+  ensure(current===state,'Catalogue changed during verification; repeat the read-only check');
+  return {outcome:state==='new'?'eligible':'already-synced',contentKey:record.content_key};
  }
- const [id,mode,...extra]=args;
- ensure(uuid(id)&&['--check','--apply'].includes(mode)&&!extra.length,'Usage: node scripts/public-member-catalogue-sync.mjs <release-id> --check|--apply OR --inventory');
+ try{
+  const rows=await insert();
+  ensure(Array.isArray(rows)&&rows.length===1&&rows[0].content_key===record.content_key,'Catalogue insert did not return expected identity');
+ }catch{
+  // A transport error may occur after the atomic insert has committed. The
+  // normal existingState guard must confirm exact public identity and artifact.
+  // Never retry the insert in this execution, even if readback finds no row.
+  let observed;
+  try{observed=await getState()}catch{throw Error('Catalogue write outcome uncertain; inspect ledger before retrying')}
+  ensure(observed==='already-synced','Catalogue write not confirmed; inspect ledger before retrying');
+  return {outcome:'reconciled',contentKey:record.content_key};
+ }
+ ensure(await getState()==='already-synced','Catalogue readback failed; inspect ledger before retrying');
+ return {outcome:'inserted',contentKey:record.content_key};
+}
+
+// Trusted operator entry point, not a network API or a receipt-import interface.
+export async function synchronisePublicCatalogue(root,id,mode){
+ ensure(uuid(id)&&['--check','--apply'].includes(mode),'Invalid release ID or sync mode');
  verifyOrigin(root);
  const release=await loadRelease(root,id),{m,checked,candidate,receipt,receiptHash,manifestHash}=release;
  git(root,['fetch','origin','main']);
@@ -86,16 +110,25 @@ async function main(){
   for(const ref of [receipt.mergeCommit,commit])ensure(git(root,['ls-tree',ref,'--',checked.identity.destination])==='100644 blob '+blob+'\t'+checked.identity.destination,'Approved source bytes missing or changed in production history');
  }
  const live=release.source==='inline'?await verifyInlineCatalogueLive(release,deployment,commit):await verifyLive(deployment,commit,m.publicPath,m.artifactSha256);
- const record=catalogueRecord(m,receiptHash,deployment,commit,live,Math.floor(Date.now()/1000)),state=existing(root,record);
+ const record=catalogueRecord(m,receiptHash,deployment,commit,live,Math.floor(Date.now()/1000));
+ return completeCatalogueSync({record,mode,getState:()=>existing(root,record),insert:()=>memberD1(root,insertSQL(record)),revalidate:async()=>{
  const again=await loadRelease(root,id,release);
  ensure(again.source===release.source&&again.manifestHash===manifestHash&&again.receiptHash===receiptHash&&again.candidate.equals(candidate),'Staff release or receipt changed');
  ensure(JSON.stringify(deployment)===JSON.stringify(canonicalDeployment(await projectInfo(project,token),project,commit)),'Canonical deployment changed during sync');
- if(mode==='--apply'&&state==='new'){
-  const rows=memberD1(root,insertSQL(record));
-  ensure(rows.length===1&&rows[0].content_key===record.content_key,'Catalogue insert did not return expected identity');
-  ensure(existing(root,record)==='already-synced','Catalogue readback failed');
-  console.log('Verified public publication synced to member staging catalogue.');
- }else console.log(state==='already-synced'?'Exact publication already synced; no changes.':'Public publication verified; eligible for catalogue insertion. No changes.');
+ }});
+}
+async function main(){
+ const args=process.argv.slice(2),root=git(process.cwd(),['rev-parse','--show-toplevel']);
+ if(args.length===1&&args[0]==='--inventory'){
+  const staff=staffD1(root,'SELECT (SELECT COUNT(*) FROM editorial_public_deployment_receipts) AS staff_receipts,(SELECT COUNT(*) FROM editorial_inline_deployment_receipts) AS inline_staff_receipts');
+  const member=memberD1(root,"SELECT (SELECT COUNT(*) FROM member_public_catalogue_sync) AS managed_publications,(SELECT COUNT(*) FROM member_content_catalog WHERE access_level='public' AND status='published') AS public_catalogue,(SELECT COUNT(*) FROM member_content_catalog WHERE access_level='premium') AS premium_catalogue");
+  console.log(JSON.stringify({staff:staff[0],member:member[0]}));return;
+ }
+ const [id,mode,...extra]=args;
+ ensure(uuid(id)&&['--check','--apply'].includes(mode)&&!extra.length,'Usage: node scripts/public-member-catalogue-sync.mjs <release-id> --check|--apply OR --inventory');
+ const result=await synchronisePublicCatalogue(root,id,mode);
+ const messages={'inserted':'Verified public publication synced to member staging catalogue.','already-synced':'Exact publication already synced; no changes.','eligible':'Public publication verified; eligible for catalogue insertion. No changes.','reconciled':'Exact publication confirmed after uncertain insertion; no retry performed.'};
+ console.log(messages[result.outcome]);
  console.log('No premium body, entitlement, bookmark or collection was written.');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(e=>{console.error('Public member catalogue sync failed:',e.message);console.error('If a database operation was accepted, inspect the catalogue before retrying.');process.exitCode=1});
