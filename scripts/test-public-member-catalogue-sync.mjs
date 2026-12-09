@@ -58,3 +58,50 @@ test('Windows UTF-8 BOM in local configuration is accepted without relaxing data
  assert.throws(()=>memberConfig(parseLocalConfig('\uFEFF'+JSON.stringify({...config,name:'wrong'}))));
  assert.throws(()=>parseLocalConfig('\uFEFF{bad json}'));
 });
+
+import {inlineReceiptBinding,inlineCatalogueRelease,verifyInlineCatalogueLive} from './inline-member-catalogue.mjs';
+import {stringify} from 'yaml';
+
+function inlineFixture(){
+ const m={schema:'rr.inline-media-preparation.v1',state:'private-preparation-only',releaseId:id,documentId:doc,contentKey:'rr-'+doc,revisionSha256:sha('reviewed revision'),reviewId:doc,slug:'reviewed-inline-note',destination:'src/content/articles/reviewed-inline-note.md',publicPath:'/education/reviewed-inline-note/',target:'public',preparedAt:1700000000,placements:[{},{}]};
+ const raw=Buffer.from(JSON.stringify(m)),images=[Buffer.from('fixture media 1'),Buffer.from('fixture media 2')];
+ const refs=images.map(data=>({image:{src:'/media/featured-'+sha(data)+'.webp',sha256:sha(data),width:80,height:40},alt:'Alt',caption:'Caption',credit:'Credit'}));
+ const article=Buffer.from('---\n'+stringify({title:'Reviewed inline note',draft:false,slug:m.slug,type:'education',inlineImages:refs})+'---\nFirst.\n\n[[rr-public-inline:1]]\n\nSecond.\n\n[[rr-public-inline:2]]\n');
+ const files=[{name:'article.md',destination:m.destination,data:article},...images.map((data,i)=>({name:refs[i].image.src.slice(7),destination:'public'+refs[i].image.src,data}))];
+ const packageReceipt={schema:'rr.inline-media-release-package.v1',state:'private-not-authorized-for-transfer',releaseId:m.releaseId,preparationSha256:sha(raw),revisionSha256:m.revisionSha256,reviewId:m.reviewId,testOnly:false,artifacts:files.map(f=>({name:f.name,destination:f.destination,sha256:sha(f.data),bytes:f.data.length}))};
+ const receiptBytes=Buffer.from(JSON.stringify(packageReceipt,null,2)+'\n'),p={files,receipt:packageReceipt,receiptBytes,packageSha256:sha(receiptBytes)};
+ const observedAt='2023-11-15T00:00:00Z',observed=Math.floor(Date.parse(observedAt)/1000);
+ const r={schema:'rr.inline-media-deployment-receipt.v2',state:'observed-deployed',releaseId:m.releaseId,preparationSha256:sha(raw),packageSha256:p.packageSha256,revisionSha256:m.revisionSha256,reviewId:m.reviewId,publicPath:m.publicPath,prNumber:8,prHead:'b'.repeat(40),mergeCommit:'a'.repeat(40),deploymentCommit:'c'.repeat(40),ci:{run:100,attempt:1,cloudflareCheck:200},project:'ruleandratio',deployment:{id:deployment.id,url:'https://abcd1234.ruleandratio.pages.dev',endedOn:'2023-11-14T23:00:00Z'},artifacts:packageReceipt.artifacts,proofSha256:proof,htmlSha256:html,images:packageReceipt.artifacts.slice(1).map(a=>{const e={sha256:a.sha256,bytes:a.bytes,cacheControl:'public, max-age=31536000, immutable, no-transform'};return {path:'/'+a.destination.slice(7),immutable:e,canonical:e}}),observedAt};
+ const row=(patch={},columns={})=>{const receipt_json=JSON.stringify({...r,...patch});return {receipt_json,receipt_sha256:sha(receipt_json),release_id:m.releaseId,merge_commit:r.mergeCommit,deployment_commit:r.deploymentCommit,deployment_id:r.deployment.id,observed_at:observed,recorded_at:observed+1,...columns}};
+ return {m,raw,p,r,row};
+}
+
+test('inline registered receipt binds regenerated package and supplies only public article metadata',()=>{
+ const {m,raw,p,r,row}=inlineFixture();
+ assert.deepEqual(inlineReceiptBinding(m,raw,row(),p),r);
+ const release=inlineCatalogueRelease(m,raw,row(),p);
+ assert.equal(release.source,'inline');
+ assert.equal(release.m.title,'Reviewed inline note');
+ assert.equal(release.m.artifactSha256,sha(p.files[0].data));
+ assert.equal(release.files.length,3);
+ const member=catalogueRecord(release.m,release.receiptHash,deployment,commit,{htmlSha256:html,proofSha256:proof},1700100000);
+ assert.equal(member.title,'Reviewed inline note');
+ assert.equal(member.kind,'article');
+ assert.equal(member.staff_receipt_sha256,row().receipt_sha256);
+ assert.deepEqual(Object.keys(member).sort(),Object.keys(record).sort());
+ for(const patch of [{schema:'rr.inline-media-deployment-receipt.v1'},{state:'private'},{revisionSha256:proof},{reviewId:'other'},{releaseId:doc},{preparationSha256:proof},{packageSha256:proof},{publicPath:'/education/other/'},{project:'other'},{deploymentCommit:'f'.repeat(40)},{mergeCommit:'f'.repeat(40)},{ci:{run:0}},{artifacts:r.artifacts.slice(0,2)},{images:r.images.slice(1)},{images:r.images.map(a=>({...a,canonical:{...a.canonical,bytes:0}}))},{observedAt:'2099-01-01T00:00:00Z'}])assert.throws(()=>inlineReceiptBinding(m,raw,row(patch),p));
+ for(const columns of [{receipt_sha256:proof},{release_id:doc},{deployment_id:doc},{recorded_at:0},{observed_at:0}])assert.throws(()=>inlineReceiptBinding(m,raw,row({},columns),p));
+ assert.throws(()=>inlineReceiptBinding(m,raw,row(),{...p,receipt:{...p.receipt,preparationSha256:proof}}));
+ assert.throws(()=>inlineCatalogueRelease(m,raw,row(),{...p,files:[p.files[0],{...p.files[1],data:Buffer.from('changed')},p.files[2]]}));
+});
+
+test('inline sync requires live article and every derivative at both production origins',async()=>{
+ const {m,raw,p,row}=inlineFixture(),release=inlineCatalogueRelease(m,raw,row(),p);
+ const current={id:deployment.id,url:'https://abcd1234.ruleandratio.pages.dev'},calls=[],evidence={htmlSha256:html,proofSha256:proof};
+ const page=async(...args)=>{calls.push(['page',...args]);return evidence};
+ const image=async(...args)=>calls.push(['image',...args]);
+ assert.deepEqual(await verifyInlineCatalogueLive(release,current,commit,{page,image}),evidence);
+ assert.deepEqual(calls,[['page',current,commit,m.publicPath,release.m.artifactSha256],...release.files.slice(1).flatMap(f=>[['image',current.url,f],['image','https://ruleandratio.in',f]])]);
+ for(const origin of [current.url,'https://ruleandratio.in'])await assert.rejects(()=>verifyInlineCatalogueLive(release,current,commit,{page,image:async(u)=>{if(u===origin)throw Error('Media verification failed')}}),/Media verification failed/);
+ await assert.rejects(()=>verifyInlineCatalogueLive(release,current,commit,{page:async()=>{throw Error('Page verification failed')},image}),/Page verification failed/);
+});

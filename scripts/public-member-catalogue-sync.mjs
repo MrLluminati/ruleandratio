@@ -6,6 +6,7 @@ import {ensure,sha,git,npmRun,staffD1,liveRow,parseManifest,validatePublicReleas
 import {inspectDraft} from '../studio/editorial-workspace.mjs';
 import {publicCandidate} from '../studio/release-contract.mjs';
 import {projectInfo,canonicalDeployment,verifyLive} from './public-release-provenance.mjs';
+import {loadInlineCatalogueRelease,verifyInlineCatalogueTrees,verifyInlineCatalogueLive} from './inline-member-catalogue.mjs';
 
 const uuid=s=>typeof s==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(s);
 const digest=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
@@ -48,38 +49,46 @@ export function existingState(record,rows){
 function existing(root,r){
  return existingState(r,memberD1(root,`SELECT c.*,s.content_key AS managed_key,s.public_path AS managed_path,s.title AS managed_title,s.kind AS managed_kind,s.artifact_sha256,EXISTS(SELECT 1 FROM member_premium_content p WHERE p.content_key=c.content_key) AS has_premium FROM member_content_catalog c LEFT JOIN member_public_catalogue_sync s ON s.content_key=c.content_key WHERE c.content_key=${q(r.content_key)} OR c.public_path=${q(r.public_path)}`));
 }
-async function loadRelease(root,id){
- const row=liveRow(root,id),manifestBytes=Buffer.from(row.contract_json),m=parseManifest(manifestBytes);
+async function loadRelease(root,id,prior){
+ const row=liveRow(root,id),manifestBytes=Buffer.from(row.contract_json);
+ const contract=JSON.parse(row.contract_json);
+ ensure(contract?.releaseId===id&&row.release_id===id&&row.contract_sha256===sha(manifestBytes),'Requested release does not match the staff contract');
+ if(contract.schema==='rr.inline-media-preparation.v1')return loadInlineCatalogueRelease(root,manifestBytes,prior);
+ const m=parseManifest(manifestBytes);
  const draft=await inspectDraft(row.kind,row.content);
  const candidate=Buffer.from(publicCandidate({kind:row.kind},draft,{created_at:row.review_created},JSON.parse(row.evidence_json),m.preparedAt),'utf8');
  const checked=await validatePublicRelease(manifestBytes,candidate,row,{preparePR:true});
  const receipts=staffD1(root,`SELECT receipt_sha256,release_id,deployment_id,merge_commit,observed_at,receipt_json FROM editorial_public_deployment_receipts WHERE release_id=${q(id)} ORDER BY observed_at DESC,receipt_sha256 LIMIT 1`);
  ensure(receipts.length===1,'No verified staff deployment receipt for this release');
  const receipt=receiptBinding(m,manifestBytes,receipts[0]);
- return {m,checked,candidate,receipt,receiptHash:receipts[0].receipt_sha256,manifestHash:sha(manifestBytes)};
+ return {m,checked,candidate,receipt,receiptHash:receipts[0].receipt_sha256,manifestHash:sha(manifestBytes),source:'standard'};
 }
 async function main(){
  const args=process.argv.slice(2),root=git(process.cwd(),['rev-parse','--show-toplevel']);
  if(args.length===1&&args[0]==='--inventory'){
-  const staff=staffD1(root,'SELECT COUNT(*) AS staff_receipts FROM editorial_public_deployment_receipts');
+  const staff=staffD1(root,'SELECT (SELECT COUNT(*) FROM editorial_public_deployment_receipts) AS staff_receipts,(SELECT COUNT(*) FROM editorial_inline_deployment_receipts) AS inline_staff_receipts');
   const member=memberD1(root,"SELECT (SELECT COUNT(*) FROM member_public_catalogue_sync) AS managed_publications,(SELECT COUNT(*) FROM member_content_catalog WHERE access_level='public' AND status='published') AS public_catalogue,(SELECT COUNT(*) FROM member_content_catalog WHERE access_level='premium') AS premium_catalogue");
   console.log(JSON.stringify({staff:staff[0],member:member[0]}));return;
  }
  const [id,mode,...extra]=args;
  ensure(uuid(id)&&['--check','--apply'].includes(mode)&&!extra.length,'Usage: node scripts/public-member-catalogue-sync.mjs <release-id> --check|--apply OR --inventory');
+ verifyOrigin(root);
  const release=await loadRelease(root,id),{m,checked,candidate,receipt,receiptHash,manifestHash}=release;
- verifyOrigin(root);git(root,['fetch','origin','main']);
+ git(root,['fetch','origin','main']);
  const token=process.env.RR_PAGES_READ_TOKEN,info=await projectInfo(project,token),commit=info.canonical_deployment?.deployment_trigger?.metadata?.commit_hash;
  ensure(oid(commit),'Production commit unavailable');
  const deployment=canonicalDeployment(info,project,commit);
  git(root,['merge-base','--is-ancestor',commit,'origin/main']);
  git(root,['merge-base','--is-ancestor',receipt.mergeCommit,commit]);
- const blob=createHash('sha1').update('blob '+candidate.length+'\0').update(candidate).digest('hex');
- for(const ref of [receipt.mergeCommit,commit])ensure(git(root,['ls-tree',ref,'--',checked.identity.destination])==='100644 blob '+blob+'\t'+checked.identity.destination,'Approved source bytes missing or changed in production history');
- const live=await verifyLive(deployment,commit,m.publicPath,m.artifactSha256);
+ if(release.source==='inline')verifyInlineCatalogueTrees(root,release,commit);
+ else{
+  const blob=createHash('sha1').update('blob '+candidate.length+'\0').update(candidate).digest('hex');
+  for(const ref of [receipt.mergeCommit,commit])ensure(git(root,['ls-tree',ref,'--',checked.identity.destination])==='100644 blob '+blob+'\t'+checked.identity.destination,'Approved source bytes missing or changed in production history');
+ }
+ const live=release.source==='inline'?await verifyInlineCatalogueLive(release,deployment,commit):await verifyLive(deployment,commit,m.publicPath,m.artifactSha256);
  const record=catalogueRecord(m,receiptHash,deployment,commit,live,Math.floor(Date.now()/1000)),state=existing(root,record);
- const again=await loadRelease(root,id);
- ensure(again.manifestHash===manifestHash&&again.receiptHash===receiptHash&&again.candidate.equals(candidate),'Staff release or receipt changed');
+ const again=await loadRelease(root,id,release);
+ ensure(again.source===release.source&&again.manifestHash===manifestHash&&again.receiptHash===receiptHash&&again.candidate.equals(candidate),'Staff release or receipt changed');
  ensure(JSON.stringify(deployment)===JSON.stringify(canonicalDeployment(await projectInfo(project,token),project,commit)),'Canonical deployment changed during sync');
  if(mode==='--apply'&&state==='new'){
   const rows=memberD1(root,insertSQL(record));
