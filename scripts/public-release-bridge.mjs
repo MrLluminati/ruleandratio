@@ -14,8 +14,16 @@ export const ensure=(ok,msg)=>{if(!ok)throw Error(msg)};
 const clean=(s,max)=>typeof s==='string'&&s.trim().length>0&&s.length<=max;
 export const bytes=p=>{ensure(lstatSync(p).isFile()&&lstatSync(p).size<=1000000,'Input must be a regular file of at most 1 MB');return readFileSync(p)};
 export const git=(cwd,args)=>run('git',args,cwd);
+// These credentials are used by the parent verifier's scoped HTTPS requests only.
+// Never let Git, gh, npm, Wrangler or their descendants inherit them, including
+// on Windows where environment variable names are case-insensitive. Wrangler
+// retains its own separately configured authentication; this is not a sandbox.
+const parentOnlyCredentials=new Set(['RR_PAGES_READ_TOKEN','RR_ACCESS_CLIENT_ID','RR_ACCESS_CLIENT_SECRET','RR_D1_WRITE_TOKEN']);
+export function releaseChildEnvironment(env=process.env){
+ return Object.fromEntries(Object.entries(env).filter(([key])=>!parentOnlyCredentials.has(key.toUpperCase())));
+}
 export function run(cmd,args,cwd,{inherit=false,env=process.env}={}){
- const r=spawnSync(cmd,args,{cwd,env,shell:false,encoding:'utf8',stdio:inherit?'inherit':'pipe',maxBuffer:16*1024*1024});
+ const r=spawnSync(cmd,args,{cwd,env:releaseChildEnvironment(env),shell:false,encoding:'utf8',stdio:inherit?'inherit':'pipe',maxBuffer:16*1024*1024});
  // Report only safe process status, never private SQL, subprocess output or credentials.
  ensure(!r.error&&r.status===0,cmd+' operation failed'+(r.error?.code&&/^[A-Z0-9_]+$/.test(r.error.code)?' ('+r.error.code+')':Number.isInteger(r.status)?' (exit '+r.status+')':''));
  return r.stdout?.trim()??'';
@@ -73,6 +81,7 @@ export function parseLocalConfig(raw){return JSON.parse(raw.replace(/^\uFEFF/,''
 export function staffD1(root,sql){
  const config=parseLocalConfig(readFileSync(join(root,'studio/wrangler.staff.jsonc'),'utf8'));
  ensure(config.name==='rr-staff-staging'&&config.vars?.APP_MODE==='staff'&&config.vars?.APP_ORIGIN==='https://admin-staging.ruleandratio.in'&&config.d1_databases?.length===1&&config.d1_databases[0].binding==='DB'&&config.d1_databases[0].database_name==='rr-staff-staging'&&config.d1_databases[0].database_id==='39ba5a22-af4f-4556-861d-2fc0514794d7','Expected staff staging config');
+ if(config.account_id!==undefined)ensure(config.account_id==='dd1f027f6ec1fecff734b6f69b7b9579','Unexpected staff Cloudflare account');
  const args=['wrangler@4.169.1','d1','execute','DB','--remote','--config','studio/wrangler.staff.jsonc','--json','--command'];
  const output=npmRun('npx',[...args,sql],root);
  let result;try{result=JSON.parse(output)}catch{throw Error('Could not parse private D1 verification result')}
