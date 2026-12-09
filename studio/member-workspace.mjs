@@ -60,6 +60,27 @@ function contentRow(row,site,actions=''){
  return '<div class="row catalogue-row"><span class="card-icon">'+memberIcon('book')+'</span><div class="row-copy"><strong>'+(link?'<a href="'+esc(link)+'">'+esc(row.title)+'</a>':esc(row.title))+'</strong><div><span class="kind-label">'+esc(row.kind)+'</span><span class="access-label'+(row.access_level==='premium'?' premium':'')+'">'+(row.access_level==='premium'?'Premium':'Public')+'</span></div></div>'+(actions?'<div class="row-actions">'+actions+'</div>':'')+'</div>';
 }
 const empty=emptyPanel('bookmark','Nothing saved yet','Save a reviewed publication to return to it later.');
+// Same bounded collection and item inventory as the collection pages, scoped
+// to the authenticated member. Fetch once per list, not once per publication.
+async function collectionChoices(db,id,session){
+ const collections=await all(db,'SELECT m.id,m.name,(SELECT COUNT(*) FROM member_collection_items i WHERE i.collection_id=m.id AND i.member_id=m.member_id) AS item_count FROM member_collections m WHERE m.member_id=? AND '+active+' ORDER BY m.name,m.id LIMIT 50',id,...session);
+ const items=await all(db,'SELECT i.collection_id,i.content_key FROM member_collection_items i JOIN member_collections m ON m.id=i.collection_id AND m.member_id=i.member_id WHERE i.member_id=? AND '+active+' LIMIT 5000',id,...session);
+ const keys=new Set(items.map(i=>i.collection_id+':'+i.content_key));
+ return {collections,keys};
+}
+function collectionAction(row,choices,from,filters){
+ if(!choices.collections.length)return '<a class="button secondary-button collection-create-link" href="/account/collections">Create collection</a>';
+ const states=choices.collections.map(c=>({c,saved:choices.keys.has(c.id+':'+row.content_key)}));
+ if(states.every(s=>s.saved))return '<span class="saved-indicator">'+memberIcon('folder')+' In all collections</span>';
+ const options=states.map(({c,saved})=>'<option value="'+esc(c.id)+'"'+(saved||c.item_count>=100?' disabled':'')+'>'+esc(c.name+(saved?' (already added)':c.item_count>=100?' (full)':''))+'</option>').join('');
+ if(!states.some(s=>!s.saved&&s.c.item_count<100))return '<span class="muted collection-unavailable">No available collections</span>';
+ const body=hidden('key',row.content_key)+hidden('from',from)+hidden('q',filters.q)+hidden('kind',filters.kind)+hidden('access',filters.access)+'<label>Choose collection<select name="collectionId" required><option value="" selected disabled>Select a collection</option>'+options+'</select></label>';
+ return '<details class="quick-collection"><summary class="button secondary-button">'+memberIcon('folder')+' Add to collection</summary><div class="quick-collection-panel">'+form('/account/collections/add-publication',body,'Add')+'</div></details>';
+}
+const collectionFeedback=u=>u.searchParams.get('collection')==='added'?'<p class="profile-feedback" role="status">Publication is in your selected collection.</p>':'';
+async function addCollectionItem(db,cid,id,key,now,session){
+ await run(db,'INSERT INTO member_collection_items(collection_id,member_id,content_key,created_at) SELECT ?,?,?,? WHERE '+active+' AND EXISTS(SELECT 1 FROM member_collections WHERE id=? AND member_id=?) AND EXISTS(SELECT 1 FROM member_bookmarks b JOIN member_content_catalog c ON c.content_key=b.content_key WHERE b.member_id=? AND b.content_key=? AND c.status=?) AND (SELECT COUNT(*) FROM member_collection_items WHERE collection_id=? AND member_id=?)<100 ON CONFLICT DO NOTHING',cid,id,key,now,...session,cid,id,id,key,'published',cid,id);
+}
 export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billingEnv=null){
  try{
   if(!canMember(actor,'profile:read',{memberId:actor?.id})||typeof sessionHash!=='string'||!/^[a-f0-9]{64}$/.test(sessionHash))fail('Sign in to continue',401);
@@ -119,16 +140,18 @@ export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billin
     const filter=u.searchParams.get('access')??'all',access=['all','public','premium'].includes(filter)?filter:'all';
     const kindFilter=u.searchParams.get('kind')??'all',kinds=[['all','All types'],['judgment','Judgments'],['statute','Statutes'],['news','News'],['article','Articles'],['research','Research']],kind=kinds.some(([v])=>v===kindFilter)?kindFilter:'all';
     const catalogue=await all(db,"SELECT c.content_key,c.title,c.kind,c.access_level,c.public_path,EXISTS(SELECT 1 FROM member_bookmarks b WHERE b.member_id=? AND b.content_key=c.content_key) AS saved FROM member_content_catalog c WHERE c.status=? AND "+active+" AND (?='' OR instr(lower(c.title),lower(?))>0) AND (?='all' OR c.access_level=?) AND (?='all' OR c.kind=?) ORDER BY c.title,c.content_key LIMIT 100",id,'published',...session,q,q,access,access,kind,kind);
-    const browse=catalogue.map(c=>contentRow(c,publicSite,c.saved?'<span class="saved-indicator">'+memberIcon('bookmark')+' Saved</span>':form('/account/bookmarks',hidden('key',c.content_key)+hidden('operation','add'),'Save bookmark'))).join('');
+    const choices=catalogue.some(c=>c.saved)?await collectionChoices(db,id,session):null;
+    const browse=catalogue.map(c=>contentRow(c,publicSite,c.saved?'<span class="saved-indicator">'+memberIcon('bookmark')+' Saved</span>'+collectionAction(c,choices,'library',{q,kind,access}):form('/account/bookmarks',hidden('key',c.content_key)+hidden('operation','add'),'Save bookmark'))).join('');
     const search='<form class="search-bar library-search" method="get" action="/account/library"><label>Search publications<input name="q" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Search by title"></label><label>Publication type<select name="kind">'+kinds.map(([v,t])=>'<option value="'+v+'"'+(v===kind?' selected':'')+'>'+t+'</option>').join('')+'</select></label><label>Access<select name="access">'+[['all','All access'],['public','Public'],['premium','Premium']].map(([v,t])=>'<option value="'+v+'"'+(v===access?' selected':'')+'>'+t+'</option>').join('')+'</select></label><button type="submit">Search library</button></form>';
     const filtered=q||access!=='all'||kind!=='all';
-    return layout('Research library','<p class="lede">Discover reviewed judgments, statutes, articles and legal research.</p><section class="library-filter"><div class="panel-top"><h2>Explore publications</h2>'+(filtered?textLink('/account/library','Clear filters'):'')+'</div>'+search+'</section><section class="publication-list"><div class="panel-top"><h2>Publications</h2><span class="result-count">'+catalogue.length+' result'+(catalogue.length===1?'':'s')+(catalogue.length===100?' · first 100':'')+'</span></div>'+(browse||emptyPanel('search',filtered?'No matching publications':'No publications yet',filtered?'Try a different title or filter.':'Reviewed publications will appear here as they are added to the catalogue.'))+'</section>',200,undefined,'library',context);
+    return layout('Research library','<p class="lede">Discover reviewed judgments, statutes, articles and legal research.</p>'+collectionFeedback(u)+'<section class="library-filter"><div class="panel-top"><h2>Explore publications</h2>'+(filtered?textLink('/account/library','Clear filters'):'')+'</div>'+search+'</section><section class="publication-list"><div class="panel-top"><h2>Publications</h2><span class="result-count">'+catalogue.length+' result'+(catalogue.length===1?'':'s')+(catalogue.length===100?' · first 100':'')+'</span></div>'+(browse||emptyPanel('search',filtered?'No matching publications':'No publications yet',filtered?'Try a different title or filter.':'Reviewed publications will appear here as they are added to the catalogue.'))+'</section>',200,undefined,'library',context);
    }
    if(u.pathname==='/account/bookmarks'){
     const q=(u.searchParams.get('q')??'').trim().slice(0,120);
     const bookmarks=await all(db,"SELECT c.* FROM member_bookmarks b JOIN member_content_catalog c ON c.content_key=b.content_key WHERE b.member_id=? AND c.status=? AND "+active+" AND (?='' OR instr(lower(c.title),lower(?))>0) ORDER BY b.created_at DESC,c.content_key LIMIT 500",id,'published',...session,q,q);
-    const saved=bookmarks.map(b=>contentRow(b,publicSite,form('/account/bookmarks',hidden('key',b.content_key)+hidden('operation','remove'),'Remove bookmark'))).join('');
-    return layout('Bookmarks','<p class="lede">Your personal reading list. Return to saved publications whenever you need them.</p><section class="library-filter"><div class="panel-top"><h2>Find saved publications</h2>'+textLink('/account/library','Browse library')+'</div><form class="search-bar bookmark-search" method="get" action="/account/bookmarks"><label>Search bookmarks<input name="q" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Search saved titles"></label><button type="submit">Search</button></form></section><section class="publication-list"><div class="panel-top"><h2>Saved publications</h2><span class="result-count">'+bookmarks.length+' '+(bookmarks.length===1?'publication':'publications')+'</span></div>'+(saved||emptyPanel('bookmark',q?'No matching bookmarks':'Your reading list is empty',q?'Try another title.':'Save useful publications from the research library.','<a class="button secondary-button" href="'+(q?'/account/bookmarks':'/account/library')+'">'+(q?'Clear search':'Browse library')+'</a>'))+'</section>',200,undefined,'bookmarks',context);
+    const choices=bookmarks.length?await collectionChoices(db,id,session):null;
+    const saved=bookmarks.map(b=>contentRow(b,publicSite,collectionAction(b,choices,'bookmarks',{q,kind:'all',access:'all'})+form('/account/bookmarks',hidden('key',b.content_key)+hidden('operation','remove'),'Remove bookmark'))).join('');
+    return layout('Bookmarks','<p class="lede">Your personal reading list. Return to saved publications whenever you need them.</p>'+collectionFeedback(u)+'<section class="library-filter"><div class="panel-top"><h2>Find saved publications</h2>'+textLink('/account/library','Browse library')+'</div><form class="search-bar bookmark-search" method="get" action="/account/bookmarks"><label>Search bookmarks<input name="q" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Search saved titles"></label><button type="submit">Search</button></form></section><section class="publication-list"><div class="panel-top"><h2>Saved publications</h2><span class="result-count">'+bookmarks.length+' '+(bookmarks.length===1?'publication':'publications')+'</span></div>'+(saved||emptyPanel('bookmark',q?'No matching bookmarks':'Your reading list is empty',q?'Try another title.':'Save useful publications from the research library.','<a class="button secondary-button" href="'+(q?'/account/bookmarks':'/account/library')+'">'+(q?'Clear search':'Browse library')+'</a>'))+'</section>',200,undefined,'bookmarks',context);
    }
    if(u.pathname==='/account/collections'){
     const collections=await all(db,"SELECT m.id,m.name,m.created_at,(SELECT COUNT(*) FROM member_collection_items i JOIN member_content_catalog c ON c.content_key=i.content_key WHERE i.collection_id=m.id AND i.member_id=m.member_id AND c.status='published') AS items FROM member_collections m WHERE m.member_id=? AND "+active+" ORDER BY m.created_at DESC,m.id LIMIT 50",id,...session);
@@ -194,6 +217,20 @@ export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billin
    else await run(db,'DELETE FROM member_bookmarks WHERE member_id=? AND content_key=? AND '+active,id,key,...session);
    return go(op==='add'?'/account/library':'/account/bookmarks');
   }
+  if(u.pathname==='/account/collections/add-publication'){
+   fields('collectionId','key','from','q','kind','access');
+   const cid=f.get('collectionId'),key=f.get('key'),from=f.get('from'),q=f.get('q'),kind=f.get('kind'),access=f.get('access');
+   if(!canMember(actor,'bookmark:manage',{memberId:id})||!validId(cid)||!validId(key)||!['library','bookmarks'].includes(from)||!clean(q,120)||!['all','judgment','statute','news','article','research'].includes(kind)||!['all','public','premium'].includes(access)||(from==='bookmarks'&&(kind!=='all'||access!=='all')))fail('Invalid collection request');
+   if(!await first(db,'SELECT id FROM member_collections WHERE id=? AND member_id=? AND '+active,cid,id,...session))fail('Collection not found',404);
+   await addCollectionItem(db,cid,id,key,now,session);
+   const saved=await first(db,"SELECT i.content_key FROM member_collection_items i JOIN member_collections m ON m.id=i.collection_id AND m.member_id=i.member_id JOIN member_bookmarks b ON b.content_key=i.content_key AND b.member_id=i.member_id JOIN member_content_catalog c ON c.content_key=i.content_key WHERE i.collection_id=? AND i.member_id=? AND i.content_key=? AND c.status='published' AND "+active,cid,id,key,...session);
+   if(!saved)fail('Publication could not be added. Check your bookmark and collection capacity.',409);
+   const params=new URLSearchParams();
+   if(q)params.set('q',q);
+   if(from==='library'){params.set('kind',kind);params.set('access',access)}
+   params.set('collection','added');
+   return go('/account/'+from+'?'+params.toString());
+  }
   const name=()=>{const n=f.get('name');if(!clean(n,80)||!n.trim())fail('Enter a valid collection name');return n.trim()};
   if(u.pathname==='/account/collections'){
    fields('name');
@@ -208,7 +245,7 @@ export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billin
    else if(op==='delete'){fields('operation','confirm');if(f.get('confirm')!=='yes')fail('Confirm deletion');await run(db,'DELETE FROM member_collections WHERE id=? AND member_id=? AND '+active,cid,id,...session);return go('/account/collections')}
    else if(op==='add'||op==='remove'){
     fields('operation','key');const key=f.get('key');if(!validId(key))fail('Invalid content key');
-    if(op==='add')await run(db,'INSERT INTO member_collection_items(collection_id,member_id,content_key,created_at) SELECT ?,?,?,? WHERE '+active+' AND EXISTS(SELECT 1 FROM member_collections WHERE id=? AND member_id=?) AND EXISTS(SELECT 1 FROM member_bookmarks b JOIN member_content_catalog c ON c.content_key=b.content_key WHERE b.member_id=? AND b.content_key=? AND c.status=?) AND (SELECT COUNT(*) FROM member_collection_items WHERE collection_id=? AND member_id=?)<100 ON CONFLICT DO NOTHING',cid,id,key,now,...session,cid,id,id,key,'published',cid,id);
+    if(op==='add')await addCollectionItem(db,cid,id,key,now,session);
     else await run(db,'DELETE FROM member_collection_items WHERE collection_id=? AND member_id=? AND content_key=? AND '+active,cid,id,key,...session);
    }else fail('Invalid operation');
    return go('/account/collections/'+cid);
