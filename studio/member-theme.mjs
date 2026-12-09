@@ -71,6 +71,31 @@ section,article{border-radius:var(--radius);box-shadow:0 3px 12px #08223d05;padd
 .quick-collection-panel .muted{font-size:12px;margin:6px 0}
 @media(max-width:760px){.quick-collection-panel{width:min(240px,100%)}}
 
+/* Native top-layer popover: opening the picker never changes row dimensions.
+   Anchor to its own trigger where supported; otherwise center in the viewport. */
+.collection-trigger{min-height:38px;font-size:12px;padding:8px 11px;gap:6px;white-space:nowrap}
+.collection-trigger .nav-icon{width:15px;height:15px;flex:none}
+.quick-collection-panel.collection-popover{position:fixed;inset:0;margin:auto;width:300px;max-width:calc(100vw - 24px);height:max-content;max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;background:white;border:1px solid #d7e0e8;border-radius:10px;padding:12px;box-shadow:0 14px 42px #08223d26;box-sizing:border-box;color:var(--ink)}
+@supports(position-area:bottom span-left){.quick-collection-panel.collection-popover{inset:auto;margin:6px 0;position-area:bottom span-left;justify-self:end;align-self:start;position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;max-height:min(460px,calc(100dvh - 24px))}}
+.collection-popover-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;color:var(--navy);font-size:14px}
+.collection-popover .collection-close{width:28px;height:28px;min-height:28px;padding:0;font-size:20px;font-weight:400;background:transparent;color:var(--muted);border:0}
+.collection-popover .collection-close:hover{background:#eef3f7}
+.collection-popover form{margin:0}
+.collection-popover .collection-checklist{min-width:0;border:0;padding:0;margin:0 0 10px;max-height:220px;overflow:auto;overscroll-behavior:contain}
+.collection-popover .collection-choice{display:flex;align-items:center;gap:10px;padding:9px 8px;border-radius:6px;margin:0;cursor:pointer;font-weight:550;font-size:13px;min-width:0}
+.collection-popover .collection-choice:hover{background:#f0f4f7}
+.collection-popover .collection-choice:has(input:checked){background:#edf3f9}
+.collection-popover .collection-choice:has(input:disabled){opacity:.6;cursor:not-allowed}
+.collection-popover .collection-choice input{width:16px;height:16px;flex:none;margin:0;accent-color:var(--navy)}
+.collection-popover .collection-choice span{overflow-wrap:anywhere}
+.collection-popover .collection-choice small{font-weight:400;color:var(--muted)}
+.row .collection-popover form button.collection-save,.row .collection-popover .collection-new form button{background:var(--navy);border-color:var(--navy);color:white;width:100%}
+.row .collection-popover form button.collection-save:hover,.row .collection-popover .collection-new form button:hover{background:var(--navy2)}
+.collection-popover .collection-new{border-top:1px solid var(--border);padding-top:10px;margin-top:10px}
+.collection-popover .collection-new summary{display:flex;justify-content:flex-start;width:100%;gap:8px;border:0;background:transparent;padding:8px;color:var(--navy)}
+.collection-popover .collection-new summary:hover{background:#f0f4f7}
+.collection-popover .collection-new[open] form{margin-top:10px}
+
 `;
 const paths={
  dashboard:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',

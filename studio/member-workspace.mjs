@@ -78,19 +78,21 @@ function collectionAction(row,choices,from,filters=defaultFilters,returnCollecti
  const states=choices.collections.map(c=>({c,added:choices.keys.has(c.id+':'+row.content_key)}));
  const count=states.filter(s=>s.added).length;
  if(!saved&&!count)return '';
+ const menuId='collections-'+crypto.randomUUID();
  const body=hidden('key',row.content_key)+returnFields(from,filters,returnCollection);
+ // Each checkbox has a unique field name; readForm still rejects duplicate
+ // fields. The snapshot scopes changes to folders actually shown by this menu.
+ const snapshot=JSON.stringify(states.map(({c,added})=>[c.id,added?1:0]));
  const options=states.map(({c,added})=>{
   const allowed=added||saved&&c.item_count<100;
-  const label=added?'Remove from '+c.name:'Add to '+c.name+(c.item_count>=100?' (full)':'');
-  return '<option value="'+(added?'remove:':'add:')+esc(c.id)+'"'+(allowed?'':' disabled')+'>'+esc(label)+'</option>';
+  return '<label class="collection-choice"><input type="checkbox" name="member-'+esc(c.id)+'" value="yes"'+(added?' checked':'')+(allowed?'':' disabled')+'><span>'+esc(c.name)+(!added&&c.item_count>=100?' <small>(full)</small>':'')+'</span></label>';
  }).join('');
  const available=states.some(s=>s.added||saved&&s.c.item_count<100);
- const current=count?'<p class="collection-current">In '+count+' collection'+(count===1?'':'s')+'</p>':'<p class="collection-current">Not in a collection</p>';
- const selection=available?form('/account/collections/manage-publication',body+hidden('operation','change')+'<label>Choose an action<select name="selection" required><option value="" selected disabled>Select a collection action</option>'+options+'</select></label>','Apply'):'<p class="muted">'+(states.length?'No available collection actions.':'No collections yet.')+'</p>';
- const create=saved&&choices.collections.length<50?'<div class="collection-new">'+form('/account/collections/manage-publication',body+hidden('operation','create')+'<label>New collection<input name="name" required maxlength="80" placeholder="Collection name"></label>','Create & add')+'</div>':saved?'<p class="muted">Collection limit reached (50).</p>':'<p class="muted">Bookmark this publication to add it to another collection.</p>';
- return '<details class="quick-collection"><summary class="button secondary-button" aria-label="'+esc('Manage collections for '+row.title)+'" title="Manage collections">'+memberIcon('folder')+'<span>Collections'+(count?' ('+count+')':'')+'</span></summary><div class="quick-collection-panel">'+current+selection+create+'</div></details>';
+ const selection=states.length?'<form method="post" action="/account/collections/manage-publication">'+body+hidden('operation','memberships')+hidden('snapshot',snapshot)+'<fieldset class="collection-checklist"><legend class="sr-only">Select collections for this publication</legend>'+options+'</fieldset>'+(available?'<button type="submit" class="collection-save">Save changes</button>':'<p class="muted">No available collection changes.</p>')+'</form>':'<p class="muted collection-empty">No collections yet.</p>';
+ const create=saved&&choices.collections.length<50?'<details class="collection-new"><summary class="button secondary-button">'+memberIcon('folder')+' New collection</summary>'+form('/account/collections/manage-publication',body+hidden('operation','create')+'<label>Collection name<input name="name" required maxlength="80" placeholder="Collection name"></label>','Add')+'</details>':saved?'<p class="muted">Collection limit reached (50).</p>':'<p class="muted">Bookmark this publication to add it to another collection.</p>';
+ return '<div class="quick-collection"><button type="button" class="button secondary-button collection-trigger" popovertarget="'+menuId+'" aria-label="'+esc('Manage collections for '+row.title)+'" title="Manage collections">'+memberIcon('folder')+'<span>Collections'+(count?' ('+count+')':'')+'</span>'+memberIcon('chevron')+'</button><div popover="auto" id="'+menuId+'" class="quick-collection-panel collection-popover" role="group" aria-label="Manage collections"><div class="collection-popover-head"><strong>Collections</strong><button type="button" class="collection-close" popovertarget="'+menuId+'" popovertargetaction="hide" aria-label="Close collections">×</button></div>'+selection+create+'</div></div>';
 }
-const collectionFeedback=u=>{const message=new Map([['added','Publication is in your selected collection.'],['removed','Publication removed from the selected collection.'],['created','Collection created and publication added.']]).get(u.searchParams.get('collection'));return message?'<p class="profile-feedback" role="status">'+esc(message)+'</p>':''};
+const collectionFeedback=u=>{const message=new Map([['added','Publication is in your selected collection.'],['removed','Publication removed from the selected collection.'],['created','Collection created and publication added.'],['updated','Collection memberships updated.']]).get(u.searchParams.get('collection'));return message?'<p class="profile-feedback" role="status">'+esc(message)+'</p>':''};
 async function listReturn(f,db,id,session){
  const from=f.get('from'),q=f.get('q'),kind=f.get('kind'),access=f.get('access'),cid=f.get('returnCollection');
  if(!['library','bookmarks','dashboard','collection'].includes(from)||!clean(q,120)||!['all','judgment','statute','news','article','research'].includes(kind)||!['all','public','premium'].includes(access)||typeof cid!=='string'||(from!=='library'&&(kind!=='all'||access!=='all'))||(!['library','bookmarks'].includes(from)&&q!=='')||(from==='collection'?!validId(cid):cid!==''))fail('Invalid return context');
@@ -244,6 +246,39 @@ export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billin
    else await run(db,'DELETE FROM member_bookmarks WHERE member_id=? AND content_key=? AND '+active,id,key,...session);
    if(destination&&op==='add'&&!await first(db,'SELECT b.content_key FROM member_bookmarks b JOIN member_content_catalog c ON c.content_key=b.content_key WHERE b.member_id=? AND b.content_key=? AND c.status=? AND '+active,id,key,'published',...session))fail('Publication could not be bookmarked. Check your bookmark capacity.',409);
    return go(destination?destination():op==='add'?'/account/library':'/account/bookmarks');
+  }
+  if(u.pathname==='/account/collections/manage-publication'&&f.get('operation')==='memberships'){
+   const key=f.get('key'),destination=await listReturn(f,db,id,session);
+   if(!canMember(actor,'bookmark:manage',{memberId:id})||!validId(key))fail('Invalid collection request');
+   let snapshot;try{snapshot=JSON.parse(f.get('snapshot')??'')}catch{fail('Invalid collection selection')}
+   if(!Array.isArray(snapshot)||snapshot.length<1||snapshot.length>50||snapshot.some(x=>!Array.isArray(x)||x.length!==2||!validId(x[0])||![0,1].includes(x[1]))||new Set(snapshot.map(x=>x[0])).size!==snapshot.length)fail('Invalid collection selection');
+   fields('key','from','q','kind','access','returnCollection','operation','snapshot',...snapshot.map(([cid])=>'member-'+cid));
+   const desired=snapshot.map(([cid,before])=>{
+    const field='member-'+cid;
+    if(f.has(field)&&f.get(field)!=='yes')fail('Invalid collection selection');
+    return {id:cid,before,after:f.has(field)?1:0};
+   });
+   const choices=await collectionChoices(db,id,session),owned=new Set(choices.collections.map(c=>c.id));
+   if(desired.some(d=>!owned.has(d.id)))fail('Collection not found',404);
+   // Guard the whole snapshot inside the same D1 transaction as the writes.
+   // A stale membership, unavailable bookmark, withdrawn article, invalid owner,
+   // full destination or expired session aborts the entire batch, not just one row.
+   // SQLite CASE evaluates only the selected branch; invalid JSON raises a
+   // statement error so D1 rolls back before any membership change can commit.
+   const guard=statement(db,`WITH desired AS (SELECT json_extract(value,'$.id') AS cid,json_extract(value,'$.before') AS was,json_extract(value,'$.after') AS want FROM json_each(?))
+    SELECT CASE WHEN `+active+` AND EXISTS(SELECT 1 FROM member_content_catalog WHERE content_key=? AND status='published')
+    AND NOT EXISTS(SELECT 1 FROM desired d WHERE
+     NOT EXISTS(SELECT 1 FROM member_collections m WHERE m.id=d.cid AND m.member_id=?)
+     OR d.was<>EXISTS(SELECT 1 FROM member_collection_items i WHERE i.collection_id=d.cid AND i.member_id=? AND i.content_key=?)
+     OR (d.want=1 AND d.was=0 AND ((SELECT COUNT(*) FROM member_collection_items i WHERE i.collection_id=d.cid AND i.member_id=?)>=100
+      OR NOT EXISTS(SELECT 1 FROM member_bookmarks b WHERE b.member_id=? AND b.content_key=?))))
+    THEN 1 ELSE json('invalid') END AS verified`,JSON.stringify(desired),...session,key,id,id,key,id,id,key);
+   const changes=desired.filter(d=>d.before!==d.after);
+   const operations=changes.map(d=>d.after?collectionItemStatement(db,d.id,id,key,now,session):statement(db,'DELETE FROM member_collection_items WHERE collection_id=? AND member_id=? AND content_key=? AND '+active,d.id,id,key,...session));
+   try{await db.batch([guard,...operations])}catch{fail('Collection selection changed or is unavailable. Reopen the menu and try again.',409)}
+   const after=await collectionChoices(db,id,session);
+   if(desired.some(d=>after.keys.has(d.id+':'+key)!==Boolean(d.after)))fail('Collection changes could not be confirmed. Reopen the menu before retrying.',409);
+   return go(destination('updated'));
   }
   if(u.pathname==='/account/collections/manage-publication'){
    fields('key','from','q','kind','access','returnCollection','operation','selection','name');
