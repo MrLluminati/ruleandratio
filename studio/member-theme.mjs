@@ -55,6 +55,22 @@ section,article{border-radius:var(--radius);box-shadow:0 3px 12px #08223d05;padd
 .quick-collection{max-width:100%;min-width:0}.quick-collection summary,.collection-create-link{min-height:36px;font-size:12px;padding:8px 12px;gap:6px}.quick-collection summary{list-style:none;cursor:pointer}.quick-collection summary::-webkit-details-marker{display:none}.quick-collection summary:focus-visible{outline:3px solid var(--gold-dark);outline-offset:3px}.quick-collection summary .nav-icon{width:15px;height:15px}.quick-collection-panel{padding:10px;margin-top:8px;background:var(--surface);border:1px solid var(--border);border-radius:6px;width:220px;max-width:100%}.quick-collection-panel label{margin:0 0 8px;font-size:12px}.quick-collection-panel select{font-size:12px;padding:8px;max-width:100%}.quick-collection-panel button{width:100%}.collection-unavailable{font-size:12px;align-self:center}
 @media(max-width:760px){.catalogue-row .row-actions{max-width:calc(100% - 49px);justify-content:flex-start}.quick-collection-panel{width: min(220px,100%)}}
 
+/* Filled bookmark means saved; outline means unsaved. Same action is available
+   in the library, bookmarks, dashboard and collection detail. */
+.row .bookmark-toggle button.bookmark-icon{width:38px;height:38px;min-height:38px;padding:0;border:1px solid var(--border);border-radius:7px;color:var(--navy);background:white;flex:none}
+.bookmark-icon .nav-icon{width:20px;height:20px;fill:none}
+.row .bookmark-toggle button.bookmark-icon.is-saved{color:var(--gold-dark);background:#fbf5e7;border-color:#eadbb7}
+.bookmark-icon.is-saved .nav-icon{fill:#c99b2b;stroke:#82600d}
+.row .bookmark-toggle button.bookmark-icon:hover{background:#eef3f7}
+.row .bookmark-toggle button.bookmark-icon.is-saved:hover{background:#f2e6cb}
+.quick-collection summary{min-height:38px}.quick-collection summary span{white-space:nowrap}
+.quick-collection-panel{width:240px;max-width:100%;padding:12px}
+.quick-collection-panel .collection-current{font-size:12px;font-weight:650;color:var(--navy);margin:0 0 9px}
+.quick-collection-panel .collection-new{border-top:1px solid var(--border);margin-top:12px;padding-top:12px}
+.quick-collection-panel input{font-size:12px;padding:8px}
+.quick-collection-panel .muted{font-size:12px;margin:6px 0}
+@media(max-width:760px){.quick-collection-panel{width:min(240px,100%)}}
+
 `;
 const paths={
  dashboard:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',

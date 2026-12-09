@@ -68,19 +68,41 @@ async function collectionChoices(db,id,session){
  const keys=new Set(items.map(i=>i.collection_id+':'+i.content_key));
  return {collections,keys};
 }
-function collectionAction(row,choices,from,filters){
- if(!choices.collections.length)return '<a class="button secondary-button collection-create-link" href="/account/collections">Create collection</a>';
- const states=choices.collections.map(c=>({c,saved:choices.keys.has(c.id+':'+row.content_key)}));
- if(states.every(s=>s.saved))return '<span class="saved-indicator">'+memberIcon('folder')+' In all collections</span>';
- const options=states.map(({c,saved})=>'<option value="'+esc(c.id)+'"'+(saved||c.item_count>=100?' disabled':'')+'>'+esc(c.name+(saved?' (already added)':c.item_count>=100?' (full)':''))+'</option>').join('');
- if(!states.some(s=>!s.saved&&s.c.item_count<100))return '<span class="muted collection-unavailable">No available collections</span>';
- const body=hidden('key',row.content_key)+hidden('from',from)+hidden('q',filters.q)+hidden('kind',filters.kind)+hidden('access',filters.access)+'<label>Choose collection<select name="collectionId" required><option value="" selected disabled>Select a collection</option>'+options+'</select></label>';
- return '<details class="quick-collection"><summary class="button secondary-button">'+memberIcon('folder')+' Add to collection</summary><div class="quick-collection-panel">'+form('/account/collections/add-publication',body,'Add')+'</div></details>';
+const defaultFilters={q:'',kind:'all',access:'all'};
+const returnFields=(from,filters=defaultFilters,returnCollection='')=>hidden('from',from)+hidden('q',filters.q)+hidden('kind',filters.kind)+hidden('access',filters.access)+hidden('returnCollection',returnCollection);
+function bookmarkAction(row,saved,from,filters=defaultFilters,returnCollection=''){
+ const label=saved?'Remove bookmark':'Save bookmark';
+ return '<form method="post" action="/account/bookmarks" class="bookmark-toggle">'+hidden('key',row.content_key)+hidden('operation',saved?'remove':'add')+returnFields(from,filters,returnCollection)+'<button type="submit" class="bookmark-icon'+(saved?' is-saved':'')+'" aria-label="'+esc('Bookmark '+row.title)+'" aria-pressed="'+(saved?'true':'false')+'" title="'+label+'">'+memberIcon('bookmark')+'</button></form>';
 }
-const collectionFeedback=u=>u.searchParams.get('collection')==='added'?'<p class="profile-feedback" role="status">Publication is in your selected collection.</p>':'';
-async function addCollectionItem(db,cid,id,key,now,session){
- await run(db,'INSERT INTO member_collection_items(collection_id,member_id,content_key,created_at) SELECT ?,?,?,? WHERE '+active+' AND EXISTS(SELECT 1 FROM member_collections WHERE id=? AND member_id=?) AND EXISTS(SELECT 1 FROM member_bookmarks b JOIN member_content_catalog c ON c.content_key=b.content_key WHERE b.member_id=? AND b.content_key=? AND c.status=?) AND (SELECT COUNT(*) FROM member_collection_items WHERE collection_id=? AND member_id=?)<100 ON CONFLICT DO NOTHING',cid,id,key,now,...session,cid,id,id,key,'published',cid,id);
+function collectionAction(row,choices,from,filters=defaultFilters,returnCollection='',saved=true){
+ const states=choices.collections.map(c=>({c,added:choices.keys.has(c.id+':'+row.content_key)}));
+ const count=states.filter(s=>s.added).length;
+ if(!saved&&!count)return '';
+ const body=hidden('key',row.content_key)+returnFields(from,filters,returnCollection);
+ const options=states.map(({c,added})=>{
+  const allowed=added||saved&&c.item_count<100;
+  const label=added?'Remove from '+c.name:'Add to '+c.name+(c.item_count>=100?' (full)':'');
+  return '<option value="'+(added?'remove:':'add:')+esc(c.id)+'"'+(allowed?'':' disabled')+'>'+esc(label)+'</option>';
+ }).join('');
+ const available=states.some(s=>s.added||saved&&s.c.item_count<100);
+ const current=count?'<p class="collection-current">In '+count+' collection'+(count===1?'':'s')+'</p>':'<p class="collection-current">Not in a collection</p>';
+ const selection=available?form('/account/collections/manage-publication',body+hidden('operation','change')+'<label>Choose an action<select name="selection" required><option value="" selected disabled>Select a collection action</option>'+options+'</select></label>','Apply'):'<p class="muted">'+(states.length?'No available collection actions.':'No collections yet.')+'</p>';
+ const create=saved&&choices.collections.length<50?'<div class="collection-new">'+form('/account/collections/manage-publication',body+hidden('operation','create')+'<label>New collection<input name="name" required maxlength="80" placeholder="Collection name"></label>','Create & add')+'</div>':saved?'<p class="muted">Collection limit reached (50).</p>':'<p class="muted">Bookmark this publication to add it to another collection.</p>';
+ return '<details class="quick-collection"><summary class="button secondary-button" aria-label="'+esc('Manage collections for '+row.title)+'" title="Manage collections">'+memberIcon('folder')+'<span>Collections'+(count?' ('+count+')':'')+'</span></summary><div class="quick-collection-panel">'+current+selection+create+'</div></details>';
 }
+const collectionFeedback=u=>{const message=new Map([['added','Publication is in your selected collection.'],['removed','Publication removed from the selected collection.'],['created','Collection created and publication added.']]).get(u.searchParams.get('collection'));return message?'<p class="profile-feedback" role="status">'+esc(message)+'</p>':''};
+async function listReturn(f,db,id,session){
+ const from=f.get('from'),q=f.get('q'),kind=f.get('kind'),access=f.get('access'),cid=f.get('returnCollection');
+ if(!['library','bookmarks','dashboard','collection'].includes(from)||!clean(q,120)||!['all','judgment','statute','news','article','research'].includes(kind)||!['all','public','premium'].includes(access)||typeof cid!=='string'||(from!=='library'&&(kind!=='all'||access!=='all'))||(!['library','bookmarks'].includes(from)&&q!=='')||(from==='collection'?!validId(cid):cid!==''))fail('Invalid return context');
+ if(from==='collection'&&!await first(db,'SELECT id FROM member_collections WHERE id=? AND member_id=? AND '+active,cid,id,...session))fail('Collection not found',404);
+ const path=from==='dashboard'?'/account':from==='collection'?'/account/collections/'+cid:'/account/'+from;
+ const params=new URLSearchParams();if(q)params.set('q',q);if(from==='library'){params.set('kind',kind);params.set('access',access)}
+ return (feedback)=>{if(feedback)params.set('collection',feedback);return path+(params.size?'?'+params.toString():'')};
+}
+function collectionItemStatement(db,cid,id,key,now,session){
+ return statement(db,'INSERT INTO member_collection_items(collection_id,member_id,content_key,created_at) SELECT ?,?,?,? WHERE '+active+' AND EXISTS(SELECT 1 FROM member_collections WHERE id=? AND member_id=?) AND EXISTS(SELECT 1 FROM member_bookmarks b JOIN member_content_catalog c ON c.content_key=b.content_key WHERE b.member_id=? AND b.content_key=? AND c.status=?) AND (SELECT COUNT(*) FROM member_collection_items WHERE collection_id=? AND member_id=?)<100 ON CONFLICT DO NOTHING',cid,id,key,now,...session,cid,id,id,key,'published',cid,id);
+}
+async function addCollectionItem(db,cid,id,key,now,session){await collectionItemStatement(db,cid,id,key,now,session).run()}
 export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billingEnv=null){
  try{
   if(!canMember(actor,'profile:read',{memberId:actor?.id})||typeof sessionHash!=='string'||!/^[a-f0-9]{64}$/.test(sessionHash))fail('Sign in to continue',401);
@@ -112,9 +134,10 @@ export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billin
     const publicSections=home?[['judgments/','Judgments','Court decisions and case analysis','book'],['bare-acts/','Bare acts','Statutes and legal provisions','library'],['news/','Legal news','Developments and legal reporting','news'],['areas-of-law/','Areas of law','Explore by practice area','folder']].map(([url,title,desc,key])=>actionRow(key,title,desc,new URL(url,home).href)).join(''):'';
     const discovery='<section class="research-hero"><div class="research-hero-copy"><p class="state">Research desk</p><h2>What are you researching today?</h2><p>Explore reviewed legal publications or return to your saved references.</p><form class="desk-search" method="get" action="/account/library"><label for="desk-query" class="sr-only">Search member library</label><div class="desk-input">'+memberIcon('search')+'<input id="desk-query" type="search" name="q" maxlength="120" placeholder="Search publications by title"></div><button type="submit">Search</button></form>'+(home?'<a class="hero-link" href="'+esc(new URL('search/',home).href)+'">Search the public website '+memberIcon('external')+'</a>':'')+'</div></section>';
     const folderRows=folders.map(c=>actionRow('folder',c.name,'Research collection','/account/collections/'+c.id)).join('');
-    const savedPanel='<section><div class="panel-top"><h2>Recently saved</h2>'+textLink('/account/bookmarks','View all')+'</div>'+(recent.map(r=>contentRow(r,publicSite)).join('')||emptyPanel('bookmark','Your reading list is empty','Save useful publications while browsing the research library.','<a class="button secondary-button" href="/account/library">Browse publications</a>'))+'</section>';
+    const recentChoices=recent.length?await collectionChoices(db,id,session):null;
+    const savedPanel='<section><div class="panel-top"><h2>Recently saved</h2>'+textLink('/account/bookmarks','View all')+'</div>'+(recent.map(r=>contentRow(r,publicSite,bookmarkAction(r,true,'dashboard')+collectionAction(r,recentChoices,'dashboard'))).join('')||emptyPanel('bookmark','Your reading list is empty','Save useful publications while browsing the research library.','<a class="button secondary-button" href="/account/library">Browse publications</a>'))+'</section>';
     const collectionsPanel='<section><div class="panel-top"><h2>My collections</h2>'+textLink('/account/collections','Manage')+'</div>'+(folderRows||emptyPanel('folder','Organise your research','Create collections for cases, subjects or research projects.','<a class="button secondary-button" href="/account/collections">Create collection</a>'))+'</section>';
-    return layout('Dashboard',discovery+'<div class="dashboard-stats">'+statCard('bookmark','Saved publications',counts?.bookmarks??0,'Your bookmarks','/account/bookmarks')+statCard('folder','Collections',counts?.collections??0,'Your research folders','/account/collections')+statCard('book','Library publications',counts?.publications??0,'Reviewed catalogue','/account/library')+'</div><div class="dashboard-grid">'+savedPanel+collectionsPanel+'</div>'+(publicSections?'<section class="explore-panel"><div class="panel-top"><h2>Explore Rule &amp; Ratio</h2>'+textLink(home,'Visit website')+'</div><div class="explore-grid">'+publicSections+'</div></section>':''),200,undefined,'dashboard',context);
+    return layout('Dashboard',collectionFeedback(u)+discovery+'<div class="dashboard-stats">'+statCard('bookmark','Saved publications',counts?.bookmarks??0,'Your bookmarks','/account/bookmarks')+statCard('folder','Collections',counts?.collections??0,'Your research folders','/account/collections')+statCard('book','Library publications',counts?.publications??0,'Reviewed catalogue','/account/library')+'</div><div class="dashboard-grid">'+savedPanel+collectionsPanel+'</div>'+(publicSections?'<section class="explore-panel"><div class="panel-top"><h2>Explore Rule &amp; Ratio</h2>'+textLink(home,'Visit website')+'</div><div class="explore-grid">'+publicSections+'</div></section>':''),200,undefined,'dashboard',context);
    }
    if(u.pathname==='/account/profile'){
     const details=await first(db,'SELECT m.created_at,m.professional_title,m.organisation,m.city,m.region,m.research_interests_json,v.email,v.verified_at FROM member_profiles m LEFT JOIN member_verified_contacts v ON v.member_id=m.id WHERE m.id=? AND '+active,id,...session);
@@ -140,8 +163,8 @@ export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billin
     const filter=u.searchParams.get('access')??'all',access=['all','public','premium'].includes(filter)?filter:'all';
     const kindFilter=u.searchParams.get('kind')??'all',kinds=[['all','All types'],['judgment','Judgments'],['statute','Statutes'],['news','News'],['article','Articles'],['research','Research']],kind=kinds.some(([v])=>v===kindFilter)?kindFilter:'all';
     const catalogue=await all(db,"SELECT c.content_key,c.title,c.kind,c.access_level,c.public_path,EXISTS(SELECT 1 FROM member_bookmarks b WHERE b.member_id=? AND b.content_key=c.content_key) AS saved FROM member_content_catalog c WHERE c.status=? AND "+active+" AND (?='' OR instr(lower(c.title),lower(?))>0) AND (?='all' OR c.access_level=?) AND (?='all' OR c.kind=?) ORDER BY c.title,c.content_key LIMIT 100",id,'published',...session,q,q,access,access,kind,kind);
-    const choices=catalogue.some(c=>c.saved)?await collectionChoices(db,id,session):null;
-    const browse=catalogue.map(c=>contentRow(c,publicSite,c.saved?'<span class="saved-indicator">'+memberIcon('bookmark')+' Saved</span>'+collectionAction(c,choices,'library',{q,kind,access}):form('/account/bookmarks',hidden('key',c.content_key)+hidden('operation','add'),'Save bookmark'))).join('');
+    const choices=catalogue.length?await collectionChoices(db,id,session):null;
+    const browse=catalogue.map(c=>contentRow(c,publicSite,bookmarkAction(c,!!c.saved,'library',{q,kind,access})+collectionAction(c,choices,'library',{q,kind,access},'',!!c.saved))).join('');
     const search='<form class="search-bar library-search" method="get" action="/account/library"><label>Search publications<input name="q" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Search by title"></label><label>Publication type<select name="kind">'+kinds.map(([v,t])=>'<option value="'+v+'"'+(v===kind?' selected':'')+'>'+t+'</option>').join('')+'</select></label><label>Access<select name="access">'+[['all','All access'],['public','Public'],['premium','Premium']].map(([v,t])=>'<option value="'+v+'"'+(v===access?' selected':'')+'>'+t+'</option>').join('')+'</select></label><button type="submit">Search library</button></form>';
     const filtered=q||access!=='all'||kind!=='all';
     return layout('Research library','<p class="lede">Discover reviewed judgments, statutes, articles and legal research.</p>'+collectionFeedback(u)+'<section class="library-filter"><div class="panel-top"><h2>Explore publications</h2>'+(filtered?textLink('/account/library','Clear filters'):'')+'</div>'+search+'</section><section class="publication-list"><div class="panel-top"><h2>Publications</h2><span class="result-count">'+catalogue.length+' result'+(catalogue.length===1?'':'s')+(catalogue.length===100?' · first 100':'')+'</span></div>'+(browse||emptyPanel('search',filtered?'No matching publications':'No publications yet',filtered?'Try a different title or filter.':'Reviewed publications will appear here as they are added to the catalogue.'))+'</section>',200,undefined,'library',context);
@@ -150,7 +173,7 @@ export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billin
     const q=(u.searchParams.get('q')??'').trim().slice(0,120);
     const bookmarks=await all(db,"SELECT c.* FROM member_bookmarks b JOIN member_content_catalog c ON c.content_key=b.content_key WHERE b.member_id=? AND c.status=? AND "+active+" AND (?='' OR instr(lower(c.title),lower(?))>0) ORDER BY b.created_at DESC,c.content_key LIMIT 500",id,'published',...session,q,q);
     const choices=bookmarks.length?await collectionChoices(db,id,session):null;
-    const saved=bookmarks.map(b=>contentRow(b,publicSite,collectionAction(b,choices,'bookmarks',{q,kind:'all',access:'all'})+form('/account/bookmarks',hidden('key',b.content_key)+hidden('operation','remove'),'Remove bookmark'))).join('');
+    const saved=bookmarks.map(b=>contentRow(b,publicSite,bookmarkAction(b,true,'bookmarks',{q,kind:'all',access:'all'})+collectionAction(b,choices,'bookmarks',{q,kind:'all',access:'all'}))).join('');
     return layout('Bookmarks','<p class="lede">Your personal reading list. Return to saved publications whenever you need them.</p>'+collectionFeedback(u)+'<section class="library-filter"><div class="panel-top"><h2>Find saved publications</h2>'+textLink('/account/library','Browse library')+'</div><form class="search-bar bookmark-search" method="get" action="/account/bookmarks"><label>Search bookmarks<input name="q" type="search" maxlength="120" value="'+esc(q)+'" placeholder="Search saved titles"></label><button type="submit">Search</button></form></section><section class="publication-list"><div class="panel-top"><h2>Saved publications</h2><span class="result-count">'+bookmarks.length+' '+(bookmarks.length===1?'publication':'publications')+'</span></div>'+(saved||emptyPanel('bookmark',q?'No matching bookmarks':'Your reading list is empty',q?'Try another title.':'Save useful publications from the research library.','<a class="button secondary-button" href="'+(q?'/account/bookmarks':'/account/library')+'">'+(q?'Clear search':'Browse library')+'</a>'))+'</section>',200,undefined,'bookmarks',context);
    }
    if(u.pathname==='/account/collections'){
@@ -165,10 +188,12 @@ export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billin
     if(!c)fail('Collection not found',404);
     const items=await all(db,'SELECT c.* FROM member_collection_items i JOIN member_content_catalog c ON c.content_key=i.content_key WHERE i.collection_id=? AND i.member_id=? AND c.status=? AND '+active+' ORDER BY i.created_at DESC LIMIT 100',c.id,id,'published',...session);
     const bookmarks=await all(db,'SELECT c.content_key,c.title FROM member_bookmarks b JOIN member_content_catalog c ON c.content_key=b.content_key WHERE b.member_id=? AND c.status=? AND '+active+' ORDER BY c.title LIMIT 500',id,'published',...session);
+    const itemChoices=items.length?await collectionChoices(db,id,session):null;
+    const bookmarkedKeys=new Set(bookmarks.map(b=>b.content_key));
     const itemKeys=new Set(items.map(b=>b.content_key));
     const options=bookmarks.filter(b=>!itemKeys.has(b.content_key)).map(b=>'<option value="'+esc(b.content_key)+'">'+esc(b.title)+'</option>').join('');
     const add=options?form('/account/collections/'+c.id,hidden('operation','add')+'<label>Saved publication<select name="key">'+options+'</select></label>','Add to collection'):'<p class="muted">No additional bookmarks to add. <a href="/account/bookmarks">View bookmarks</a>.</p>';
-    return layout(c.name,'<p>'+textLink('/account/collections','Back to collections')+'</p><div class="collection-detail"><section><div class="panel-top"><h2>Publications</h2><span class="result-count">'+items.length+' saved</span></div>'+(items.map(b=>contentRow(b,publicSite,form('/account/collections/'+c.id,hidden('operation','remove')+hidden('key',b.content_key),'Remove from collection'))).join('')||emptyPanel('folder','This collection is empty','Add a saved publication using the controls beside this list.'))+'</section><div><section><h2>Add publication</h2>'+add+'</section><section><h2>Collection settings</h2>'+form('/account/collections/'+c.id,hidden('operation','rename')+field('name','Collection name',c.name,80),'Rename')+'<details class="delete-settings"><summary>Delete collection</summary>'+form('/account/collections/'+c.id,hidden('operation','delete')+'<label><input type="checkbox" name="confirm" value="yes"> Confirm deletion of this collection</label>','Delete collection')+'</details></section></div></div>',200,undefined,'collections',context);
+    return layout(c.name,'<p>'+textLink('/account/collections','Back to collections')+'</p>'+collectionFeedback(u)+'<div class="collection-detail"><section><div class="panel-top"><h2>Publications</h2><span class="result-count">'+items.length+' saved</span></div>'+(items.map(b=>contentRow(b,publicSite,bookmarkAction(b,bookmarkedKeys.has(b.content_key),'collection',defaultFilters,c.id)+collectionAction(b,itemChoices,'collection',defaultFilters,c.id,bookmarkedKeys.has(b.content_key)))).join('')||emptyPanel('folder','This collection is empty','Add a saved publication using the controls beside this list.'))+'</section><div><section><h2>Add publication</h2>'+add+'</section><section><h2>Collection settings</h2>'+form('/account/collections/'+c.id,hidden('operation','rename')+field('name','Collection name',c.name,80),'Rename')+'<details class="delete-settings"><summary>Delete collection</summary>'+form('/account/collections/'+c.id,hidden('operation','delete')+'<label><input type="checkbox" name="confirm" value="yes"> Confirm deletion of this collection</label>','Delete collection')+'</details></section></div></div>',200,undefined,'collections',context);
    }
    const research=u.pathname.match(/^\/account\/research\/([a-z0-9-]{1,100})$/);
    if(research){
@@ -211,11 +236,46 @@ export async function memberRoute(req,db,actor,sessionHash,now,publicSite,billin
    return go('/account/profile?saved=interests#preferences');
   }
   if(u.pathname==='/account/bookmarks'){
-   fields('key','operation');const key=f.get('key'),op=f.get('operation');
+   fields('key','operation','from','q','kind','access','returnCollection');const key=f.get('key'),op=f.get('operation');
+   const destination=f.has('from')?await listReturn(f,db,id,session):null;
+   if(!destination&&[...f.keys()].some(k=>!['key','operation'].includes(k)))fail('Invalid bookmark return context');
    if(!canMember(actor,'bookmark:manage',{memberId:id})||!validId(key)||!['add','remove'].includes(op))fail('Invalid bookmark');
    if(op==='add')await run(db,'INSERT INTO member_bookmarks(member_id,content_key,created_at) SELECT ?,?,? WHERE '+active+' AND EXISTS(SELECT 1 FROM member_content_catalog WHERE content_key=? AND status=?) AND (SELECT COUNT(*) FROM member_bookmarks WHERE member_id=?)<500 ON CONFLICT DO NOTHING',id,key,now,...session,key,'published',id);
    else await run(db,'DELETE FROM member_bookmarks WHERE member_id=? AND content_key=? AND '+active,id,key,...session);
-   return go(op==='add'?'/account/library':'/account/bookmarks');
+   if(destination&&op==='add'&&!await first(db,'SELECT b.content_key FROM member_bookmarks b JOIN member_content_catalog c ON c.content_key=b.content_key WHERE b.member_id=? AND b.content_key=? AND c.status=? AND '+active,id,key,'published',...session))fail('Publication could not be bookmarked. Check your bookmark capacity.',409);
+   return go(destination?destination():op==='add'?'/account/library':'/account/bookmarks');
+  }
+  if(u.pathname==='/account/collections/manage-publication'){
+   fields('key','from','q','kind','access','returnCollection','operation','selection','name');
+   const key=f.get('key'),op=f.get('operation'),destination=await listReturn(f,db,id,session);
+   if(!canMember(actor,'bookmark:manage',{memberId:id})||!validId(key)||!['change','create'].includes(op))fail('Invalid collection request');
+   const owned=cid=>first(db,'SELECT id FROM member_collections WHERE id=? AND member_id=? AND '+active,cid,id,...session);
+   const membership=cid=>first(db,"SELECT i.content_key FROM member_collection_items i JOIN member_content_catalog c ON c.content_key=i.content_key WHERE i.collection_id=? AND i.member_id=? AND i.content_key=? AND c.status='published' AND "+active,cid,id,key,...session);
+   if(op==='create'){
+    const n=f.get('name');
+    if(f.has('selection')||!clean(n,80)||!n.trim())fail('Enter a valid collection name');
+    const cid=crypto.randomUUID();
+    // D1 batch is transactional. If the name already exists, the cap is
+    // reached, or the bookmark is unavailable, neither row is inserted.
+    await db.batch([
+     statement(db,'INSERT INTO member_collections(id,member_id,name,created_at) SELECT ?,?,?,? WHERE '+active+' AND EXISTS(SELECT 1 FROM member_bookmarks b JOIN member_content_catalog c ON c.content_key=b.content_key WHERE b.member_id=? AND b.content_key=? AND c.status=?) AND (SELECT COUNT(*) FROM member_collections WHERE member_id=?)<50 ON CONFLICT(member_id,name) DO NOTHING',cid,id,n.trim(),now,...session,id,key,'published',id),
+     collectionItemStatement(db,cid,id,key,now,session)
+    ]);
+    if(!await membership(cid))fail('Collection could not be created and filled. Check the name, bookmark and collection limit.',409);
+    return go(destination('created'));
+   }
+   const choice=f.get('selection'),match=typeof choice==='string'&&choice.match(/^(add|remove):([a-z0-9][a-z0-9-]{0,99})$/);
+   if(f.has('name')||!match)fail('Choose a valid collection action');
+   const [,action,cid]=match;
+   if(!await owned(cid))fail('Collection not found',404);
+   if(action==='add'){
+    await addCollectionItem(db,cid,id,key,now,session);
+    if(!await membership(cid))fail('Publication could not be added. Check your bookmark and collection capacity.',409);
+    return go(destination('added'));
+   }
+   await run(db,'DELETE FROM member_collection_items WHERE collection_id=? AND member_id=? AND content_key=? AND '+active,cid,id,key,...session);
+   if(await membership(cid))fail('Publication could not be removed.',409);
+   return go(destination('removed'));
   }
   if(u.pathname==='/account/collections/add-publication'){
    fields('collectionId','key','from','q','kind','access');
