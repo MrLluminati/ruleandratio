@@ -1,3 +1,4 @@
+import {publicationFetch} from './publication-access.mjs';
 import {resolve} from 'node:path';
 import {existsSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -26,7 +27,7 @@ function ci(root,head,branch,number){
 }
 async function fetchImage(origin,artifact){
  const url=origin+'/'+artifact.destination.slice(7);
- const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000),headers:{'Cache-Control':'no-cache','Accept':'image/webp'}});
+ const r=await publicationFetch(url,{accept:'image/webp'});
  ensure(r.status===200&&r.body,'Public image did not return HTTP 200');
  const reader=r.body.getReader(),chunks=[];let total=0;
  try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;ensure(total<=artifact.bytes,'Public image exceeds approved length');chunks.push(value)}}finally{await reader.cancel()}

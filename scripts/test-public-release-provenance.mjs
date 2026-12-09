@@ -1,3 +1,4 @@
+import {publicationFetch} from './publication-access.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -72,4 +73,38 @@ test('private deployment ledger atomically refuses stale or restricted approval 
   assert.throws(()=>db.exec("DELETE FROM editorial_public_deployment_receipts"));
   assert.equal(db.prepare("SELECT status FROM editorial_documents").get().status,'approved');
  }finally{db.close()}
+});
+
+test('publication Access credentials are optional as a pair and scoped to canonical and immutable HTTPS hosts',async()=>{
+ const env={RR_ACCESS_CLIENT_ID:'test-id.access',RR_ACCESS_CLIENT_SECRET:'test-secret'};
+ const seen=[];
+ const fetchImpl=async(url,options)=>{seen.push({url,options});return new Response('ok',{status:200})};
+ for(const url of ['https://ruleandratio.in/rr-public-provenance.json','https://614c76cc.ruleandratio.pages.dev/education/approved-example/']){
+  await publicationFetch(url,{env,fetchImpl,accept:'image/webp'});
+  const call=seen.at(-1);
+  assert.equal(call.url,url);
+  assert.equal(call.options.method,'GET');
+  assert.equal(call.options.redirect,'error');
+  assert.equal(call.options.headers['CF-Access-Client-Id'],env.RR_ACCESS_CLIENT_ID);
+  assert.equal(call.options.headers['CF-Access-Client-Secret'],env.RR_ACCESS_CLIENT_SECRET);
+  assert.equal(call.options.headers['Cache-Control'],'no-cache');
+  assert.equal(call.options.headers.Accept,'image/webp');
+  assert.ok(!('Authorization' in call.options.headers));
+ }
+ await publicationFetch('https://ruleandratio.in/',{env:{},fetchImpl});
+ assert.deepEqual(seen.at(-1).options.headers,{'Cache-Control':'no-cache'});
+ const count=seen.length;
+ for(const url of ['http://ruleandratio.in/','https://ruleandratio.in:8443/','https://ruleandratio.in.evil.invalid/','https://evil.invalid/','https://account-staging.ruleandratio.in/','https://admin-staging.ruleandratio.in/','https://public-staging.ruleandratio.in/','https://api.cloudflare.com/','https://ruleandratio.pages.dev/','https://branch-preview.ruleandratio.pages.dev/','https://user@ruleandratio.in/','https://ruleandratio.in/?x=1','https://ruleandratio.in/#x'])
+  await assert.rejects(publicationFetch(url,{env,fetchImpl}),/destination/);
+ for(const invalid of [{RR_ACCESS_CLIENT_ID:env.RR_ACCESS_CLIENT_ID},{RR_ACCESS_CLIENT_SECRET:env.RR_ACCESS_CLIENT_SECRET},{...env,RR_ACCESS_CLIENT_SECRET:''},{...env,RR_ACCESS_CLIENT_SECRET:'bad\nvalue'}])
+  await assert.rejects(publicationFetch('https://ruleandratio.in/',{env:invalid,fetchImpl}),/Set both/);
+ assert.equal(seen.length,count);
+});
+test('publication transport fails closed on redirects, denied responses and network errors without disclosing credentials',async()=>{
+ const env={RR_ACCESS_CLIENT_ID:'test-id.access',RR_ACCESS_CLIENT_SECRET:'test-secret'};
+ const url='https://ruleandratio.in/';
+ for(const status of [301,302,401,403,404,500])
+  await assert.rejects(publicationFetch(url,{env,fetchImpl:async()=>new Response(null,{status})}),/did not return HTTP 200/);
+ await assert.rejects(publicationFetch(url,{env,fetchImpl:async()=>({status:200,redirected:true})}),/did not return HTTP 200/);
+ await assert.rejects(publicationFetch(url,{env,fetchImpl:async()=>{throw Error(env.RR_ACCESS_CLIENT_SECRET)}}),e=>e.message.includes('network error or redirect')&&!e.message.includes(env.RR_ACCESS_CLIENT_SECRET));
 });
