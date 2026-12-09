@@ -38,7 +38,7 @@ function ci(root,head,branch,number,historical){
  }
  return {run:verifyCI(runs,jobs.jobs,{head,branch,prNumber:number}),attempt:latest.run_attempt,cloudflareCheck};
 }
-async function fetchImage(origin,artifact){
+export async function fetchImage(origin,artifact){
  const url=origin+'/'+artifact.destination.slice(7);
  const r=await publicationFetch(url,{accept:'image/webp'});
  ensure(r.status===200&&r.body,'Public image did not return HTTP 200');
