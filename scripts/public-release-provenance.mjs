@@ -1,3 +1,4 @@
+import {publicationFetch} from './publication-access.mjs';
 import {createHash} from 'node:crypto';
 import {resolve,relative,isAbsolute} from 'node:path';
 import {writeFileSync,realpathSync,existsSync} from 'node:fs';
@@ -28,7 +29,7 @@ export function verifyProof(proof,{commit,path,artifactSha256,html}){
  return entry.htmlSha256;
 }
 async function fetchBytes(url,{token,json=false}={}){
- const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000),headers:{'Cache-Control':'no-cache',...(token?{Authorization:'Bearer '+token}:{})}});
+ const response=token?await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000),headers:{'Cache-Control':'no-cache',Authorization:'Bearer '+token}}):await publicationFetch(url);
  ensure(response.status===200,'Verification endpoint did not return HTTP 200');
  ensure(response.headers.get('content-type')?.includes(json?'application/json':'text/html'),'Unexpected verification response type');
  const reader=response.body.getReader(),chunks=[];let size=0;
