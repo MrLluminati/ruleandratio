@@ -1,3 +1,4 @@
+import {parseCatalogueHandoffFlags,registerReceiptAndHandoff} from './receipt-catalogue-handoff.mjs';
 import {publicationFetch} from './publication-access.mjs';
 import {resolve} from 'node:path';
 import {existsSync,writeFileSync} from 'node:fs';
@@ -47,15 +48,14 @@ export async function fetchImage(origin,artifact){
  return checkPublicImageResponse(Buffer.concat(chunks),r.headers,artifact);
 }
 async function main(){
- const [manifestPath,packagePath,mode,confirmation,arg,projectName,receiptPath,...extra]=process.argv.slice(2);
- const record=mode==='--verify-deployment'&&extra.at(-1)==='--record';
- if(record)extra.pop();
+ const [manifestPath,packagePath,mode,confirmation,arg,projectName,receiptPath,...flags]=process.argv.slice(2);
+ const {record,syncCatalogue,remaining:extra}=parseCatalogueHandoffFlags(flags,{allowRecord:mode==='--verify-deployment'});
  const historical=mode==='--verify-deployment'&&extra.length===4&&extra[0]==='--historical-ci'&&extra.slice(1).every(v=>/^[1-9][0-9]*$/.test(v)&&Number.isSafeInteger(Number(v)))?{run:Number(extra[1]),attempt:Number(extra[2]),cloudflareCheck:Number(extra[3])}:null;
  ensure(manifestPath&&packagePath&&/^[a-f0-9]{64}$/.test(confirmation??'')&&(!extra.length||historical)&&(
   mode==='--open-pr'&&arg==='--authorize-public-push'&&!projectName&&!receiptPath||
   mode==='--check-merge'&&/^[1-9][0-9]{0,9}$/.test(arg??'')&&!projectName&&!receiptPath||
   mode==='--verify-deployment'&&/^[1-9][0-9]{0,9}$/.test(arg??'')&&projectName&&receiptPath
- ),'Usage: media:inline-handoff -- <manifest> <package> --open-pr <package SHA-256> --authorize-public-push OR --check-merge <package SHA-256> <PR> OR --verify-deployment <package SHA-256> <PR> <Pages-project> <private-receipt.json> [--historical-ci <previously verified run> <attempt> <Cloudflare check>] [--record]');
+ ),'Usage: media:inline-handoff -- <manifest> <package> --open-pr <package SHA-256> --authorize-public-push OR --check-merge <package SHA-256> <PR> OR --verify-deployment <package SHA-256> <PR> <Pages-project> <private-receipt.json> [--historical-ci <previously verified run> <attempt> <Cloudflare check>] [--record [--sync-catalogue]]');
  const writeToken=record?registrationToken():null;
  // Do not pass the privileged write credential to Git, npm, or Wrangler children.
  if(record)delete process.env.RR_D1_WRITE_TOKEN;
@@ -103,9 +103,9 @@ async function main(){
   writeFileSync(target,JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o600});
   console.log('Verified canonical production article, all exact WebP responses and cache headers. Private receipt saved outside repository.');
   if(record){
-   const hash=await recordVerifiedInlineReceipt(root,{manifest:m,raw,receipt,pkg:p,approvalSnapshot:checked.approvalSnapshot},writeToken);
-   console.log('Private staff inline deployment receipt recorded:',hash);
-   console.log('Historical observation only. No editorial publication status or member catalogue changes performed.');
+   const result=await registerReceiptAndHandoff({root,id:m.releaseId,expectedHash:sha(JSON.stringify(receipt)),syncCatalogue,register:()=>recordVerifiedInlineReceipt(root,{manifest:m,raw,receipt,pkg:p,approvalSnapshot:checked.approvalSnapshot},writeToken)});
+   if(result.catalogueOutcome==='not-confirmed')process.exitCode=2;
+   if(result.catalogueOutcome==='not-requested')console.log('Historical observation only. No editorial publication status or member catalogue changes performed.');
   }else console.log('Historical observation only. No D1 or member catalogue changes performed.');
   return;
  }
