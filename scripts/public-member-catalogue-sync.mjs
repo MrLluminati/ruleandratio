@@ -96,10 +96,12 @@ export async function completeCatalogueSync({record,mode,getState,revalidate,ins
 }
 
 // Trusted operator entry point, not a network API or a receipt-import interface.
-export async function synchronisePublicCatalogue(root,id,mode){
+export async function synchronisePublicCatalogue(root,id,mode,{expectedReceiptHash}={}){
  ensure(uuid(id)&&['--check','--apply'].includes(mode),'Invalid release ID or sync mode');
+ ensure(expectedReceiptHash===undefined||digest(expectedReceiptHash),'Invalid expected registered receipt hash');
  verifyOrigin(root);
  const release=await loadRelease(root,id),{m,checked,candidate,receipt,receiptHash,manifestHash}=release;
+ ensure(expectedReceiptHash===undefined||receiptHash===expectedReceiptHash,'Newest registered staff receipt differs from acknowledged receipt; repeat read-only verification');
  git(root,['fetch','origin','main']);
  const token=process.env.RR_PAGES_READ_TOKEN,info=await projectInfo(project,token),commit=info.canonical_deployment?.deployment_trigger?.metadata?.commit_hash;
  ensure(oid(commit),'Production commit unavailable');
