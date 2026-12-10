@@ -16,11 +16,13 @@ const seconds=s=>typeof s==='string'?Math.floor(Date.parse(s)/1000):NaN;
 const q=value=>"CAST(X'"+Buffer.from(String(value),'utf8').toString('hex')+"' AS TEXT)";
 const origin='https://ruleandratio.in';
 
-export function inlineReceiptBinding(m,raw,row,p,{now=Math.floor(Date.now()/1000)}={}){
+function mediaReceiptBinding(m,raw,row,p,{now=Math.floor(Date.now()/1000)}={},featured=false){
+ const receiptSchema=featured?'rr.media-deployment-receipt.v2':'rr.inline-media-deployment-receipt.v2';
+ const manifestSchema=featured?'rr.media-preparation.v1':'rr.inline-media-preparation.v1';
  publicMediaGuard(m);
  ensure(row&&typeof row.receipt_json==='string'&&Buffer.byteLength(row.receipt_json)<=256*1024&&digest(row.receipt_sha256)&&sha(row.receipt_json)===row.receipt_sha256,'Inline staff receipt digest mismatch');
  let r;try{r=JSON.parse(row.receipt_json)}catch{throw Error('Invalid inline staff receipt JSON')}
- ensure(r?.schema==='rr.inline-media-deployment-receipt.v2'&&r.state==='observed-deployed'&&m.schema==='rr.inline-media-preparation.v1'&&m.state==='private-preparation-only'&&r.releaseId===m.releaseId&&row.release_id===m.releaseId&&r.preparationSha256===sha(raw)&&r.revisionSha256===m.revisionSha256&&r.reviewId===m.reviewId&&r.publicPath===m.publicPath&&r.project==='ruleandratio','Inline receipt does not bind exact current public approval');
+ ensure(r?.schema===receiptSchema&&r.state==='observed-deployed'&&m.schema===manifestSchema&&m.state==='private-preparation-only'&&r.releaseId===m.releaseId&&row.release_id===m.releaseId&&r.preparationSha256===sha(raw)&&r.revisionSha256===m.revisionSha256&&r.reviewId===m.reviewId&&r.publicPath===m.publicPath&&r.project==='ruleandratio','Inline receipt does not bind exact current public approval');
  ensure(p.receipt.preparationSha256===sha(raw)&&digest(r.packageSha256)&&r.packageSha256===p.packageSha256&&JSON.stringify(r.artifacts)===JSON.stringify(p.receipt.artifacts),'Inline receipt package or artifact inventory differs from regenerated approved package');
  ensure(oid(r.mergeCommit)&&r.mergeCommit===row.merge_commit&&oid(r.deploymentCommit)&&r.deploymentCommit===row.deployment_commit&&oid(r.prHead)&&positive(r.prNumber)&&positive(r.ci?.run)&&positive(r.ci?.attempt)&&positive(r.ci?.cloudflareCheck)&&uuid(r.deployment?.id)&&r.deployment.id===row.deployment_id&&typeof r.deployment.url==='string'&&/^https:\/\/[a-f0-9]{8,64}\.ruleandratio\.pages\.dev$/.test(r.deployment.url)&&digest(r.htmlSha256)&&digest(r.proofSha256),'Invalid registered inline deployment evidence');
  const observed=seconds(r.observedAt),deployed=seconds(r.deployment.endedOn);
@@ -32,6 +34,9 @@ export function inlineReceiptBinding(m,raw,row,p,{now=Math.floor(Date.now()/1000
  }),'Registered inline image evidence differs from approved package');
  return r;
 }
+
+export function inlineReceiptBinding(m,raw,row,p,options){return mediaReceiptBinding(m,raw,row,p,options,false)}
+export function featuredReceiptBinding(m,raw,row,p,options){return mediaReceiptBinding(m,raw,row,p,options,true)}
 
 export function inlineCatalogueRelease(m,raw,row,p){
  // This validates the article route, unique content-addressed media paths,

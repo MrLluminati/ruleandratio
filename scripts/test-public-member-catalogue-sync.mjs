@@ -134,3 +134,95 @@ test('explicit member Cloudflare account must match pinned staging account',()=>
  assert.doesNotThrow(()=>memberConfig({...config,account_id:'dd1f027f6ec1fecff734b6f69b7b9579'}));
  assert.throws(()=>memberConfig({...config,account_id:'wrong-account'}),/Unexpected member Cloudflare account/);
 });
+
+import {featuredCatalogueRelease} from './featured-member-catalogue.mjs';
+import {featuredReceiptBinding} from './inline-member-catalogue.mjs';
+import {featuredReceiptInsertSQL,inlineReceiptInsertSQL} from './inline-deployment-registration.mjs';
+import {makePackage} from './media-release-package.mjs';
+import {createDerivatives} from './media-derivatives.mjs';
+import {inspectImage} from '../studio/media-workspace.mjs';
+import sharp from 'sharp';
+
+async function featuredFixture(){
+ const original=await sharp({create:{width:80,height:40,channels:3,background:'#123456'}}).png().toBuffer();
+ const asset={id:'12345678-1234-4234-8234-123456789abc',sha256:sha(original),bytes:original.length,...inspectImage(original),version:1,title:'Private asset',alt_text:'Reviewed alt',caption:'Reviewed caption',credit:'Reviewed credit',rights_note:'Private rights'};
+ const evidenceJson=JSON.stringify({releaseScope:'public-release',reviewerName:'Reviewer',summary:'Private summary'}),reviewPlanJson=JSON.stringify(['Review']);
+ const m={schema:'rr.media-preparation.v1',state:'private-preparation-only',releaseId:'87654321-1234-4234-8234-123456789abc',documentId:doc,contentKey:'rr-'+doc,revisionSha256:sha('reviewed featured revision'),reviewId:id,slug:'reviewed-featured-note',destination:'src/content/articles/reviewed-featured-note.md',publicPath:'/education/reviewed-featured-note/',target:'public',generation:2,requestedBy:'owner',preparedAt:1700000000,reviewedAt:1699999900,reviewEvidenceSha256:sha(evidenceJson),reviewPlanSha256:sha(reviewPlanJson),profile:'rr.webp.v1',image:{id:asset.id,sha256:asset.sha256,version:asset.version,mime:asset.mime,bytes:asset.bytes,width:asset.width,height:asset.height,title:asset.title,alt:asset.alt_text,caption:asset.caption,credit:asset.credit,rights:asset.rights_note}};
+ const raw=Buffer.from(JSON.stringify(m)),generated=await createDerivatives(original,asset);
+ const checked={manifest:m,asset,review:{created_at:m.reviewedAt},evidence:JSON.parse(evidenceJson),draft:{data:{title:'Reviewed featured note',description:'Reviewed note',slug:m.slug,type:'education',areas:['msme-law'],jurisdiction:'India',author:'Author',draft:true,featuredMedia:{id:asset.id,sha256:asset.sha256,version:1},sources:[{title:'Primary source',url:'https://example.invalid/law',kind:'primary',pinpoint:'Section 1'}]},body:'Reviewed body.\n'}};
+ const p=makePackage(raw,checked,generated),observedAt='2023-11-15T00:00:00Z',observed=Math.floor(Date.parse(observedAt)/1000);
+ const r={schema:'rr.media-deployment-receipt.v2',state:'observed-deployed',releaseId:m.releaseId,preparationSha256:sha(raw),packageSha256:p.packageSha256,revisionSha256:m.revisionSha256,reviewId:m.reviewId,publicPath:m.publicPath,prNumber:9,prHead:'b'.repeat(40),mergeCommit:'a'.repeat(40),deploymentCommit:'c'.repeat(40),ci:{run:100,attempt:1,cloudflareCheck:200},project:'ruleandratio',deployment:{id:deployment.id,url:'https://abcd1234.ruleandratio.pages.dev',endedOn:'2023-11-14T23:00:00Z'},artifacts:p.receipt.artifacts,proofSha256:proof,htmlSha256:html,images:p.receipt.artifacts.slice(1).map(a=>{const e={sha256:a.sha256,bytes:a.bytes,cacheControl:'public, max-age=31536000, immutable, no-transform'};return {path:'/'+a.destination.slice(7),immutable:e,canonical:e}}),observedAt};
+ const row=(patch={},columns={})=>{const receipt_json=JSON.stringify({...r,...patch});return {receipt_json,receipt_sha256:sha(receipt_json),release_id:m.releaseId,merge_commit:r.mergeCommit,deployment_commit:r.deploymentCommit,deployment_id:r.deployment.id,observed_at:observed,recorded_at:observed+1,...columns}};
+ return {m,raw,p,r,row,asset,approvalSnapshot:{evidenceJson,reviewPlanJson}};
+}
+
+test('featured-only real regenerated WebP package binds a registered v2 receipt and emits only public catalogue metadata',async()=>{
+ const {m,raw,p,r,row}=await featuredFixture();
+ const release=featuredCatalogueRelease(m,raw,row(),p);
+ assert.deepEqual(featuredReceiptBinding(m,raw,row(),p),r);
+ assert.equal(release.source,'featured');assert.equal(release.files.length,3);
+ assert.equal(release.m.artifactSha256,sha(p.files[0].data));
+ assert.equal(release.m.title,'Reviewed featured note');
+ const member=catalogueRecord(release.m,release.receiptHash,deployment,commit,{htmlSha256:html,proofSha256:proof},1700100000);
+ assert.deepEqual(Object.keys(member).sort(),Object.keys(record).sort());
+ assert.equal(member.staff_receipt_sha256,row().receipt_sha256);
+ for(const patch of [{schema:'rr.media-deployment-receipt.v1'},{schema:'rr.inline-media-deployment-receipt.v2'},{reviewId:'other'},{packageSha256:proof},{preparationSha256:proof},{publicPath:'/education/other/'},{ci:{run:1,attempt:1}},{artifacts:r.artifacts.slice(0,2)},{images:r.images.slice(0,1)},{images:r.images.map(a=>({...a,immutable:{...a.immutable,sha256:proof}}))},{observedAt:'2099-01-01T00:00:00Z'}])assert.throws(()=>featuredCatalogueRelease(m,raw,row(patch),p));
+ for(const columns of [{receipt_sha256:proof},{release_id:doc},{recorded_at:0},{deployment_commit:proof}])assert.throws(()=>featuredCatalogueRelease(m,raw,row({},columns),p));
+ assert.throws(()=>inlineReceiptBinding(m,raw,row(),p));
+ assert.throws(()=>featuredCatalogueRelease(m,raw,row(),{...p,packageSha256:proof}));
+ assert.throws(()=>featuredCatalogueRelease(m,raw,row(),{...p,files:[...p.files.slice(0,2),{...p.files[2],data:Buffer.from('changed')}]}));
+ assert.throws(()=>featuredCatalogueRelease({...m,target:'premium'},raw,row(),p));
+});
+
+test('featured catalogue verifies both derivatives at both origins before any insertion',async()=>{
+ const {m,raw,p,row}=await featuredFixture(),release=featuredCatalogueRelease(m,raw,row(),p);
+ const current={id:deployment.id,url:'https://abcd1234.ruleandratio.pages.dev'},calls=[],evidence={htmlSha256:html,proofSha256:proof};
+ const page=async(...args)=>{calls.push(['page',...args]);return evidence};
+ const image=async(...args)=>calls.push(['image',...args]);
+ assert.deepEqual(await verifyInlineCatalogueLive(release,current,commit,{page,image}),evidence);
+ assert.deepEqual(calls,[['page',current,commit,m.publicPath,release.m.artifactSha256],...release.files.slice(1).flatMap(f=>[['image',current.url,f],['image','https://ruleandratio.in',f]])]);
+ for(const u of [current.url,'https://ruleandratio.in'])for(const f of release.files.slice(1))await assert.rejects(()=>verifyInlineCatalogueLive(release,current,commit,{page,image:async(origin,file)=>{if(origin===u&&file===f)throw Error('Media verification failed')}}),/Media verification failed/);
+});
+
+test('featured registration atomically requires current review, authority, identity and exact registered image version; ledger is append-only',async()=>{
+ const {m,raw,p,r,asset,approvalSnapshot}=await featuredFixture(),db=new DatabaseSync(':memory:');
+ try{
+  db.exec(`CREATE TABLE editorial_release_contracts(id TEXT PRIMARY KEY,document_id TEXT,contract_sha256 TEXT,contract_json TEXT,generation INTEGER,revision_hash TEXT,review_id TEXT,requested_by TEXT,created_at INTEGER);
+  CREATE TABLE editorial_release_identities(document_id TEXT PRIMARY KEY,target TEXT,slug TEXT,content_key TEXT,public_path TEXT);
+  CREATE TABLE editorial_documents(id TEXT PRIMARY KEY,generation INTEGER,current_revision_hash TEXT,current_review_id TEXT,status TEXT,review_plan_hash TEXT,review_plan_json TEXT);
+  CREATE TABLE editorial_reviews(id TEXT PRIMARY KEY,document_id TEXT,decision TEXT,revision_hash TEXT,review_plan_hash TEXT,evidence_json TEXT,reviewer_id TEXT,created_at INTEGER);
+  CREATE TABLE staff_accounts(id TEXT PRIMARY KEY,status TEXT,role TEXT);
+  CREATE TABLE staff_media_assets(id TEXT PRIMARY KEY,sha256 TEXT,mime TEXT,bytes INTEGER,width INTEGER,height INTEGER);
+  CREATE TABLE staff_media_metadata(asset_id TEXT,version INTEGER,title TEXT,alt_text TEXT,caption TEXT,credit TEXT,rights_note TEXT,PRIMARY KEY(asset_id,version));`);
+  db.exec(readFileSync(new URL('../studio/migrations/0023_featured_deployment_receipts.sql',import.meta.url),'utf8'));
+  db.prepare('INSERT INTO editorial_release_contracts VALUES (?,?,?,?,?,?,?,?,?)').run(m.releaseId,m.documentId,sha(raw),raw.toString(),m.generation,m.revisionSha256,m.reviewId,m.requestedBy,m.preparedAt);
+  db.prepare('INSERT INTO editorial_release_identities VALUES (?,?,?,?,?)').run(m.documentId,'public',m.slug,m.contentKey,m.publicPath);
+  db.prepare('INSERT INTO editorial_documents VALUES (?,?,?,?,?,?,?)').run(m.documentId,m.generation,m.revisionSha256,m.reviewId,'approved',m.reviewPlanSha256,approvalSnapshot.reviewPlanJson);
+  db.prepare('INSERT INTO editorial_reviews VALUES (?,?,?,?,?,?,?,?)').run(m.reviewId,m.documentId,'approved',m.revisionSha256,m.reviewPlanSha256,approvalSnapshot.evidenceJson,'reviewer',m.reviewedAt);
+  db.exec("INSERT INTO staff_accounts VALUES ('owner','active','owner'),('reviewer','active','reviewer')");
+  db.prepare('INSERT INTO staff_media_assets VALUES (?,?,?,?,?,?)').run(asset.id,asset.sha256,asset.mime,asset.bytes,asset.width,asset.height);
+  db.prepare('INSERT INTO staff_media_metadata VALUES (?,?,?,?,?,?,?)').run(asset.id,asset.version,asset.title,asset.alt_text,asset.caption,asset.credit,asset.rights_note);
+  const input={manifest:m,raw,receipt:r,pkg:p,approvalSnapshot},insert=featuredReceiptInsertSQL(input);
+  assert.throws(()=>inlineReceiptInsertSQL(input));
+  assert.throws(()=>featuredReceiptInsertSQL({...input,receipt:{...r,schema:'rr.media-deployment-receipt.v1'}}));
+  assert.ok(insert.params.includes(asset.rights_note));assert.ok(!insert.sql.includes(asset.rights_note));
+  for(const [change,restore] of [
+   ["UPDATE editorial_documents SET generation=3","UPDATE editorial_documents SET generation=2"],
+   ["UPDATE editorial_documents SET status='draft'","UPDATE editorial_documents SET status='approved'"],
+   ["UPDATE staff_accounts SET status='disabled' WHERE id='reviewer'","UPDATE staff_accounts SET status='active'"],
+   ["UPDATE staff_accounts SET role='reviewer' WHERE id='owner'","UPDATE staff_accounts SET role='owner' WHERE id='owner'"],
+   ["UPDATE editorial_release_identities SET target='premium'","UPDATE editorial_release_identities SET target='public'"],
+   ["UPDATE staff_media_metadata SET version=2","UPDATE staff_media_metadata SET version=1"],
+   ["UPDATE staff_media_metadata SET alt_text='Changed'","UPDATE staff_media_metadata SET alt_text='Reviewed alt'"],
+   ["UPDATE staff_media_assets SET width=99","UPDATE staff_media_assets SET width=80"]
+  ]){
+   db.exec(change);assert.equal(db.prepare(insert.sql).all(...insert.params).length,0);db.exec(restore);
+  }
+  assert.equal(db.prepare(insert.sql).get(...insert.params).receipt_sha256,insert.hash);
+  assert.throws(()=>db.prepare(insert.sql).all(...insert.params));
+  assert.throws(()=>db.exec('UPDATE editorial_featured_deployment_receipts SET observed_at=0'));
+  assert.throws(()=>db.exec('DELETE FROM editorial_featured_deployment_receipts'));
+  assert.throws(()=>db.exec('INSERT OR REPLACE INTO editorial_featured_deployment_receipts SELECT * FROM editorial_featured_deployment_receipts'));
+  assert.equal(db.prepare('SELECT status FROM editorial_documents').get().status,'approved');
+ }finally{db.close()}
+});
