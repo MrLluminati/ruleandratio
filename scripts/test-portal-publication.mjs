@@ -39,7 +39,7 @@ function adapter(sql){
 function migrate(sql,folder,names){sql.exec('PRAGMA foreign_keys=ON');for(const n of names)sql.exec(readFileSync(new URL('../'+folder+'/migrations/'+n,import.meta.url),'utf8'))}
 async function fixture({media=false,scope='public-release',patch={}}={}){
  const sql=new DatabaseSync(':memory:'),pub=new DatabaseSync(':memory:');
- migrate(sql,'studio',['0001_identity_and_editorial.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql','0020_staff_media_metadata.sql','0021_inline_deployment_receipts.sql','0022_portal_publication_jobs.sql']);
+ migrate(sql,'studio',['0001_identity_and_editorial.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql','0020_staff_media_metadata.sql','0015_public_deployment_receipts.sql','0021_inline_deployment_receipts.sql','0023_featured_deployment_receipts.sql','0022_portal_publication_jobs.sql']);
  migrate(pub,'publishing',['0001_public_catalogue.sql','0002_public_media_budget.sql','0003_public_activation_fences.sql']);
  for(const [staff,role] of [['owner','owner'],['reviewer','reviewer'],['author','author']])sql.prepare("INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,'issuer',?,?,'active',?)").run(staff,staff,role,now-1);
  let draftData={...data,...patch},body='## Heading\n\nReviewed text.',original=null,source=null;

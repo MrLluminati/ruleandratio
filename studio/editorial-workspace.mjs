@@ -1,6 +1,6 @@
 import {parseInlineDraft,hasInlineDraft,blockInlineRelease,validateInlineBinding,uniqueInlineRefs,renderInlineDraft,inlineEvidence} from './inline-draft.mjs';
 import {parseDocument} from 'yaml';
-import {publicationStates,publicationHistory,parseHistoryPage,classifyCollection,deliveryScanLimit,currentInlinePreparation} from './publication-status.mjs';
+import {publicationStates,publicationHistory,parseHistoryPage,classifyCollection,deliveryScanLimit,currentPublicPreparation} from './publication-status.mjs';
 import {mediaRoute,verifiedMediaResponse,mediaVisible,uploadForm} from './media-workspace.mjs';
 import {validArticleSeo} from '../src/lib/article-seo.mjs';
 import MarkdownIt from 'markdown-it';
@@ -8,7 +8,7 @@ import {canStaff} from './permissions.mjs';
 import {releaseIdentity,releaseContract,publicCandidate,mediaPreparationIdentity,mediaPreparationContract,inlinePreparationIdentity,inlinePreparationContract} from './release-contract.mjs';
 import {canStructure,structuredFields,structuredSource} from './structured-authoring.mjs';
 import {authoringClient} from './visual-authoring.mjs';
-import {studioLayout as layout,esc,statusNames,kindNames,state,date,shortHash,link,documentRows,documentTabs,publicationBadge,publicationPanel,deploymentHistoryPanel,inlineReleaseControls} from './editorial-ui.mjs';
+import {studioLayout as layout,esc,statusNames,kindNames,state,date,shortHash,link,documentRows,documentTabs,publicationBadge,publicationPanel,deploymentHistoryPanel,publicReleaseControls} from './editorial-ui.mjs';
 
 const md=new MarkdownIt({html:false,linkify:false}).disable('image');
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -430,17 +430,19 @@ export async function editorialRoute(req,db,actor,now,mediaBucket=null,mediaMetr
     if(asset)releasePanel='<section><h2>Release preparation</h2><p class="warning">Featured image delivery is not enabled. Public export remains blocked. A private preparation manifest binds the exact approved image and article for local derivative generation.</p>'+(d.status==='approved'&&d.current_review_id&&(!reserved||reserved.target==='public')?form(path(id)+'/candidate',versionFields+hidden('target','public')+hidden('mediaPrep','yes')+verifyBox('publicCopy','I authorize private preparation for public release of this reviewed article and its featured image. Neither contains confidential or premium-only material.'),'Prepare private media manifest'):'')+'</section>';
     settingsPanel='<section><h2>Assignments</h2>'+assignments.map(a=>'<p>'+esc(a.staff_id)+' · '+esc(a.capability)+'</p>').join('')+(staff.length?form(path(id)+'/assign',versionFields+'<label>Staff identity<select name="staffId">'+staff.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.id)+' · '+esc(s.role)+'</option>').join('')+'</select></label><label>Action<select name="operation"><option value="grant">Assign role capability</option><option value="revoke">Remove assignment</option></select></label>','Update assignment'):'<p>No active authors or reviewers provisioned.</p>')+(d.status==='approved'?form(path(id)+'/reopen',versionFields+area('reason','Reason for reopening'),'Reopen approved draft'):'')+'</section>';
    }
-   if(draft.data.slug==='image-test-2')releasePanel='<section><h2>Release preparation</h2><p class="warning">Synthetic image test cannot be released.</p></section>';
-   else if(hasInlineDraft(draft)){
+   if(boss(actor)&&view==='release'){
+    const source=hasInlineDraft(draft)?'inline':asset?'featured':'standard';
     const currentReview=reviewRows.find(r=>r.id===d.current_review_id),scope=currentReview?JSON.parse(currentReview.evidence_json).releaseScope:null;
     const synthetic=['editorial-workflow-test','premium-workflow-test','testing-image-upload','image-test-2'].includes(draft.data.slug)||draft.data.slug.startsWith('rr-test-');
-    const eligible=boss(actor)&&!synthetic&&draft.inlineBound&&d.status==='approved'&&scope==='public-release'&&(!reserved||reserved.target==='public');
-    if(boss(actor)&&view==='release'){
-     const reviewActive=eligible&&!!await first(db,"SELECT r.id FROM editorial_reviews r JOIN staff_accounts a ON a.id=r.reviewer_id WHERE r.id=? AND r.document_id=? AND r.decision='approved' AND r.revision_hash=? AND r.review_plan_hash=? AND a.status='active' AND a.role IN ('owner','admin','reviewer')",d.current_review_id,id,d.current_revision_hash,d.review_plan_hash);
-     const prepared=reviewActive?await currentInlinePreparation(db,actor,d,now):null;
-     const preparationForm=reviewActive?form(path(id)+'/candidate',versionFields+hidden('target','public')+hidden('inlinePrep','yes')+verifyBox('publicCopy','I authorize private preparation for public release of this exact reviewed article and every image placement. None contains confidential or premium-only material.'),'Prepare private inline media manifest'):'';
-     releasePanel=inlineReleaseControls({id,publication,eligible:reviewActive,prepared,preparationForm});
-    }
+    const publicEligible=!synthetic&&(source!=='inline'||draft.inlineBound)&&d.status==='approved'&&scope==='public-release'&&(!reserved||reserved.target==='public');
+    const reviewActive=publicEligible&&!!await first(db,"SELECT r.id FROM editorial_reviews r JOIN staff_accounts a ON a.id=r.reviewer_id WHERE r.id=? AND r.document_id=? AND r.decision='approved' AND r.revision_hash=? AND r.review_plan_hash=? AND a.status='active' AND a.role IN ('owner','admin','reviewer')",d.current_review_id,id,d.current_revision_hash,d.review_plan_hash);
+    const prepared=reviewActive?await currentPublicPreparation(db,actor,d,now,source):null;
+    const preparationForm=reviewActive?form(path(id)+'/candidate',versionFields+hidden('target','public')+(source==='inline'?hidden('inlinePrep','yes'):source==='featured'?hidden('mediaPrep','yes'):'')+verifyBox('publicCopy','I authorize preparation for public release of this exact reviewed document and any approved images. None contains confidential or premium-only material.'),source==='inline'?'Prepare private inline media manifest':source==='featured'?'Prepare private media manifest':'Prepare public candidate'):'';
+    // Public controls never override a prior verified observation. Preserve
+    // existing premium-only preparation, with its unchanged server guards.
+    const premiumForm=source==='standard'&&d.kind!=='statute'&&!synthetic&&d.status==='approved'&&scope==='premium-release'&&(!reserved||reserved.target==='premium')?'<section><h2>Private premium release</h2>'+form(path(id)+'/candidate',versionFields+hidden('target','premium')+verifyBox('premiumCopy','I have verified this copy is intended for private premium release only; do not export its body'),'Prepare private premium manifest')+'</section>':'';
+    releasePanel=publicReleaseControls({id,publication,eligible:reviewActive,prepared,preparationForm,source})+((publication.status==='verified'||publication.status==='earlier')?'':premiumForm);
+    if(synthetic)releasePanel='<section><h2>Release preparation</h2><p class="warning">Synthetic content cannot be released.</p></section>';
    }
    let portalPanel='',portalHistory='';
    if(portal&&boss(actor)&&['overview','release','history'].includes(view)&&d.kind==='article'){
