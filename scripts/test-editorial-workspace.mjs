@@ -166,6 +166,7 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM publication_requests').get().n,0);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM studio_mutation_guards').get().n,0);
   assert.ok(sql.prepare('SELECT COUNT(*) n FROM audit_events').get().n>=7);
+  {
   // Independent, explicitly public-approved standard release. Only synthetic
   // fixture observations are inserted; no live provider or member database.
   const standardRaw=raw.replace('slug: test-note','slug: standard-observation').replace('title: Synthetic note','title: Standard observation');
@@ -194,6 +195,7 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   assert.match(await (await call(standardRoute+'?view=history',actors.owner)).text(),/Matches current approval/);
   assert.equal((await call(standardRoute+'?view=release',actors.reviewer)).status,404);
   assert.equal(current().status,'approved');
+  }
 
  }finally{sql.close()}
 });
