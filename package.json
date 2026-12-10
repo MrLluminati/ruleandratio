@@ -47,5 +47,8 @@
     "cheerio": "^1.1.0",
     "playwright": "^1.55.0",
     "sharp": "0.35.6"
+  },
+  "overrides": {
+    "css-what": "8.1.0"
   }
 }
