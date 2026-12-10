@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {editorialRoute,inspectDraft} from '../studio/editorial-workspace.mjs';
+import {projectPublication} from '../studio/publication-status.mjs';
 const site='https://admin.example.invalid';
 const raw='---\ntitle: Synthetic note\ndescription: Test only\nslug: test-note\ntype: education\nareas: [msme-law]\nauthor: Synthetic author\njurisdiction: TEST ONLY\ndraft: true\nsources:\n  - title: Synthetic source\n    url: https://example.invalid/law\n    kind: primary\n    pinpoint: Section 1\n---\n## Test\n\n<script>alert(1)</script>\n';
 test('draft source guard',async()=>{
@@ -165,6 +166,35 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM publication_requests').get().n,0);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM studio_mutation_guards').get().n,0);
   assert.ok(sql.prepare('SELECT COUNT(*) n FROM audit_events').get().n>=7);
+  // Independent, explicitly public-approved standard release. Only synthetic
+  // fixture observations are inserted; no live provider or member database.
+  const standardRaw=raw.replace('slug: test-note','slug: standard-observation').replace('title: Synthetic note','title: Standard observation');
+  const standardCreated=await call('/studio/create',actors.owner,{kind:'article',raw:standardRaw,issues:''});
+  assert.equal(standardCreated.status,303);
+  const standardRoute=standardCreated.headers.get('location'),standardId=standardRoute.split('/').pop();
+  const current=()=>sql.prepare('SELECT * FROM editorial_documents WHERE id=?').get(standardId);
+  const v=()=>({hash:current().current_revision_hash,plan:current().review_plan_hash,status:current().status,generation:String(current().generation)});
+  assert.equal((await call(standardRoute+'/submit',actors.owner,v())).status,303);
+  const review={...v(),reviewerName:'Synthetic owner',summary:'Verified fixture',confirm:'yes',solo:'yes',decision:'approved',releaseScope:'public-release'};
+  for(const [i] of JSON.parse(current().review_plan_json).entries()){review['check-'+i]='yes';review['check-note-'+i]='Evidence'}
+  for(const source of (await inspectDraft('article',standardRaw)).sources){review['source-'+source.key]='yes';review['source-note-'+source.key]='Evidence'}
+  assert.equal((await call(standardRoute+'/review',actors.owner,review)).status,303);
+  assert.match(await (await call(standardRoute+'?view=release',actors.owner)).text(),/Prepare public candidate/);
+  const prepared=await call(standardRoute+'/candidate',actors.owner,{...v(),target:'public',publicCopy:'yes'});
+  assert.equal(prepared.status,200);
+  const rid=prepared.headers.get('x-rr-release-id'),contractHash=prepared.headers.get('x-rr-contract-sha256');
+  const manifest=await (await call(standardRoute+'/contract?release='+rid,actors.owner)).json();
+  assert.match(await (await call(standardRoute+'?view=release',actors.owner)).text(),/Current manifest available/);
+  const observed=1700000000,commit='b'.repeat(40);
+  const receipt={schema:'rr.public-deployment-receipt.v1',state:'observed-deployed',releaseId:rid,contractSha256:contractHash,artifactSha256:manifest.artifactSha256,publicPath:manifest.publicPath,project:'ruleandratio',mergeCommit:commit,deployment:{id:'fixture-standard',endedOn:new Date((observed-10)*1000).toISOString()},proofSha256:'c'.repeat(64),htmlSha256:'d'.repeat(64),observedAt:new Date(observed*1000).toISOString()};
+  const receiptJson=JSON.stringify(receipt),receiptHash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(receiptJson))).toString('hex');
+  sql.prepare('INSERT INTO editorial_public_deployment_receipts(receipt_sha256,release_id,deployment_id,merge_commit,observed_at,recorded_at,receipt_json) VALUES (?,?,?,?,?,?,?)').run(receiptHash,rid,receipt.deployment.id,commit,observed,observed,receiptJson);
+  const verifiedPage=await (await call(standardRoute+'?view=release',actors.owner)).text();
+  assert.match(verifiedPage,/Published · verified/);assert.match(verifiedPage,/Standard public release/);assert.match(verifiedPage,/Catalogue verification and recovery/);assert.ok(verifiedPage.includes(receiptHash));assert.doesNotMatch(verifiedPage,/Prepare public candidate/);
+  assert.match(await (await call(standardRoute+'?view=history',actors.owner)).text(),/Matches current approval/);
+  assert.equal((await call(standardRoute+'?view=release',actors.reviewer)).status,404);
+  assert.equal(current().status,'approved');
+
  }finally{sql.close()}
 });
 
@@ -398,4 +428,29 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  assert.notEqual(doc().current_revision_hash,prior.hash);assert.equal(doc().current_review_id,null);
  assert.equal((await call(p+'/featured-image?revision='+prior.hash,actors.reviewer)).status,404);
  }finally{sql.close()}
+});
+
+test('all three ledger formats require exact hash and release binding, and never imply catalogue success',async()=>{
+ const hash=async value=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))).toString('hex');
+ const now=1700000000,revision='1'.repeat(64),plan='2'.repeat(64),artifact='3'.repeat(64),commit='4'.repeat(40),deploymentCommit='5'.repeat(40);
+ const evidence_json=JSON.stringify({releaseScope:'public-release'}),evidenceHash=await hash(evidence_json);
+ for(const [source,schema,contractSchema,contractState] of [
+  ['standard','rr.public-deployment-receipt.v1','rr.release.v1','prepared-not-published'],
+  ['featured','rr.media-deployment-receipt.v2','rr.media-preparation.v1','private-preparation-only'],
+  ['inline','rr.inline-media-deployment-receipt.v2','rr.inline-media-preparation.v1','private-preparation-only']
+ ]){
+  const contract={schema:contractSchema,state:contractState,releaseId:'release',documentId:'document',revisionSha256:revision,reviewId:'review',generation:2,slug:'fixture',contentKey:'rr-document',publicPath:'/education/fixture/',target:'public',reviewPlanSha256:plan,reviewEvidenceSha256:evidenceHash,artifactSha256:artifact};
+  const contract_json=JSON.stringify(contract),contract_sha256=await hash(contract_json);
+  const receipt={schema,state:'observed-deployed',releaseId:'release',publicPath:contract.publicPath,project:'ruleandratio',mergeCommit:commit,deployment:{id:'fixture',endedOn:new Date((now-20)*1000).toISOString()},observedAt:new Date((now-10)*1000).toISOString(),proofSha256:'6'.repeat(64),htmlSha256:'7'.repeat(64),...(source==='standard'?{contractSha256:contract_sha256,artifactSha256:artifact}:{preparationSha256:contract_sha256,packageSha256:'8'.repeat(64),revisionSha256:revision,reviewId:'review',deploymentCommit,artifacts:source==='featured'?[{},{},{}]:[{},{}],images:source==='featured'?[{},{}]:[{}]})};
+  const receipt_json=JSON.stringify(receipt),receipt_sha256=await hash(receipt_json);
+  const row={release_source:source,contract_json,contract_sha256,receipt_json,receipt_sha256,release_id:'release',document_id:'document',release_revision:revision,release_review:'review',release_generation:2,slug:contract.slug,content_key:contract.contentKey,public_path:contract.publicPath,target:'public',doc_status:'approved',current_revision_hash:revision,current_review_id:'review',doc_generation:2,current_plan:plan,review_decision:'approved',review_revision:revision,review_plan:plan,evidence_json,merge_commit:commit,deployment_commit:source==='standard'?commit:deploymentCommit,deployment_id:'fixture',observed_at:now-10,recorded_at:now};
+  const result=await projectPublication(row,now);assert.equal(result.status,'verified',source);assert.equal(result.source,source);assert.equal(result.catalogueStatus,undefined);
+  assert.equal((await projectPublication({...row,doc_generation:3},now)).status,'earlier');
+  assert.equal((await projectPublication({...row,evidence_json:JSON.stringify({releaseScope:'restricted'})},now)).status,'earlier');
+  for(const invalid of [{receipt_sha256:'0'.repeat(64)},{contract_sha256:'0'.repeat(64)},{release_source:source==='inline'?'featured':'inline'},{target:'premium'},{recorded_at:now+1},{public_path:'https://example.invalid/'},{release_revision:'0'.repeat(64)}]){
+   assert.deepEqual(await projectPublication({...row,...invalid},now),{status:'unverified'},source);
+  }
+  const misbound=JSON.stringify({...receipt,releaseId:'another-release'});
+  assert.deepEqual(await projectPublication({...row,receipt_json:misbound,receipt_sha256:await hash(misbound)},now),{status:'unverified'});
+ }
 });
