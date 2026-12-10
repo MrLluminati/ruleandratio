@@ -226,3 +226,52 @@ test('featured registration atomically requires current review, authority, ident
   assert.equal(db.prepare('SELECT status FROM editorial_documents').get().status,'approved');
  }finally{db.close()}
 });
+
+import {parseCatalogueHandoffFlags,registerReceiptAndHandoff} from './receipt-catalogue-handoff.mjs';
+
+test('automatic catalogue handoff is explicit, record-only and rejects reordered or duplicate flags',()=>{
+ const historical=['--historical-ci','100','1','200'];
+ for(const prefix of [[],historical]){
+  assert.deepEqual(parseCatalogueHandoffFlags(prefix),{record:false,syncCatalogue:false,remaining:prefix});
+  assert.deepEqual(parseCatalogueHandoffFlags([...prefix,'--record']),{record:true,syncCatalogue:false,remaining:prefix});
+  assert.deepEqual(parseCatalogueHandoffFlags([...prefix,'--record','--sync-catalogue']),{record:true,syncCatalogue:true,remaining:prefix});
+ }
+ for(const flags of [['--sync-catalogue'],['--sync-catalogue','--record'],['--record','--record'],['--record','--sync-catalogue','--sync-catalogue'],['--record','unexpected'],['--record',...historical,'--sync-catalogue']])assert.throws(()=>parseCatalogueHandoffFlags(flags));
+ for(const flags of [['--record'],['--record','--sync-catalogue']])assert.throws(()=>parseCatalogueHandoffFlags(flags,{allowRecord:false}));
+ assert.deepEqual(parseCatalogueHandoffFlags([],{allowRecord:false}),{record:false,syncCatalogue:false,remaining:[]});
+});
+
+test('record-only behaviour remains unchanged and verified handoff follows exact receipt acknowledgement once',async()=>{
+ const root='trusted-root',hash='a'.repeat(64);
+ for(const [syncCatalogue,outcome] of [[false,'not-requested'],[true,'inserted'],[true,'already-synced'],[true,'reconciled']]){
+  const calls=[];
+  const result=await registerReceiptAndHandoff({root,id,expectedHash:hash,syncCatalogue,register:async()=>{calls.push('register');return hash},sync:async(...args)=>{calls.push(args);return {outcome,contentKey:record.content_key}},log:()=>{},warn:()=>assert.fail('Unexpected warning')});
+  assert.deepEqual(result,{receiptHash:hash,catalogueOutcome:outcome});
+  assert.deepEqual(calls,syncCatalogue?['register',[root,id,'--apply',{expectedReceiptHash:hash}]]:['register']);
+ }
+});
+
+test('failed or mismatched staff registration never triggers catalogue synchronisation',async()=>{
+ const expectedHash='a'.repeat(64),warnings=[];
+ for(const register of [async()=>{throw Error('Registration rejected')},async()=> 'b'.repeat(64),async()=>undefined]){
+  let calls=0;
+  await assert.rejects(()=>registerReceiptAndHandoff({root:'trusted-root',id,expectedHash,syncCatalogue:true,register,sync:async()=>{calls++;assert.fail('Sync must not run')},log:()=>assert.fail('No success message'),warn:s=>warnings.push(s)}));
+  assert.equal(calls,0);
+ }
+ assert.equal(warnings.length,3);assert.ok(warnings.every(s=>s.includes('No catalogue handoff attempted')));
+});
+
+test('post-registration failures preserve acknowledgement, never replay either write and give read-only recovery',async()=>{
+ const expectedHash='a'.repeat(64);
+ for(const syncResult of ['throw','eligible','unexpected']){
+  let registers=0,syncs=0;
+  const warnings=[],logs=[];
+  const result=await registerReceiptAndHandoff({root:'trusted-root',id,expectedHash,syncCatalogue:true,register:async()=>{registers++;return expectedHash},sync:async()=>{syncs++;if(syncResult==='throw')throw Error('Private transport details');return {outcome:syncResult,contentKey:record.content_key}},log:(...a)=>logs.push(a.join(' ')),warn:s=>warnings.push(s)});
+  assert.deepEqual(result,{receiptHash:expectedHash,catalogueOutcome:'not-confirmed'});
+  assert.equal(registers,1);assert.equal(syncs,1);
+  assert.ok(logs[0].includes(expectedHash));
+  assert.ok(warnings.some(s=>s.includes('do not repeat receipt registration')));
+  assert.ok(warnings.some(s=>s==='Recovery: node scripts/public-member-catalogue-sync.mjs '+id+' --check'));
+  assert.ok(!warnings.join(' ').includes('Private transport details'));
+ }
+});
