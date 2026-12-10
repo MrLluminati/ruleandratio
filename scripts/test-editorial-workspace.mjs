@@ -15,7 +15,7 @@ test('draft source guard',async()=>{
 });
 test('private workflow: assignments, immutable revisions, stale writes, review, reopening and audit',async()=>{
  const sql=new DatabaseSync(':memory:');
- for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0015_staff_profile_details.sql','0021_inline_deployment_receipts.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0015_staff_profile_details.sql','0015_public_deployment_receipts.sql','0021_inline_deployment_receipts.sql','0023_featured_deployment_receipts.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
  const actors={};for(const role of ['owner','admin','author','reviewer']){actors[role]={id:role,role,status:'active',kind:'staff'};sql.prepare("INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,?,?,?,?,?)").run(role,'issuer',role,role,'active',1)}
  const call=(p,actor,body,origin=site)=>editorialRoute(new Request(site+p,body?{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)}:{}),DB,actor,1700000000);
@@ -171,7 +171,7 @@ test('private workflow: assignments, immutable revisions, stale writes, review, 
 test('featured media is revision-bound, private to assigned staff, reviewed and blocked from release',async()=>{
  const sql=new DatabaseSync(':memory:');
  try{
- for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql','0020_staff_media_metadata.sql','0021_inline_deployment_receipts.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['0001_identity_and_editorial.sql','0002_authentication.sql','0003_editorial_workspace.sql','0004_editorial_generation.sql','0007_current_review.sql','0014_publication_release_contract.sql','0018_staff_media_library.sql','0020_staff_media_metadata.sql','0015_public_deployment_receipts.sql','0021_inline_deployment_receipts.sql','0023_featured_deployment_receipts.sql'])sql.exec(readFileSync(new URL('../studio/migrations/'+file,import.meta.url),'utf8'));
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)}}}},async batch(statements){sql.exec('BEGIN');try{for(const s of statements)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
  const actors={};for(const [id,role] of [['owner','owner'],['author','author'],['reviewer','reviewer'],['other','reviewer']]){actors[id]={id,role,status:'active',kind:'staff'};sql.prepare('INSERT INTO staff_accounts(id,issuer,subject,role,status,created_at) VALUES (?,?,?,?,?,?)').run(id,'issuer',id,role,'active',1)}
  const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aW4sAAAAASUVORK5CYII=','base64');
@@ -281,7 +281,7 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  }
  assert.equal((await call(p,actors.other)).status,404);
  for(const route of ['/studio','/studio/documents'])assert.match(await (await call(route,actors.owner)).text(),/Published · verified/);
- const publishedControl=await (await call(p+'?view=release',actors.owner)).text();assert.match(publishedControl,/No new release is necessary/);assert.doesNotMatch(publishedControl,/Prepare private inline media manifest/);
+ const publishedControl=await (await call(p+'?view=release',actors.owner)).text();assert.match(publishedControl,/No new release is necessary/);assert.match(publishedControl,/Catalogue verification and recovery/);assert.match(publishedControl,/Not independently confirmed/);assert.match(publishedControl,/public-member-catalogue-sync\.mjs/);assert.doesNotMatch(await (await call(p,actors.author)).text(),/Catalogue verification and recovery|public-member-catalogue-sync\.mjs/);assert.doesNotMatch(publishedControl,/Prepare private inline media manifest/);
  for(const role of ['owner','author','reviewer']){
   const verifiedList=await (await call('/studio/documents?delivery=verified',actors[role])).text();
   assert.match(verifiedList,/1 matching publication/);assert.ok(verifiedList.includes(p));assert.ok(!verifiedList.includes(initialPath));
@@ -362,7 +362,8 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  assert.equal((await call(p+'/review',actors.reviewer,{...review,'featured-confirm':'yes','featured-note':'Image rights checked'})).status,303);
  assert.deepEqual(JSON.parse(sql.prepare('SELECT evidence_json FROM editorial_reviews WHERE id=?').get(doc().current_review_id).evidence_json).featuredMedia,{id:mediaId,sha256:digest,version:1,note:'Image rights checked'});
  assert.equal((await call(p+'/candidate',actors.owner,{...version(),target:'public',publicCopy:'yes'})).status,422);
- assert.match(await (await call(p+'?view=release',actors.owner)).text(),/Prepare private media manifest/);
+ assert.match(await (await call(p+'?view=release',actors.owner)).text(),/Updating or replacing an existing public article requires a separate controlled workflow/);
+ assert.doesNotMatch(await (await call(p+'?view=release',actors.owner)).text(),/Prepare private media manifest/);
  const request={...version(),target:'public',publicCopy:'yes',mediaPrep:'yes'};
  assert.equal((await call(p+'/candidate',actors.author,request)).status,403);
  assert.equal((await call(p+'/candidate',actors.owner,{...request,publicCopy:'no'})).status,403);
