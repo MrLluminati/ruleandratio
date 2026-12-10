@@ -417,6 +417,15 @@ test('featured media is revision-bound, private to assigned staff, reviewed and 
  await assert.rejects(validateMediaPreparation(Buffer.from(JSON.stringify({...manifest,profile:'other'})),row,asset),/Expected a private/);
  assert.equal((await call(p+'/contract?release='+manifest.releaseId,actors.reviewer)).status,403);
  assert.equal(await (await call(p+'/contract?release='+manifest.releaseId,actors.owner)).text(),manifestBytes.toString());
+ // The featured ledger shares the same scoped history projection. The inline
+ // observation is intentionally retained as historical evidence on this doc.
+ const featuredReceipt={schema:'rr.media-deployment-receipt.v2',state:'observed-deployed',releaseId:manifest.releaseId,preparationSha256:row.contract_sha256,packageSha256:'a'.repeat(64),revisionSha256:manifest.revisionSha256,reviewId:manifest.reviewId,publicPath:manifest.publicPath,mergeCommit:'b'.repeat(40),deploymentCommit:'c'.repeat(40),project:'ruleandratio',deployment:{id:'fixture-featured',endedOn:new Date((receiptTime-10)*1000).toISOString()},artifacts:[{},{},{}],images:[{},{}],proofSha256:'d'.repeat(64),htmlSha256:'e'.repeat(64),observedAt:new Date(receiptTime*1000).toISOString()};
+ const featuredReceiptJson=JSON.stringify(featuredReceipt),featuredReceiptHash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(featuredReceiptJson))).toString('hex');
+ sql.prepare('INSERT INTO editorial_featured_deployment_receipts(receipt_sha256,release_id,deployment_id,merge_commit,deployment_commit,observed_at,recorded_at,receipt_json) VALUES (?,?,?,?,?,?,?,?)').run(featuredReceiptHash,manifest.releaseId,featuredReceipt.deployment.id,featuredReceipt.mergeCommit,featuredReceipt.deploymentCommit,receiptTime,receiptTime,featuredReceiptJson);
+ const featuredHistory=await (await call(historyPath,actors.owner)).text();
+ assert.match(featuredHistory,/fixture-featured/);assert.ok(featuredHistory.includes(featuredReceiptHash));assert.match(featuredHistory,/Matches current approval/);
+ assert.doesNotMatch(await (await call(historyPath,actors.author)).text(),/fixture-featured/);
+
 
  assert.equal((await call(p+'/reopen',actors.owner,{...version(),reason:'Remove test image'})).status,303);
  // Reopening clears current_review_id; the live inner join returns no row, so the validator fails closed before checking generation.
