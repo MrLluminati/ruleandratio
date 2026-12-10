@@ -1,3 +1,4 @@
+import {parseCatalogueHandoffFlags,registerReceiptAndHandoff} from './receipt-catalogue-handoff.mjs';
 import {publicationFetch} from './publication-access.mjs';
 import {createHash} from 'node:crypto';
 import {resolve,relative,isAbsolute} from 'node:path';
@@ -106,8 +107,9 @@ async function main(){
   console.log('Production homepage provenance verified:',commit,'deployment:',deployment.id,'HTML SHA-256:',result.htmlSha256);
   return;
  }
- const [manifestPath,candidatePath,prArg,projectName,receiptPath,recordFlag,...extra]=args;
- ensure(manifestPath&&candidatePath&&/^[1-9][0-9]{0,9}$/.test(prArg??'')&&projectName&&receiptPath&&!extra.length&&(!recordFlag||recordFlag==='--record'),'Usage: node scripts/public-release-provenance.mjs <manifest> <candidate> <PR-number> <Pages-project> <private-receipt.json> [--record]');
+ const [manifestPath,candidatePath,prArg,projectName,receiptPath,...flags]=args;
+ const {record,syncCatalogue,remaining:extra}=parseCatalogueHandoffFlags(flags);
+ ensure(manifestPath&&candidatePath&&/^[1-9][0-9]{0,9}$/.test(prArg??'')&&projectName&&receiptPath&&!extra.length,'Usage: node scripts/public-release-provenance.mjs <manifest> <candidate> <PR-number> <Pages-project> <private-receipt.json> [--record [--sync-catalogue]]');
  const root=git(process.cwd(),['rev-parse','--show-toplevel']),mbytes=bytes(resolve(manifestPath)),candidate=bytes(resolve(candidatePath)),m=parseManifest(mbytes);
  const verify=()=>validatePublicRelease(mbytes,candidate,liveRow(root,m.releaseId),{preparePR:true});
  const checked=await verify(),target=privateReceiptPath(root,receiptPath);
@@ -138,11 +140,18 @@ async function main(){
  const receipt={schema:'rr.public-deployment-receipt.v1',state:'observed-deployed',releaseId:m.releaseId,contractSha256:sha(mbytes),artifactSha256:m.artifactSha256,publicPath:m.publicPath,prNumber:number,prHead:head,mergeCommit:commit,ciRun,ciAttempt:latest.run_attempt,project:projectName,deployment,...verified,observedAt:new Date().toISOString()};
  writeFileSync(target,JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o600});
  console.log('Verified production release; private receipt saved outside repository.');
- if(recordFlag==='--record'){
-  const {sql,hash}=receiptInsertSQL(m,receipt,mbytes),rows=staffD1(root,sql);
-  ensure(rows.length===1&&rows[0].receipt_sha256===hash,'Audit insert rejected by current approval guard');
-  console.log('Private staff deployment receipt recorded:',hash);
- }else console.log('No database changes requested.');
- console.log('No editorial publication status or member catalogue changed.');
+ if(record){
+  const {sql,hash}=receiptInsertSQL(m,receipt,mbytes);
+  const result=await registerReceiptAndHandoff({root,id:m.releaseId,expectedHash:hash,syncCatalogue,register:()=>{
+   const rows=staffD1(root,sql);
+   ensure(rows.length===1&&rows[0].receipt_sha256===hash,'Audit insert rejected by current approval guard');
+   return rows[0].receipt_sha256;
+  }});
+  if(result.catalogueOutcome==='not-confirmed')process.exitCode=2;
+  if(result.catalogueOutcome==='not-requested')console.log('No editorial publication status or member catalogue changed.');
+ }else{
+  console.log('No database changes requested.');
+  console.log('No editorial publication status or member catalogue changed.');
+ }
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(e=>{console.error('Deployment provenance verification failed:',e.message);process.exitCode=1});

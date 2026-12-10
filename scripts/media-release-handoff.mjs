@@ -1,3 +1,4 @@
+import {parseCatalogueHandoffFlags,registerReceiptAndHandoff} from './receipt-catalogue-handoff.mjs';
 import {publicationFetch} from './publication-access.mjs';
 import {resolve} from 'node:path';
 import {existsSync,writeFileSync} from 'node:fs';
@@ -42,13 +43,13 @@ async function fetchImage(origin,artifact){
  return checkPublicImageResponse(Buffer.concat(chunks),r.headers,artifact);
 }
 async function main(){
- const [manifestPath,packagePath,mode,confirmation,arg,projectName,receiptPath,...extra]=process.argv.slice(2);
- const record=mode==='--verify-deployment'&&extra.length===1&&extra[0]==='--record';
- ensure(manifestPath&&packagePath&&/^[a-f0-9]{64}$/.test(confirmation??'')&&(!extra.length||record)&&(
+ const [manifestPath,packagePath,mode,confirmation,arg,projectName,receiptPath,...flags]=process.argv.slice(2);
+ const {record,syncCatalogue,remaining:extra}=parseCatalogueHandoffFlags(flags,{allowRecord:mode==='--verify-deployment'});
+ ensure(manifestPath&&packagePath&&/^[a-f0-9]{64}$/.test(confirmation??'')&&!extra.length&&(
   mode==='--open-pr'&&arg==='--authorize-public-push'&&!projectName&&!receiptPath||
   mode==='--check-merge'&&/^[1-9][0-9]{0,9}$/.test(arg??'')&&!projectName&&!receiptPath||
   mode==='--verify-deployment'&&/^[1-9][0-9]{0,9}$/.test(arg??'')&&projectName&&receiptPath
- ),'Usage: media:handoff -- <manifest> <package> --open-pr <package SHA-256> --authorize-public-push OR --check-merge <package SHA-256> <PR> OR --verify-deployment <package SHA-256> <PR> <Pages-project> <private-receipt.json> [--record]');
+ ),'Usage: media:handoff -- <manifest> <package> --open-pr <package SHA-256> --authorize-public-push OR --check-merge <package SHA-256> <PR> OR --verify-deployment <package SHA-256> <PR> <Pages-project> <private-receipt.json> [--record [--sync-catalogue]]');
  const writeToken=record?registrationToken():null;
  if(record)delete process.env.RR_D1_WRITE_TOKEN;
  const root=resolve(git(process.cwd(),['rev-parse','--show-toplevel']));verifyOrigin(root);
@@ -94,9 +95,9 @@ async function main(){
   writeFileSync(target,JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o600});
   console.log('Verified canonical production article, both exact WebP responses and cache headers. Private receipt saved outside repository.');
   if(record){
-   const hash=await recordVerifiedFeaturedReceipt(root,{manifest:m,raw,receipt,pkg:p,approvalSnapshot:current.approvalSnapshot},writeToken);
-   console.log('Private staff featured deployment receipt recorded:',hash);
-   console.log('Historical observation only. No editorial publication status or member catalogue changes performed.');
+   const result=await registerReceiptAndHandoff({root,id:m.releaseId,expectedHash:sha(JSON.stringify(receipt)),syncCatalogue,register:()=>recordVerifiedFeaturedReceipt(root,{manifest:m,raw,receipt,pkg:p,approvalSnapshot:current.approvalSnapshot},writeToken)});
+   if(result.catalogueOutcome==='not-confirmed')process.exitCode=2;
+   if(result.catalogueOutcome==='not-requested')console.log('Historical observation only. No editorial publication status or member catalogue changes performed.');
   }else console.log('Historical observation only. No D1 or member catalogue changes performed.');
   return;
  }
