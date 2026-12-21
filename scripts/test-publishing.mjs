@@ -252,6 +252,12 @@ Synthetic noindex fixture, not confidential.
  const provision=html('bare-acts/acts/rr-test-act/provisions/section-1');
  const amendment=html('bare-acts/acts/rr-test-act/amendments/revision');
  const $media=load(article),hero=$media('.article-shell > .article-featured-image'),heroImg=hero.find('img');
+ const mastheadSymbol=$media('.masthead-lockup img.masthead-symbol');
+ assert.equal(mastheadSymbol.length,1);
+ assert.equal(mastheadSymbol.attr('alt'),'Rule & Ratio monogram');
+ assert.equal(mastheadSymbol.attr('aria-hidden'),'true');
+ assert.equal(mastheadSymbol.closest('a').attr('aria-label'),'Rule and Ratio home');
+ assert.equal($media('img:not([alt])').length,0,'Every article image requires an alt attribute');
  const featured=outputs[0].descriptor,thumbnail=outputs[1].descriptor;
  assert.equal(hero.length,1);
  assert.equal(heroImg.attr('src'),'/media/'+featured.file);
