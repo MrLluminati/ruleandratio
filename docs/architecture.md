@@ -16,6 +16,9 @@ Draft -> source verification -> human legal review -> approval -> publication ->
 Pre-launch noindex is deliberate. Before removing it: register production host, set canonical site URL, add canonical tags, sitemap, robots, feeds, structured data, verify working navigation and publish reviewed content. Search engine analytics and legal tools require separate implementation.
 
 ## Roadmap
+
+**Current priority (21 December 2026):** [RRR-001 content-first roadmap and launch audit](rrr-001-content-first-roadmap.md) supersedes the historical sequencing below. Use the existing direct static publishing workflow; prioritize public access, search/AI visibility, quality content and advertising readiness. Preserve and defer Studio, member catalogue, subscriptions and billing; do not remove security or infrastructure. The original roadmap remains a historical record, and advertising is still conditional on professional-conduct clarity and publisher approval.
+
 - RR-005 Architecture: initial documentation.
 - RR-006 Astro: static starter, layouts, route previews, content schema.
 - RR-007 Homepage: approved full asset integration and refined editorial layout.
