@@ -11,7 +11,7 @@ Rule & Ratio is an independent Indian legal publication. Publish directly throug
 - Existing architecture roadmap is in [architecture.md](architecture.md); [publishing.md](publishing.md), [editorial-review.md](editorial-review.md), [search-seo.md](search-seo.md) and [deployment.md](deployment.md) describe reusable mechanisms. Several legacy pre-launch statements and disabled-index defaults are not evidence of live settings. README's original no-articles statement is stale relative to historical publication work; inventory and live article readback remain required.
 - Astro static build, Markdown collection at `src/content/articles`, Pagefind, media integrity and SEO post-build checks exist. package.json currently declares Astro 7.4.13; architecture's Astro 6 statement is historical. Use current lockfile and designated runtime; do not change stack for this pivot.
 
-## Evidence and gaps
+## Initial evidence and gaps (before approved launch changes; superseded by the dated reconciliation below)
 | Area | Repository finding | Live status / action |
 |---|---|---|
 | Public access | Static homepage and article routes; public verification previously used scoped Cloudflare Access service authorization | CRITICAL: anonymous homepage browser navigation encountered Cloudflare Access origin and security gate prevented inspection; web retrieval of homepage/robots also failed. Do not bypass. Confirm actual hostname/path policies, DNS, Pages configuration, responses and redirects with authorized operator. No public 200 or bot access established. |
@@ -50,13 +50,13 @@ Test reachable public HTML (not login/challenge), robots rules, canonical, noind
 ## Active roadmap (RRR identifiers)
 | ID | Deliverable | Priority/status |
 |---|---|---|
-| RRR-001 | Repo audit, strategy, evidence/gaps, docs-only roadmap | Repo review complete; live access blocked, closure pending |
+| RRR-001 | Repo audit, strategy, evidence/gaps, docs-only roadmap | Repo and public launch audit recorded; PR review pending |
 | RRR-003 | Freeze portal/paid expansion and preserve infrastructure | Approved policy; no destructive change |
-| RRR-016/017 | Public access recovery and AI/Cloudflare policy review | P0 next; operator review and explicit change approval |
-| RRR-002 | Direct publishing pilot, CI/release and rollback checklist | P0 after release review/access |
+| RRR-016/017 | Public access recovery and AI/Cloudflare policy review | Apex bypass verified; crawler reconciliation remains P0 |
+| RRR-002 | Direct publishing pilot, CI/release and rollback checklist | P1; direct workflow documentation prepared; new pilot pending |
 | RRR-004 | Hide unfinished member navigation using PUBLIC_RR_ACCOUNT_LINKS opt-in; review empty/planned public hubs | P1; preserve routes/protections |
 | RRR-005/006/020 | Reuse templates/taxonomy; human legal and editorial quality gate (proposed 90/100, material errors block regardless) | P1 |
-| RRR-007/013/018 | Production canonical, robots, sitemap, structured data, redirects validation | P1 |
+| RRR-007/013/018 | Production canonical, robots, sitemap, structured data, redirects validation | Production indexing deployed; canonical, sitemap, RSS and www redirect verified; robots delivery and optional schema warnings open |
 | RRR-008/014 | Verify GSC and Bing Webmaster Tools, submit sitemap only with approval | P1 |
 | RRR-011/019 | Complete trust/policy pages and author/reviewer identity | P1 |
 | RRR-010/021/022 | Mobile and reader experience, Pagefind, TOC, meaningful internal links and performance | P1 |
@@ -64,7 +64,7 @@ Test reachable public HTML (not login/challenge), robots rules, canonical, noind
 | RRR-012 | Consistent direct publishing and legal topic clusters | P1 after pilot; quality > quantity |
 | RRR-015 | IndexNow post-verification notifications | P2, separate approval before activation/submission |
 | RRR-024 | AdSense readiness and application; evaluate other ad networks if needed | P2 after compliance and site/content readiness, separately approve application and ad integration |
-| RRR-025 | RSS verification (already implemented) | P1 live test |
+| RRR-025 | RSS verification (already implemented) | Live verified: one article |
 | RRR-026 | Optional llms.txt experiment | P3 only if worth effort |
 
 Social distribution planned after reliable publishing, with no unsolicited automated posts. Continue original RR roadmap only on explicit reactivation; do not claim deferred milestones completed. Initial content cluster: Indian MSME eligibility (including traders), registration timing, limitation, interest, procedure, jurisdiction, challenge, deposit, execution; each topic needs source verification and search-intent review. Expand commercial/arbitration and other legal subjects based on demand. Avoid near-duplicate material across Rule & Ratio and Chambers of AK.
@@ -73,7 +73,7 @@ Social distribution planned after reliable publishing, with no unsolicited autom
 AdSense application readiness: original useful content, sufficient depth and complete navigation, transparent publisher and author details, privacy and applicable consent including approved CMP where required, professional-conduct clarity, policy-compliant ad placements, real owner-approved ads.txt seller details when available (never fake), no accidental clicks/intrusive interstitials, no ads on thin/utility/error pages. A proposed 20–30 substantive articles is an internal readiness checkpoint, not a provider eligibility threshold. Evaluate alternatives on terms, India traffic, payout, performance/privacy and net revenue, no upfront spend unless approved. Track indexed canonical URLs, impressions, clicks, engagement time/pages per session, return visits, CWV, viewability, page RPM and actual costs/revenue. Engagement is not a direct revenue guarantee.
 
 ## Acceptance and next decision
-RRR-001 repository/documentation portion is complete subject to PR review. Live audit remains blocked: no anonymous live HTML/robots/sitemap, crawler logs, Cloudflare dashboard configuration, GSC/BWT or AdSense account status verified. Next: owner-approved read-only Access/Pages configuration inspection or owner-provided screenshots/exports (no secrets), then a narrowly scoped public-access correction proposal. No configurations, code, migrations, ads, indexing or deployments were changed by this audit. Do not mark live readiness complete before real evidence.
+RRR-001 repository/documentation review is complete subject to PR review. The post-launch evidence below supersedes the initial blocked state. Next: reconcile the crawler conflict, verify production robots delivery, and start the reviewed direct publishing pilot. GSC/BWT ownership and actual index counts, AdSense account/approval and compliance clearance remain unverified. Do not mark live readiness complete before real evidence.
 
 ## Official guidance reviewed
 - Google search AI: https://developers.google.com/search/docs/fundamentals/ai-optimization-guide
@@ -85,3 +85,11 @@ RRR-001 repository/documentation portion is complete subject to PR review. Live 
 - Cloudflare AI policies: https://developers.cloudflare.com/bots/additional-configurations/block-ai-bots/ and https://developers.cloudflare.com/ai-crawl-control/configuration/ai-crawl-control-with-bots/
 - AdSense readiness: https://support.google.com/adsense/answer/7299563 and https://support.google.com/adsense/answer/7584263
 - AdSense required privacy disclosures: https://support.google.com/adsense/answer/1348695
+
+## 2026-12-21 post-launch reconciliation (IST)
+
+- RRR-016: owner approved exact apex-only `RR - Public Website Access` Bypass Everyone policy in `RR - Production Website`. Browser homepage and article readback successful; private-development public-staging, account-staging and www grouping, editorial-staff Access, Pages preview and production-verification applications remain intact. Enabled `WWW to non-WWW` zone rule is a dynamic permanent 301 preserving paths and queries; tested article URL redirected correctly, so no need to remove www from the private group.
+- RRR-007/013: `PUBLIC_RR_SITE_URL=https://ruleandratio.in` confirmed; production `PUBLIC_RR_INDEXING=true` approved and configured; preview `false` preserved. Exact main SHA `60de281d24222f4f9610a0aa213ce5d712bd0656`, [CI run](https://github.com/MrLluminati/ruleandratio/actions/runs/48576846506), [Cloudflare deployment](https://dash.cloudflare.com/dd1f027f6ec1fecff734b6f69b7b9579/pages/view/ruleandratio/9374a864-3d89-467f-85c2-126ff1c5229e) succeeded at 09:11 IST. Browser checks observed homepage and reviewed MSME article index/follow, self-canonical, WebSite/Article/BreadcrumbList JSON-LD; sitemap 12 entries, RSS one published article. robots.txt live readback lacked Sitemap declaration although build generator already includes it when indexing=true; investigate deployed artifact/cache/edge before making a change. Independent web retrieval failed; cause not established.
+- Google [Rich Results Test](https://search.google.com/test/rich-results/result?id=3lkYYzTYJpA_ydurlZgjSg) at 12:43 IST: Google Inspection Tool smartphone fetch successful, crawl and indexing allowed, 3 valid items, 0 critical issues, 7 optional warnings (author URL, publication datetime/timezone, image creator/copyright/license/acquireLicensePage). This is not a real indexing submission or assurance of inclusion. Fix supported fields and preserve date-only and image rights uncertainty rather than fabricate. Source-code work requires exact candidate CI and separately approved release.
+- RRR-017: dashboard zone temporary migration block disabled; Bot Fight Mode and AI Labyrinth off, Browser Integrity Check on; observed Search Allow, Agents Allow, Training Block. Owner independently confirmed same policy. ChatGPT-User/OAI-SearchBot, Claude-User/Claude-SearchBot and Perplexity-User/PerplexityBot switches not blocked; Gemini Tasks allowed. GPTBot and ClaudeBot blocked. Googlebot/BingBot individual toggles showed locked Block despite general Search Allow; seven-day Googlebot stats 1 allowed, 2 unsuccessful. Live Google Inspection Tool passed; ordinary Googlebot/BingBot and actual AI retrieval remain unverified. Do not interpret a dashboard setting as actual crawler retrieval or change the training setting. No security controls weakened in subsequent audit.
+- RRR-002: use direct reviewed Markdown workflow, prepare exact article/media and review evidence, scoped PR and CI, owner-approved main merge/production release, independent readback, then separate authorized indexing. Hold Studio, account/member and paid features; no deletion or database migrations. Daily indexing capacity depends on actual Search Console quota. Start content cluster after pilot; complete trust pages, quality and publisher compliance before ad application. No GSC or IndexNow submissions made.
