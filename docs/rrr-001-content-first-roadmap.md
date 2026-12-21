@@ -45,7 +45,7 @@ Daily capacity: up to 10 manual GSC indexing requests per day subject to actual 
 | Perplexity | PerplexityBot and legitimate Perplexity-User retrieval | Verify official ranges/edge recognition as appropriate. |
 | AdSense | Legitimate Mediapartners-Google and site review access when eligible | No ads/account enrollment until compliance and owner approval. |
 
-Test reachable public HTML (not login/challenge), robots rules, canonical, noindex and edge behavior, using verified crawler identities/logs/dashboard evidence rather than assuming a spoofed UA proves access. Track real GSC/BWT visibility; monitor AI referrals/citations as available. Do not weaken security for private hosts. No mandatory llms.txt or AI-specific schema for Google; optional experiment only after essentials.
+Test reachable public HTML (not login/challenge), robots rules, canonical, noindex and edge behavior, using verified crawler identities/logs/dashboard evidence rather than assuming a spoofed UA proves access. Track real GSC/BWT visibility; monitor AI referrals/citations as available. Do not weaken security for private hosts. No mandatory llms.txt or AI-specific schema for Google; lightweight optional experiment alongside essentials.
 
 ## Active roadmap (RRR identifiers)
 | ID | Deliverable | Priority/status |
@@ -62,10 +62,10 @@ Test reachable public HTML (not login/challenge), robots rules, canonical, noind
 | RRR-010/021/022 | Mobile and reader experience, Pagefind, TOC, meaningful internal links and performance | P1 |
 | RRR-009/023 | Privacy-aware analytics, search/AI referral metrics with baseline | P1 |
 | RRR-012 | Consistent direct publishing and legal topic clusters | Active next priority; quality > quantity |
-| RRR-015 | IndexNow post-verification notifications | P2, separate approval before activation/submission |
-| RRR-024 | AdSense readiness and application; evaluate other ad networks if needed | P2 after compliance and site/content readiness, separately approve application and ad integration |
+| RRR-015 | IndexNow post-verification notifications | P1 — early implementation; separate approval before activation/submission |
+| RRR-024 | AdSense readiness and application; evaluate other ad networks if needed | P1 readiness work throughout; separately approve application and ad integration after compliance |
 | RRR-025 | RSS verification (already implemented) | Live verified: two articles |
-| RRR-026 | Optional llms.txt experiment | P3 only if worth effort |
+| RRR-026 | Optional llms.txt experiment | P1 — lightweight experiment alongside sitemap/RSS; no proven citation benefit |
 
 Social distribution planned after reliable publishing, with no unsolicited automated posts. Continue original RR roadmap only on explicit reactivation; do not claim deferred milestones completed. Initial content cluster: Indian MSME eligibility (including traders), registration timing, limitation, interest, procedure, jurisdiction, challenge, deposit, execution; each topic needs source verification and search-intent review. Expand commercial/arbitration and other legal subjects based on demand. Avoid near-duplicate material across Rule & Ratio and Chambers of AK.
 
@@ -102,3 +102,32 @@ RRR-001 audit and strategic documentation are complete. The latest dated evidenc
 - PR #90 shortened the SEO title from 74 to 52 characters and described the masthead monogram without redundant screen-reader output; added a regression test. Owner-approved exact head `4f56cbacbe025b1c96e008a4dee90e4f9021aeb0` passed Build #274 and merged as `ec4db7b995e9c703962b295aed6c71b9c5e76dc6`; [main Build #275](https://github.com/MrLluminati/ruleandratio/actions/runs/50822357530) passed. Public live HTML verified the changes, original heading, canonical and schemas; no new production deployment was initiated in the closeout. Latest Cloudflare deployment ID not independently recorded for this revision. Bing live inspection at 20:15 IST: **URL can be indexed; no SEO/GEO issues found; 2 markup types found**.
 - Google sitemap now **Success** with all 13 discovered URLs, last read 21 Dec. Article status **Discovered – currently not indexed**; Bing Index **Discovered but not crawled**. No duplicate requests. Bing sitemap processing and actual Google/Bing indexing remain monitoring tasks; AI retrieval/citations not verified. See [indexing and closeout receipt](https://github.com/MrLluminati/ruleandratio/issues/88#issuecomment-7915964856).
 - Priorities: RRR-012 reviewed content cluster and trust pages (RRR-011/019), RRR-005/006/020 editorial quality gates, then RRR-009/023 privacy-aware analytics and RRR-010/021/022 reader experience. Preserve all deferred portal and premium work. Evaluate AdSense only when original content and policy readiness are demonstrated; application/ads require separate approval.
+
+## Christmas milestone — 22–25 December 2026
+
+Owner-approved execution direction: retain RRR identifiers; map existing tasks to AdSense readiness, organic search and AI discovery. No parallel ADS roadmap. Targets are conditional, not completion claims or Google requirements.
+
+| Date | RRR work | Cumulative article target |
+|---|---|---:|
+| 22 Dec | 001 reconciliation; 005/006/020 editorial gates; 015 IndexNow preparation; 026 lightweight llms.txt | 4 |
+| 23 Dec | 011/019 trust, privacy, contact, corrections and truthful credentials; 004 unfinished navigation | 7 |
+| 24 Dec | 009 analytics; 010/021/022 performance, accessibility and internal links; 016/017 AdSense crawler review | 10 |
+| 25 Dec | 023 visibility and 024 policy, copyright, professional-conduct and account readiness audit | 12 |
+
+RRR-012 runs throughout: eligibility/traders, registration timing, limitation, interest, filing, jurisdiction, award challenge, pre-deposit, execution, defective goods/set-off/counterclaims. Each article requires current primary-source verification and exact human approval. Reduce volume rather than accuracy. The 25-article checkpoint is internal, not mandatory. No application, ads, IndexNow submissions or production security changes without separately scoped approval. Actual indexing and approval depend on external systems.
+
+### RRR-005/006/020 — editorial acceptance rubric
+
+| Criterion | Points | Required review evidence |
+|---|---:|---|
+| Legal and factual accuracy | 30 | Current statute, commencement, jurisdiction, holdings and procedural distinctions checked |
+| Originality and practical value | 25 | Independent analysis, useful examples, no near-duplicate or thin content |
+| Source authority and citations | 15 | Primary sources, verified links and pinpoints; distinguish binding and persuasive authority |
+| Readability and presentation | 10 | Clear structure, accessible language, accurate headings |
+| SEO and AI discoverability | 10 | Accurate title, description, canonical intent, descriptive headings; no keyword stuffing |
+| Internal linking and engagement | 5 | Relevant existing links, no fabricated destinations |
+| Metadata and media | 5 | Truthful authorship/dates, accessible alt text, documented rights and required derivatives |
+
+Minimum 90/100, with reviewer recording criterion scores, evidence, exact candidate revision and decision. Material legal error, fabricated citation, unresolved rights/privacy violation or absent human approval blocks publication regardless of score. No self-certified human review. Use existing Markdown schema and taxonomy; do not introduce new categories without a substantive content need. Existing CI, exact candidate review, owner merge/release gates and post-release verification remain mandatory. This rubric is a documented manual gate, not a new automated CI enforcement mechanism.
+
+Post-merge reconciliation: PR #91 merged as `f500d3fd9c6af9be7a3d2b5640c928aaf9bfc2c2`; [Build #277](https://github.com/MrLluminati/ruleandratio/actions/runs/50843258064) passed. No new live deployment or indexing evidence inferred from CI.
