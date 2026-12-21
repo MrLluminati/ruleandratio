@@ -12,7 +12,7 @@ publishedAt: 2026-12-21
 reviewedAt: 2026-12-21
 draft: false
 seo:
-  title: "MSME Payment Deadline: 15 Days or 45 Days under Section 15?"
+  title: "MSME Payment Deadline: 15 or 45 Days?"
   description: "Understand the MSME 15-day and 45-day payment rules, the appointed day, written objections and delayed-payment interest, with worked date examples."
   focusKeyword: "MSME payment deadline"
 featuredImage:
