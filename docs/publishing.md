@@ -21,7 +21,7 @@ Use H2 and H3 headings (page H1 comes from title). Link important propositions t
 5. Create a scoped candidate branch and pull request; CI repeats the build and tests. Never push an article directly to main or enable auto-merge without owner approval. Production Pages automatically builds main; obtain explicit release approval before merging. Confirm the exact candidate and retain the previous deployment for rollback.
 6. After guarded release, independently verify the canonical article, byline, sources, images, indexability, sitemap, RSS, and related links. Record the article URL, review date, approved candidate SHA, deployment ID, verification results and any separately approved indexing receipt. Stop at dependent approval gates; do not submit indexing or IndexNow without separate authorization.
 
-Use docs/templates/article.md and docs/templates/judgment.md as non-content examples. As of 21 December 2026, the public production site is open with one live reviewed MSME article. Staging stays protected and noindex. Direct publishing is the active content-first workflow; Studio, portal and subscription expansion are deferred, not removed. Legal review and image approval remain mandatory. Never invent publication times or image licensing information to satisfy an optional search warning.
+Use docs/templates/article.md and docs/templates/judgment.md as non-content examples. As of 21 December 2026, the public production site is open with two live reviewed MSME articles. Staging stays protected and noindex. Direct publishing is the active content-first workflow; Studio, portal and subscription expansion are deferred, not removed. Legal review and image approval remain mandatory. Never invent publication times or image licensing information to satisfy an optional search warning.
 
 ## Statutory references
 Optional front matter statuteRefs links to the statutory library, with act and optional provision slugs. Published references must resolve; see docs/statutory-library.md. The source list remains mandatory and separate.
@@ -31,3 +31,8 @@ Optional judgment fields: equivalentCitations (array, excluding primary citation
 
 ## Local editorial desk (RR-015H.1)
 Use the local inventory, source checklist and hash-bound review workflow in [editorial-review.md](editorial-review.md). It prepares candidates outside site content; manual publication and existing build validation remain required. Draft files in the public repository are not confidential.
+
+
+## Direct publishing pilot receipt (21 December 2026)
+
+The owner-approved Section 15 pilot was published via PR #89 and verified on production at https://ruleandratio.in/education/msmed-act-section-15/. PR #90 corrected title and masthead alt findings; exact candidate and main CI succeeded and live Bing inspection reports no SEO/GEO issues. Google and Bing indexing requests were separately approved and accepted; actual indexation pending (both discovered). Google sitemap processed 13 URLs successfully. See [Issue #88](https://github.com/MrLluminati/ruleandratio/issues/88#issuecomment-7915964856) for release and indexing receipts. Use this as the first direct-publication pilot, retaining the review and approval workflow above; no automatic IndexNow or new indexing submissions without authorization.
