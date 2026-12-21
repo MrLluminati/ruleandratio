@@ -3,6 +3,9 @@ import {load} from 'cheerio';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {testSearch} from './test-search.mjs';
+import {articleMetadataDate} from '../src/lib/article-seo.mjs';
+assert.equal(articleMetadataDate(new Date('2020-01-02')),'2020-01-02');
+assert.equal(articleMetadataDate(new Date('2020-01-02T13:15:00+05:30')),'2020-01-02T07:45:00.000Z');
 import {spawnSync} from 'node:child_process';
 import sharp from 'sharp';
 import {stringify} from 'yaml';
@@ -127,7 +130,7 @@ try{
  const inlineImage={image:ref(outputs[0]),alt:'Synthetic inline image',caption:'Inline caption <b>literal</b>',credit:'Inline fixture credit'};
  const featuredImage=stringify({featuredImage:{featured:ref(outputs[0]),thumbnail:ref(outputs[1]),alt:'Synthetic featured image',caption:'Fixture caption',credit:'Fixture credit'},inlineImages:[inlineImage,{...inlineImage,caption:''}]});
  writeFileSync(statuteFixture,JSON.stringify(statute));
- writeFileSync(join(fixture,'article.md'),basic('research','rr-test-article','RR TEST ARTICLE',relatedFixtureAreas)+featuredImage+`seo:
+ writeFileSync(join(fixture,'article.md'),basic('research','rr-test-article','RR TEST ARTICLE',relatedFixtureAreas,'2020-01-02T13:15:00+05:30').replace('author: Synthetic test author','author: Rule & Ratio\nauthorType: Organization')+featuredImage+`seo:
   title: Search fixture headline
   description: Search fixture description
   focusKeyword: private-focus-token
@@ -344,6 +347,7 @@ Synthetic noindex fixture, not confidential.
  assert.equal($preview('meta[name="twitter:card"]').attr('content'),'summary');
  assert.ok(!existsSync('dist/sitemap.xml'));
  assert.ok(!existsSync('dist/rss.xml'));
+ assert.equal(readFileSync('dist/robots.txt','utf8'),'User-agent: *\nAllow: /\n');
  if(process.env.RR_TEST_BROWSER==='1')await testSearch();
  expectBuild(true,true);
  const sitemap=readFileSync('dist/sitemap.xml','utf8');
@@ -371,7 +375,14 @@ Synthetic noindex fixture, not confidential.
  assert.equal($article('meta[name="twitter:image:alt"]').attr('content'),'Synthetic featured image');
  assert.equal($article('meta[name="twitter:card"]').attr('content'),'summary_large_image');
  const schemas=$=>$('script[type="application/ld+json"]').toArray().map(s=>JSON.parse($(s).text()));
- assert.deepEqual(schemas($article).find(s=>s['@type']==='Article').image,{'@type':'ImageObject',url,contentUrl:url,width:featured.width,height:featured.height,caption:'Fixture caption',creditText:'Fixture credit'});
+ const articleSchema=schemas($article).find(s=>s['@type']==='Article');
+ assert.deepEqual(articleSchema.author,{'@type':'Organization',name:'Rule & Ratio',url:'https://example.invalid/about/'});
+ assert.equal(articleSchema.datePublished,'2020-01-02T07:45:00.000Z');
+ assert.equal($article('meta[property="article:published_time"]').attr('content'),articleSchema.datePublished);
+ const judgmentSchema=schemas(load(html('judgments/rr-test-case'))).find(s=>s['@type']==='Article');
+ assert.deepEqual(judgmentSchema.author,{'@type':'Person',name:'Synthetic test author'});
+ assert.equal(judgmentSchema.datePublished,'2020-01-02');
+ assert.deepEqual(articleSchema.image,{'@type':'ImageObject',url,contentUrl:url,width:featured.width,height:featured.height,caption:'Fixture caption',creditText:'Fixture credit'});
  for(const page of ['','judgments/rr-test-case','research/rr-test-noindex']){
   const $=load(html(page));
   assert.equal($('meta[property="og:image"]').attr('content'),'https://example.invalid/brand/social-card-v1.png');
@@ -404,7 +415,7 @@ Synthetic noindex fixture, not confidential.
  assert.match(prodArticle,/application\/ld\+json/);
  assert.match(html('search'),/noindex, follow/);
  assert.match(html('areas-of-law/legal-ethics'),/noindex, follow/);
- assert.match(readFileSync('dist/robots.txt','utf8'),/Sitemap: https:\/\/example\.invalid\/sitemap\.xml/);
+ assert.equal(readFileSync('dist/robots.txt','utf8'),'User-agent: *\nAllow: /\nSitemap: https://example.invalid/sitemap.xml\n');
  assert.ok(rss.includes('/news/rr-test-news/'));
  writeFileSync(join(fixture,'news.md'),newsFixture.replace('verification: verified','verification: pending'));
  expectBuild(false);
