@@ -10,3 +10,11 @@ export function resolveArticleSeo(title,description,seo){
  const metaDescription=seo?.description??description;
  return {pageTitle,metaDescription,socialTitle:seo?.socialTitle??pageTitle,socialDescription:seo?.socialDescription??metaDescription,noindex:seo?.noindex===true};
 }
+
+// Date-only review records are represented as UTC midnight by the content schema.
+// Preserve day precision rather than inventing a publication timestamp. A recorded
+// non-midnight instant retains its timezone-qualified ISO representation.
+export function articleMetadataDate(date){
+ const iso=date.toISOString();
+ return iso.endsWith('T00:00:00.000Z')?iso.slice(0,10):iso;
+}

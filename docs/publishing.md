@@ -18,9 +18,10 @@ Use H2 and H3 headings (page H1 comes from title). Link important propositions t
 2. Set draft:true until reviewed. Complete author/reviewer and dates only when accurate.
 3. Human legal reviewer checks legal accuracy, current law, jurisdiction, privacy and reporting restrictions.
 4. Set draft:false; run npm run build and npm run test:publishing. Review the built article, index and references.
-5. Commit and push; CI repeats the build and tests. Production launch remains gated by noindex.
+5. Create a scoped candidate branch and pull request; CI repeats the build and tests. Never push an article directly to main or enable auto-merge without owner approval. Production Pages automatically builds main; obtain explicit release approval before merging. Confirm the exact candidate and retain the previous deployment for rollback.
+6. After guarded release, independently verify the canonical article, byline, sources, images, indexability, sitemap, RSS, and related links. Record the article URL, review date, approved candidate SHA, deployment ID, verification results and any separately approved indexing receipt. Stop at dependent approval gates; do not submit indexing or IndexNow without separate authorization.
 
-Use docs/templates/article.md and docs/templates/judgment.md as non-content examples. No actual articles have been approved or published by this task. The public site is still a preview. Statutory provision versioning, author profile pages, taxonomy hubs, search, SEO/canonical metadata, corrections register and journal editorial infrastructure are later work.
+Use docs/templates/article.md and docs/templates/judgment.md as non-content examples. As of 21 December 2026, the public production site is open with one live reviewed MSME article. Staging stays protected and noindex. Direct publishing is the active content-first workflow; Studio, portal and subscription expansion are deferred, not removed. Legal review and image approval remain mandatory. Never invent publication times or image licensing information to satisfy an optional search warning.
 
 ## Statutory references
 Optional front matter statuteRefs links to the statutory library, with act and optional provision slugs. Published references must resolve; see docs/statutory-library.md. The source list remains mandatory and separate.
