@@ -3,7 +3,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseDocument} from 'yaml';
 import sharp from 'sharp';
-import {load} from 'cheerio';
+import {load} from './html-dom.mjs';
 import {assertSanitizedWebp,VARIANTS,digest} from './media-derivatives.mjs';
 import {isTestSlug} from './media-release-package.mjs';
 import {git} from './public-release-bridge.mjs';
@@ -74,7 +74,7 @@ export function verifyInlineArticleHtml(data,html){
   const attrs={src:p.image.src,alt:p.alt,width:String(p.image.width),height:String(p.image.height),loading:'lazy',decoding:'async'};
   ensure(Object.entries(attrs).every(([k,value])=>img.attr(k)===value)&&Object.keys(img.attr()).every(k=>Object.hasOwn(attrs,k)),'Built inline image attributes differ from reviewed placement');
   const caption=cap.children('.publication-image-caption'),credit=cap.children('.publication-image-credit');
-  ensure(caption.length===Number(Boolean(p.caption))&&caption.text()===p.caption&&credit.length===1&&credit.text()==='Image: '+p.credit&&!cap.find('*').filter((_,el)=>el.tagName!=='span').length&&cap.children().length===1+Number(Boolean(p.caption)),'Built inline caption or attribution differs');
+  ensure(caption.length===Number(Boolean(p.caption))&&caption.text()===p.caption&&credit.length===1&&credit.text()==='Image: '+p.credit&&!cap.find('*').filter((_,el)=>el.localName!=='span').length&&cap.children().length===1+Number(Boolean(p.caption)),'Built inline caption or attribution differs');
  }
  const hero=$('.article-shell > .article-featured-image');
  ensure(hero.length===Number(Boolean(data.featuredImage)),'Unexpected built featured image');
