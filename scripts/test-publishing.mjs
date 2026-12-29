@@ -105,7 +105,7 @@ function assertNavigation(launch,accountLinks,pages){
  const account=launch||!accountLinks?0:1;
  for(const path of pages){
   const $=load(html(path));
-  const desktop=$('.editorial-nav'),mobile=$('#rr-mobile-menu'),utility=$('.utility-bar'),footer=$('.site-footer');
+  const desktop=$('.editorial-nav'),mobile=$('#rr-mobile-menu .mobile-menu-links'),utility=$('.utility-bar'),footer=$('.site-footer');
   assert.equal(desktop.length,1);assert.equal(mobile.length,1);assert.equal(utility.length,1);assert.equal(footer.length,1);
   for(const nav of [desktop,mobile,footer])assert.equal(nav.find('a[href="/journal/"]').length,launch?0:1,'Journal navigation: '+path);
   for(const nav of [utility,mobile])assert.equal(nav.find('a[href="'+accountFixture+'/"]').length,account,'Account navigation: '+path);
