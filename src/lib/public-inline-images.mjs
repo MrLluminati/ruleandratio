@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it';
-import {load} from 'cheerio';
+import {JSDOM} from 'jsdom';
 
 const parser=new MarkdownIt({html:false,linkify:false}).disable('image');
 const ensure=(ok,msg)=>{if(!ok)throw Error(msg)};
@@ -49,17 +49,19 @@ export function renderPublicInline(data,html){
  const images=publicInlineImages(data);
  ensure(typeof html==='string','Expected rendered article HTML');
  if(!images.length){ensure(!markerPrefix.test(html),'Unexpected public inline marker');return html}
- const $=load(html,{},false);
+ const fragment=JSDOM.fragment(html);
  let index=0;
- for(const node of $.root().children('p').toArray()){
-  const p=$(node),content=p.contents().toArray(),value=p.text();
+ for(const p of [...fragment.children].filter(node=>node.localName==='p')){
+  const content=p.childNodes,value=p.textContent;
   if(!markerPrefix.test(value))continue;
   const m=marker.exec(value);
-  ensure(content.length===1&&content[0].type==='text'&&m&&Number(m[1])===index+1&&images[index],'Public inline marker rendering mismatch');
-  p.replaceWith(inlineFigure(images[index++]));
+  ensure(content.length===1&&content[0].nodeType===3&&m&&Number(m[1])===index+1&&images[index],'Public inline marker rendering mismatch');
+  p.replaceWith(JSDOM.fragment(inlineFigure(images[index++])));
  }
  ensure(index===images.length,'Public inline image rendering count differs from metadata');
- const result=$.html();
+ const template=fragment.ownerDocument.createElement('template');
+ template.content.append(fragment);
+ const result=template.innerHTML;
  ensure(!markerPrefix.test(result),'Unresolved public inline marker in rendered article');
  return result;
 }
