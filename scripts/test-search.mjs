@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {createReadStream,statSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
 const contentTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json','.wasm':'application/wasm','.webp':'image/webp'};
-export async function testSearch({launch=false,navigationOnly=false,accountHref}={}){
+export async function testSearch({launch=false,navigationOnly=false,accountHref,coverage}={}){
  const root=resolve('dist');
  const server=createServer((req,res)=>{
   try{
@@ -23,6 +23,17 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref}
   browser=await chromium.launch({headless:true});
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const host='http://127.0.0.1:'+server.address().port;
+  if(launch){
+   assert.ok(coverage,'Production coverage fixture required');
+   await page.goto(host+'/search/');
+   const indexed=await page.evaluate(async()=>{const pf=await import('/pagefind/pagefind.js');const result=await pf.search(null);return Promise.all(result.results.map(async hit=>(await hit.data()).url))});
+   const indexedPaths=new Set(indexed.map(url=>new URL(url,host).pathname.replace(/index\.html$/,'')));
+   for(const route of [...coverage.deferred.map(s=>'/'+s+'/'),...coverage.plannedHubs,'/journal/'])assert.ok(!indexedPaths.has(route),'Empty/planned route in production search: '+route);
+   for(const route of [...coverage.activeHubs,'/tools/interest-calculator/','/tools/msme-interest-calculator/'])assert.ok(indexedPaths.has(route),'Expected useful route absent from production search: '+route);
+   console.log('Production Pagefind membership passed: '+indexedPaths.size+' indexed routes; empty hubs and sections excluded, useful tools retained.');
+  }
+  const activeRoutes=launch?coverage.active.map(s=>'/'+s+'/'):['/news/','/judgments/','/bare-acts/','/procedures/','/areas-of-law/','/research/','/education/','/institutions/','/tools/'];
+  const clickRoute=launch?'/tools/':'/judgments/';
   if(!navigationOnly){
   await page.goto(host+'/search/?q='+encodeURIComponent('RR TEST REVISED TEXT')+'&type=Provision&subject='+encodeURIComponent('MSME law'));
   await page.locator('#search-results a[href="/bare-acts/acts/rr-test-act/provisions/section-1/"]').waitFor({timeout:30000});
@@ -90,11 +101,12 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref}
    await toggle.click();
    await drawer.waitFor({state:'visible'});
    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
-   assert.ok(await drawer.locator('a[href="/judgments/"]').isVisible());
+   assert.ok(await drawer.locator('a[href="'+clickRoute+'"]').isVisible());
    const journal=drawer.locator('a[href="/journal/"]');
    assert.equal(await journal.count(),launch?0:1);
    if(!launch)assert.ok(await journal.isVisible());
-   for(const route of ['/education/','/institutions/','/tools/','/search/','/about/','/editorial-policy/'])assert.ok(await drawer.locator('a[href="'+route+'"]').isVisible(),'Mobile link missing: '+route);
+   for(const route of [...activeRoutes,'/search/','/about/','/editorial-policy/'])assert.ok(await drawer.locator('a[href="'+route+'"]').isVisible(),'Mobile link missing: '+route);
+   if(launch){for(const slug of coverage.deferred)assert.equal(await drawer.locator('a[href="/'+slug+'/"]').count(),0);assert.ok(await drawer.locator('a[href="/areas-of-law/#planned-coverage"]').isVisible());}
    if(accountHref){const account=drawer.locator('a[href="'+accountHref+'"]');assert.equal(await account.count(),launch?0:1);if(!launch)assert.ok(await account.isVisible());}
    assert.ok(await page.evaluate(()=>document.documentElement.classList.contains('rr-menu-open')));
    await page.keyboard.press('Escape');
@@ -107,10 +119,10 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref}
    await drawer.waitFor({state:'hidden'});
    await page.waitForFunction(()=>document.querySelector('.mobile-menu-toggle')?.getAttribute('aria-expanded')==='false');
    await toggle.click();
-   await drawer.locator('a[href="/judgments/"]').click();
-   await page.waitForURL('**/judgments/');
+   await drawer.locator('a[href="'+clickRoute+'"]').click();
+   await page.waitForURL('**'+clickRoute);
    await page.locator('.mobile-menu-toggle').click();
-   assert.equal(await page.locator('#rr-mobile-menu a[href="/judgments/"]').getAttribute('aria-current'),'page');
+   assert.equal(await page.locator('#rr-mobile-menu a[href="'+clickRoute+'"]').getAttribute('aria-current'),'page');
    await page.setViewportSize({width:1366,height:900});
    await page.locator('#rr-mobile-menu').waitFor({state:'hidden'});
    assert.ok(await page.locator('.editorial-nav').isVisible());
@@ -121,7 +133,8 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref}
    const journalDesktop=desktop.locator('a[href="/journal/"]');
    assert.equal(await journalDesktop.count(),launch?0:1);
    if(!launch)assert.ok(await journalDesktop.isVisible());
-   for(const route of ['/education/','/institutions/','/tools/'])assert.ok(await desktop.locator('a[href="'+route+'"]').isVisible());
+   for(const route of activeRoutes)assert.ok(await desktop.locator('a[href="'+route+'"]').isVisible());
+   if(launch){for(const slug of coverage.deferred)assert.equal(await desktop.locator('a[href="/'+slug+'/"]').count(),0);assert.ok(await desktop.locator('a[href="/areas-of-law/#planned-coverage"]').isVisible());}
    assert.ok(await desktop.locator('a[href="/search/"]').isVisible());
    if(accountHref){const account=page.locator('.utility-bar a[href="'+accountHref+'"]');assert.equal(await account.count(),launch?0:1);if(!launch)assert.ok(await account.isVisible());}
    assert.equal(await page.locator('.site-footer a[href="/journal/"]').count(),launch?0:1);
@@ -133,6 +146,14 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref}
   await page.mouse.click(385,400);
   await page.locator('#rr-mobile-menu').waitFor({state:'hidden'});
   assert.equal(await page.locator('.journal-feature').count(),launch?0:1);
+  if(launch){
+   await page.goto(host+'/areas-of-law/#planned-coverage');
+   assert.ok(await page.locator('#planned-coverage').isVisible());
+   for(const route of [...coverage.deferred.map(s=>'/'+s+'/'),...coverage.plannedHubs]){
+    assert.equal((await page.goto(host+route)).status(),200,'Preserved planned route: '+route);
+    assert.equal(await page.locator('meta[name="robots"]').getAttribute('content'),'noindex, follow');
+   }
+  }
   const directJournal=await page.goto(host+'/journal/');
   assert.equal(directJournal.status(),200);
   assert.equal(await page.locator('h1').innerText(),'Journal');
