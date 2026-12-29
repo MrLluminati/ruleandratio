@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {createReadStream,statSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
 const contentTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json','.wasm':'application/wasm','.webp':'image/webp'};
-export async function testSearch({launch=false,navigationOnly=false,accountHref,coverage}={}){
+export async function testSearch({launch=false,navigationOnly=false,accountHref,coverage,realArticle}={}){
  const root=resolve('dist');
  const server=createServer((req,res)=>{
   try{
@@ -30,7 +30,41 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
    const indexedPaths=new Set(indexed.map(url=>new URL(url,host).pathname.replace(/index\.html$/,'')));
    for(const route of [...coverage.deferred.map(s=>'/'+s+'/'),...coverage.plannedHubs,'/journal/'])assert.ok(!indexedPaths.has(route),'Empty/planned route in production search: '+route);
    for(const route of [...coverage.activeHubs,'/tools/interest-calculator/','/tools/msme-interest-calculator/'])assert.ok(indexedPaths.has(route),'Expected useful route absent from production search: '+route);
+   if(realArticle)assert.ok(indexedPaths.has(realArticle.route),'Real reviewed article missing from production Pagefind');
    console.log('Production Pagefind membership passed: '+indexedPaths.size+' indexed routes; empty hubs and sections excluded, useful tools retained.');
+  }
+  if(realArticle){
+   const {route,title,featured,thumbnail,alt,links}=realArticle;
+   const errors=[];const onError=err=>errors.push(err.message);
+   page.on('pageerror',onError);
+   try{
+    for(const width of [390,768,1024,1366]){
+     await page.setViewportSize({width,height:844});
+     assert.equal((await page.goto(host+route)).status(),200);
+     assert.equal(await page.locator('.article-header h1').innerText(),title);
+     const hero=page.locator('.article-featured-image img');
+     await hero.waitFor({state:'visible'});await hero.evaluate(img=>img.decode());
+     assert.equal(await hero.getAttribute('src'),featured.src);assert.equal(await hero.getAttribute('alt'),alt);
+     const geometry=await hero.evaluate(img=>({w:img.naturalWidth,h:img.naturalHeight,fit:getComputedStyle(img).objectFit,inside:img.getBoundingClientRect().left>=0&&img.getBoundingClientRect().right<=innerWidth+1}));
+     assert.deepEqual(geometry,{w:featured.width,h:featured.height,fit:'contain',inside:true});
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Section 16 overflow at '+width);
+     assert.ok(await page.locator('#sources').isVisible());
+     for(const href of links)assert.ok(await page.locator('.article-body a[href="'+href+'"]').count()>0);
+     await page.goto(host+'/education/');
+     const card=page.locator('.publication-card').filter({has:page.locator('h3 a[href="'+route+'"]')});
+     assert.equal(await card.count(),1);
+     const thumb=card.locator('.publication-thumbnail img');await thumb.scrollIntoViewIfNeeded();await thumb.evaluate(img=>img.decode());
+     assert.equal(await thumb.getAttribute('src'),thumbnail.src);
+     const tg=await thumb.evaluate(img=>({w:img.naturalWidth,h:img.naturalHeight,fit:getComputedStyle(img).objectFit,inside:img.getBoundingClientRect().left>=0&&img.getBoundingClientRect().right<=innerWidth+1}));
+     assert.deepEqual(tg,{w:thumbnail.width,h:thumbnail.height,fit:'contain',inside:true});
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Education listing overflow at '+width);
+    }
+    for(const href of links)assert.equal((await page.goto(host+href)).status(),200);
+    await page.goto(host+'/search/?q='+encodeURIComponent('MSME Delayed Payment Interest'));
+    await page.locator('#search-results a[href="'+route+'"]').first().waitFor({timeout:30000});
+    assert.deepEqual(errors,[],'Section 16 browser errors');
+   }finally{page.off('pageerror',onError);}
+   console.log('Section 16 exact browser checks passed: 390/768/1024/1366px; hero and thumbnail decoding, geometry, links, Pagefind membership and search query.');
   }
   const activeRoutes=launch?coverage.active.map(s=>'/'+s+'/'):['/news/','/judgments/','/bare-acts/','/procedures/','/areas-of-law/','/research/','/education/','/institutions/','/tools/'];
   const clickRoute=launch?'/tools/':'/judgments/';
