@@ -3,6 +3,14 @@ import {load} from './html-dom.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {testSearch} from './test-search.mjs';
+import {publisher,policy,services,activeServiceDisclosures,trustLinks} from '../src/lib/trust-policy.mjs';
+assert.equal(policy.contactFormEnabled,false);
+assert.equal(publisher.profileVerified,false);
+assert.equal(policy.minimumReviewScore,90);
+assert.equal(policy.correspondenceMonths,12);
+assert.deepEqual(activeServiceDisclosures().map(s=>s.id),['cloudflare-hosting','cloudflare-analytics','gmail']);
+for(const id of ['google-analytics','google-tag-manager','google-adsense'])assert.equal(services.find(s=>s.id===id)?.status,'planned');
+assert.throws(()=>activeServiceDisclosures([{id:'missing',status:'active'}]),/requires approved disclosure/);
 import {articleMetadataDate} from '../src/lib/article-seo.mjs';
 assert.equal(articleMetadataDate(new Date('2020-01-02')),'2020-01-02');
 assert.equal(articleMetadataDate(new Date('2020-01-02T13:15:00+05:30')),'2020-01-02T07:45:00.000Z');
@@ -126,10 +134,23 @@ function assertNavigation(launch,accountLinks,pages){
    for(const slug of deferred)assert.equal(nav.find('a[href="/'+slug+'/"]').length,0,'Promoted empty section: '+slug+' '+path);
    assert.equal(nav.find('a[href="/areas-of-law/#planned-coverage"]').length,launch?1:0);
   }
-  for(const route of ['/about/','/editorial-policy/','/search/'])assert.equal(footer.find('a[href="'+route+'"]').length,1);
+  for(const route of [...trustLinks.map(link=>link.href),'/search/'])assert.equal(footer.find('a[href="'+route+'"]').length,1);
   assert.equal(footer.find('a[href="/rss.xml"]').length,launch?1:0);
   if(path===''){assert.equal($('.journal-feature').length,launch?0:1);assert.equal($('a[href="/journal/"]').length,launch?0:4);}
  }
+ for(const slug of ['about','editorial-policy','contact','privacy','disclaimer']){
+  const $policy=load(html(slug));
+  assert.equal($policy('main h1').length,1);
+  assert.equal(indexable('/'+slug+'/'),launch);
+  assert.equal($policy('main form').length,0,'D2 must not be enabled');
+  assert.equal($policy('main [data-pagefind-body]').length,0);
+  assert.equal($policy('main a[href*="/authors/"]').length,0,'Unverified professional profile');
+ }
+ const $privacy=load(html('privacy'));
+ assert.ok($privacy('main').text().includes('12 months'));
+ assert.ok($privacy('main').text().includes('Cloudflare Web Analytics'));
+ for(const name of ['Google Analytics','Google Tag Manager','Google AdSense'])assert.ok(!$privacy('main').text().includes(name),'Planned service disclosed as active: '+name);
+ assert.equal(load(html('editorial-policy'))('#corrections').length,1);
  const journal=load(html('journal'));
  assert.equal(journal('h1').text(),'Journal');assert.equal(journal('meta[name="robots"]').attr('content'),'noindex, follow');
  if(launch){

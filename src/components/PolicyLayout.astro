@@ -1,0 +1,13 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import {policy} from '../lib/trust-policy.mjs';
+interface Props {title:string;description:string;versioned?:boolean;eligible?:boolean}
+const {title,description,versioned=false,eligible=true}=Astro.props;
+---
+<BaseLayout {title} {description} {eligible}>
+<h1>{title}</h1>
+<div class="prose">
+ {versioned&&<p class="notice">Policy version {policy.version}{policy.effectiveDate&&<> · Effective <time datetime={policy.effectiveDate}>{policy.effectiveDate}</time></>}</p>}
+ <slot/>
+</div>
+</BaseLayout>

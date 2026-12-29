@@ -1,12 +1,19 @@
 ---
-import BaseLayout from '../layouts/BaseLayout.astro';
+import PolicyLayout from '../components/PolicyLayout.astro';
+import {publisher,policy,routes} from '../lib/trust-policy.mjs';
 ---
-<BaseLayout eligible={true} title="Editorial policy" description="Editorial standards for Rule & Ratio.">
-<h1>Editorial policy</h1>
-<div class="prose">
+<PolicyLayout title="Editorial policy" description="Editorial standards, human review and corrections for Rule & Ratio." versioned>
 <p>Our publishing standard prioritizes primary sources, verifiable legal citations, accurate jurisdiction and dates, and substantive human review before publication.</p>
+<h2>Legal accuracy and review</h2>
 <p>Judgments must be checked against official or reliably authenticated texts. Articles must distinguish holdings from commentary, identify relevant amendments and avoid misrepresenting the status of law.</p>
-<p>We will respect privacy, confidentiality, applicable reporting restrictions and copyright. We will not publish confidential case materials or use the platform to solicit legal work.</p>
-<p>Material errors require correction and renewed editorial review. Substantive changes should be identified with an accurate update date and explanation where appropriate. Publication requires human approval of the exact article and media, with a minimum editorial assessment of 90/100; material legal errors, fabricated citations and unresolved rights or privacy violations block publication regardless of score. No claim of academic peer review or ISSN registration is made.</p>
-</div>
-</BaseLayout>
+<p>Publication requires human approval of the exact article and media, with a minimum editorial assessment of {policy.minimumReviewScore}/100; material legal errors, fabricated citations and unresolved rights or privacy violations block publication regardless of score. No claim of academic peer review or ISSN registration is made.</p>
+<p>Technology, including AI, may assist research and drafting; it cannot replace source verification, substantive human legal judgment or editorial approval. Raw AI-generated legal content must not be published. Author and reviewer roles must be accurate; self-review is not independent peer review.</p>
+<h2>Independence and conflicts</h2>
+<p>The Founder and Editor-in-Chief is responsible for editorial decisions. Assess material professional, financial and personal conflicts before publication. Disclose relevant conflicts when appropriate, seek additional review where necessary, or withhold material that cannot be responsibly published. Commercial arrangements must not determine legal conclusions. Advertising and sponsorship require separate review before introduction.</p>
+<h2>Rights and responsible publication</h2>
+<p>We will respect privacy, confidentiality, applicable reporting restrictions and copyright. We will not publish confidential case materials or use the platform to solicit legal work. Use appropriate attribution and media rights; avoid unnecessary identifying information and misleading illustrations.</p>
+<h2 id="corrections">Corrections and updates</h2>
+<p>Report a suspected error to <a href={'mailto:'+publisher.email}>{publisher.email}</a> or through our <a href={routes.contact}>contact page</a>. Include the publication URL, passage in question, explanation and supporting authoritative sources if available. Do not include confidential or sensitive information.</p>
+<p>We assess material concerns against the relevant sources. Material errors require correction and renewed editorial review. Substantive changes should be identified with an accurate update date and explanation where appropriate. If a material error cannot be responsibly corrected, the publication may be withheld or withdrawn. Minor typographical changes that do not alter meaning need not receive a substantive update label.</p>
+<p>Correction decisions are the responsibility of the editor. We aim to respond within a reasonable period, subject to the complexity of the issue and applicable legal requirements.</p>
+</PolicyLayout>
