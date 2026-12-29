@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {load} from 'cheerio';
+import {load} from './html-dom.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createPublicReader,HEAD,BODY,readerOrigin} from '../publishing/public-reader.mjs';

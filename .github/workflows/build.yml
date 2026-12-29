@@ -15,7 +15,10 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-audit --no-fund
+      - run: git diff --no-color -- package-lock.json
       - run: npm audit --audit-level=low
+      - run: npm ls parse5 domutils css-select
+      - run: npm run test:html-dom
       - run: npm run test:import
       - run: npm run test:tools
       - run: npm run test:news
@@ -45,6 +48,8 @@ jobs:
           node-version: '26'
       - run: npm install --no-audit --no-fund
       - run: npm audit --audit-level=low
+      - run: npm ls parse5 domutils css-select
+      - run: npm run test:html-dom
       - run: npm run test:studio
       - run: npm run test:editorial
       - run: npm run build

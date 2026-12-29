@@ -34,7 +34,8 @@
     "media:handoff": "node scripts/media-release-handoff.mjs",
     "media:inline-package": "node scripts/inline-media-package.mjs",
     "media:inline-rehearse": "node scripts/inline-media-release-rehearsal.mjs",
-    "media:inline-handoff": "node scripts/inline-media-release-handoff.mjs"
+    "media:inline-handoff": "node scripts/inline-media-release-handoff.mjs",
+    "test:html-dom": "node --test scripts/test-html-dom.mjs"
   },
   "dependencies": {
     "astro": "7.4.13",
@@ -44,12 +45,16 @@
   },
   "devDependencies": {
     "pagefind": "^1.4.0",
-    "cheerio": "^1.1.0",
     "playwright": "^1.55.0",
-    "sharp": "0.35.6"
+    "sharp": "0.35.6",
+    "jsdom": "31.3.0"
   },
   "overrides": {
     "css-what": "8.1.0",
-    "parse5": "8.1.1"
+    "parse5": "8.1.1",
+    "svgo": {
+      "css-select": "7.0.0"
+    },
+    "domutils": "4.1.2"
   }
 }
