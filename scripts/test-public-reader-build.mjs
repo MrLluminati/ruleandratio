@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {load} from 'cheerio';
+import {load} from './html-dom.mjs';
 import {readFileSync,existsSync} from 'node:fs';
 import {buildReaderContext} from './build-public-reader.mjs';
 import context from '../publishing/.generated/reader-context.mjs';

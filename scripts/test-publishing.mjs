@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {load} from 'cheerio';
+import {load} from './html-dom.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {testSearch} from './test-search.mjs';

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-import {load} from 'cheerio';
+import {load} from './html-dom.mjs';
 import sharp from 'sharp';
 import {validatePublicSnapshot,publicPayloadHash,readActiveMedia} from '../publishing/public-catalogue.mjs';
 import {mediaDigest} from '../publishing/media-format.mjs';
@@ -52,7 +52,7 @@ test('figures render in their exact reviewed placements, metadata escaped and no
  const f=await fixture();try{
   f.reserve();await f.insert();f.activate();const r=await f.get(path),$=load(await r.text());
   assert.equal(r.status,200);assert.equal($('.article-featured-image img').attr('src'),f.full.d.src);
-  assert.deepEqual($('.article-body').children().toArray().map(n=>n.tagName),['p','figure','p','figure','p']);
+  assert.deepEqual($('.article-body').children().toArray().map(n=>n.localName),['p','figure','p','figure','p']);
   assert.deepEqual($('.article-inline-image img').toArray().map(n=>$(n).attr('src')),[f.full.d.src,f.extra.d.src]);
   assert.equal($('.article-featured-image img').attr('alt'),'Reviewed <alt>');assert.equal($('.article-inline-image .publication-image-credit').first().text(),'Image: Credit <name>');
   assert.equal($('meta[property="og:image"]').attr('content'),readerOrigin+f.full.d.src);assert.doesNotMatch($.html(),/rr-public-inline:/);

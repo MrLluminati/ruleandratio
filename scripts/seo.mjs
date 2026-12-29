@@ -1,6 +1,6 @@
 import {readdirSync,readFileSync,writeFileSync,rmSync,existsSync} from 'node:fs';
 import {join,relative,sep} from 'node:path';
-import {load} from 'cheerio';
+import {load} from './html-dom.mjs';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import {fallbackSocialImage} from '../src/lib/social-image.mjs';

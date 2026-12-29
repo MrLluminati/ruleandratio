@@ -1,7 +1,7 @@
 import {readFileSync,readdirSync,lstatSync,mkdirSync,writeFileSync} from 'node:fs';
 import {resolve,join,relative,sep,basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {load} from 'cheerio';
+import {load} from './html-dom.mjs';
 import {parseDocument} from 'yaml';
 import {HEAD,BODY,fillShell} from '../publishing/public-reader.mjs';
 const assert=(v,msg)=>{if(!v)throw Error(msg)};
