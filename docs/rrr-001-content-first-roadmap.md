@@ -54,7 +54,7 @@ Test reachable public HTML (not login/challenge), robots rules, canonical, noind
 | RRR-003 | Freeze portal/paid expansion and preserve infrastructure | Approved policy; no destructive change |
 | RRR-016/017 | Public access recovery and AI/Cloudflare policy review | Public apex verified; Google/Bing search crawler conflict corrected; real AI retrieval monitoring open |
 | RRR-002 | Direct publishing pilot, CI/release and rollback checklist | Completed — reviewed pilot published and live verified (PR #89; SEO follow-up #90) |
-| RRR-004 | Hide unfinished member/journal navigation; review empty/planned public hubs | Navigation scope closed — 100% implementation and technical acceptance (PR #96); broader empty/planned hub review remains P1, pending separate approval; preserve routes/protections. |
+| RRR-004 | Hide unfinished member/journal navigation; review empty/planned public hubs | Closed — 100% scoped implementation and technical acceptance (PRs #96 and #101; source/CI hub audit completed). Preserve routes/protections; independent live verification remains outstanding under existing Q01 and applicable roadmap gates. |
 | RRR-005/006/020 | Reuse templates/taxonomy; human legal and editorial quality gate (proposed 90/100, material errors block regardless) | P1 |
 | RRR-007/013/018 | Production canonical, robots, sitemap, structured data, redirects validation | Production indexing deployed; canonical, robots, sitemap, RSS and www redirect verified; optional genuine date/image-rights metadata evidence remains open |
 | RRR-008/014 | Verify GSC and Bing Webmaster Tools, submit sitemap only with approval | Setup and submissions completed; Google sitemap Success (13 URLs); actual index coverage and Bing sitemap processing pending |
@@ -210,3 +210,28 @@ The owner authorized the scoped navigation cleanup and exact PR #96 merge. The n
 - PR #97 historical audit reconciliation and PRs #98/#99 remain completed; earlier dated hold statements remain historical. All editorial, release, indexing, monetization and deferred private-infrastructure approval gates remain unchanged. No subsequent roadmap task commenced.
 
 Documentation-only reconciliation prepared for separate owner merge approval; a main merge may trigger automatic Cloudflare Pages deployment. No independent deployment authorized.
+
+
+## 2026-12-29 RRR-004 final scoped closure (IST)
+
+The owner separately authorized the remaining read-only public hub audit, content-aware implementation and exact PR #101 merge. **RRR-004 is closed — 100% scoped implementation and technical acceptance.** The initial navigation cleanup (PR #96) and its roadmap reconciliation (PR #100) remain accepted. The broader P1 hub review and implementation outstanding in the preceding dated records are now technically completed. Those records, including earlier holds and failed CI, are preserved as historical evidence. This does not imply that planned hubs are populated or beta/draft material is approved for publication, that the live custom domain was independently verified, or that subsequent roadmap tasks are authorized.
+
+| Acceptance item | Verified evidence |
+|---|---|
+| Read-only hub audit | Exact prior main `0ef50ccb5a08c82acf126bd1cf41d19f158254d7` and clean CI 52462114386: 185 generated HTML routes, two published education articles, 29 subject hubs (3 populated, 26 empty), six empty editorial sections, 125 editorial-preview reference detail routes plus five directories. Source and CI audit, not a live crawl. |
+| Approved candidate | [PR #101](https://github.com/MrLluminati/ruleandratio/pull/101), head `03d9becccae141af9306addd75df64f666c0b9bb`; [CI 52464302004](https://github.com/MrLluminati/ruleandratio/actions/runs/52464302004) passed both jobs/all steps. Automatic branch preview `c375226d-24be-4fa2-a606-2a58db736ee9` succeeded. |
+| Owner-authorized merge | 29 Dec 2026, 12:01:37 IST; main `6d3075615bd1b7c025d7068410f262d49920851b`; approved tree `1dbf195314d5a5b115ad667d45bf2ba4019e1782`; eight scoped files only. Both parents retained. |
+| Final main technical validation | [CI 52465067564](https://github.com/MrLluminati/ruleandratio/actions/runs/52465067564) passed at 12:04:52 IST. Linux 162302951388 and Windows 162302951042 jobs/all steps passed; both completed logs inspected; 198/198 Linux TAP tests, zero failed/skipped, both npm audits zero reported vulnerabilities. Earlier in-progress log retrieval 404 resolved, not a failed regression. Publishing, reader, Studio Chromium and Worker dry-run checks passed. |
+| Clean route and coverage parity | 185 HTML routes preserved in preview and production-mode; exact route inventory equality asserted. 3 active sections, 6 deferred sections; 3 populated hubs, 26 planned hubs. All direct planned routes retained, local test server HTTP 200; existing journal/account policy and complete preview navigation preserved. Homepage and navigation derive from published articles/reviewed statutes; current/planned coverage distinguished. |
+| Actual internal search and external eligibility | Production-mode Pagefind membership 14 routes versus 46 preview/prior clean build; 32 empty pages excluded, useful beta tools retained. Clean production-mode 13 indexing-eligible URLs and 2 feed-eligible articles, unchanged; preview zero external eligibility. Noindex and sitemap exclusions passed. Counts describe exact CI build, not Google index or live site inventory. |
+| Synthetic activation and cleanup | 194 HTML routes in both modes; 7 active sections, 2 deferred sections, 4 populated hubs, 25 planned hubs; Pagefind 29 production-mode versus 56 preview, 27 indexing-eligible URLs and 7 feed-eligible articles in production-mode. Automatic section/hub/digest activation and responsive navigation passed. Clean build restored; no synthetic content/media retained. |
+| Automatic deployment | Cloudflare Pages `bdea415c-e010-4800-a2e8-d9029b56d50e` reported success at 12:02:08 IST for exact merge SHA. [Deployment URL](https://bdea415c.ruleandratio.pages.dev). Git integration only, no independent deployment/settings change. |
+| Formal implementation acceptance | Final evidence registered in merged PR #101. Existing routes, content, preview functionality, private infrastructure, authentication, dependencies, CI workflows and review/indexing safeguards preserved. Navigation visibility is not an access-control boundary. |
+
+### Continuing qualifications and gates
+
+- RRR-001-Q01 remains open and owner-accepted, unchanged; independent live custom-domain provenance and live presentation verification remain unestablished. CI/browser fixtures and deployment metadata are not a verified live crawl, search-engine coverage, user-engagement measurement or legal/security assurance.
+- Planned sections/hubs remain directly available and can become active with separately approved reviewed publications; no obligation to populate them merely for closure. Individual editorial review, publication, indexing, release, monetization and deferred private-infrastructure gates remain in force. No draft/statutory dataset/beta reference approval or search-engine submission implied.
+- PRs #96/#97/#98/#99/#100 remain accepted as recorded; historical records above remain intact. No subsequent roadmap tasks commenced or authorized by this reconciliation.
+
+Documentation-only closure reconciliation prepared for separate owner merge approval; a main merge may trigger automatic Cloudflare Pages deployment. No independent deployment authorized.
