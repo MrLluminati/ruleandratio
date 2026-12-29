@@ -1,13 +1,14 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
-import {policy} from '../lib/trust-policy.mjs';
-interface Props {title:string;description:string;versioned?:boolean;eligible?:boolean}
-const {title,description,versioned=false,eligible=true}=Astro.props;
+import {revisions} from '../lib/trust-policy.mjs';
+interface Props {title:string;description:string;revision?:keyof typeof revisions;eligible?:boolean}
+const {title,description,revision,eligible=true}=Astro.props;
+const record=revision?revisions[revision]:undefined;
 ---
 <BaseLayout {title} {description} {eligible}>
 <h1>{title}</h1>
 <div class="prose">
- {versioned&&<p class="notice">Policy version {policy.version}{policy.effectiveDate&&<> · Effective <time datetime={policy.effectiveDate}>{policy.effectiveDate}</time></>}</p>}
+ {record&&<p class="notice">Policy version {record.version}{record.effectiveDate&&<> · Effective <time datetime={record.effectiveDate}>{record.effectiveDate}</time></>}</p>}
  <slot/>
 </div>
 </BaseLayout>

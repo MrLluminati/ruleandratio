@@ -1,6 +1,11 @@
 // Public policy configuration only. Never store private credential evidence or secrets here.
-export const publisher=Object.freeze({name:'Rule & Ratio',operator:'Abhijeet Kumar',role:'Founder and Editor-in-Chief',location:'Patna, Bihar, India',email:'ruleandratio@gmail.com',funding:'Personally funded; no sponsorship',profileVerified:false});
-export const policy=Object.freeze({version:'1.0',effectiveDate:null,correspondenceMonths:12,minimumReviewScore:90,contactFormEnabled:false});
+export const publisher=Object.freeze({name:'Rule & Ratio',operator:'Abhijeet Kumar',role:'Founder and Editor-in-Chief',location:'Patna, Bihar, India',email:'ruleandratio@gmail.com',fundingDisclosure:'The publication is personally funded and currently receives no sponsorship.',profileVerified:false});
+export const policy=Object.freeze({publicMembershipsEnabled:false,paidSubscriptionsEnabled:false,grievanceTargetDays:30,correspondenceMonths:12,minimumReviewScore:90,contactFormEnabled:false});
+// Individual revision records allow targeted policy changes; dates remain unset until adoption.
+export const revisions=Object.freeze(Object.fromEntries(['editorial','privacy','disclaimer'].map(key=>[key,Object.freeze({version:'1.0',effectiveDate:null})])));
+export function membershipDisclosure(settings=policy){
+ return [settings.publicMembershipsEnabled?'Public memberships are offered.':'Public memberships are not offered.',settings.paidSubscriptionsEnabled?'Paid subscriptions are offered.':'Paid subscriptions are not offered.'].join(' ');
+}
 export const routes=Object.freeze({about:'/about/',editorial:'/editorial-policy/',corrections:'/editorial-policy/#corrections',contact:'/contact/',privacy:'/privacy/',disclaimer:'/disclaimer/'});
 export const trustLinks=Object.freeze([{href:routes.about,label:'About'},{href:routes.editorial,label:'Editorial policy'},{href:routes.corrections,label:'Corrections'},{href:routes.contact,label:'Contact'},{href:routes.privacy,label:'Privacy policy'},{href:routes.disclaimer,label:'Disclaimer'}]);
 export const disclaimers=Object.freeze({short:'General information only; not legal advice.',article:'This publication provides general legal information, not advice on individual matters. Consult the original legal sources and verify subsequent developments before relying on it.'});
@@ -20,9 +25,12 @@ export const services=Object.freeze([
 export function activeServiceDisclosures(registry=services){
  const ids=new Set();
  for(const item of registry){
-  if(ids.has(item.id)||!['active','disabled','planned'].includes(item.status))throw new Error('Invalid service registry entry: '+item.id);
+  if(typeof item.id!=='string'||!item.id.trim()||typeof item.name!=='string'||!item.name.trim()||ids.has(item.id)||!['active','disabled','planned'].includes(item.status))throw new Error('Invalid service registry entry: '+item.id);
   ids.add(item.id);
-  if(item.status==='active'&&(!item.disclosure||!item.url||new URL(item.url).protocol!=='https:'))throw new Error('Active service requires approved disclosure and HTTPS policy link: '+item.id);
+  if(item.status==='active'){
+  let url;try{url=new URL(item.url)}catch{}
+  if(typeof item.disclosure!=='string'||!item.disclosure.trim()||url?.protocol!=='https:'||url.username||url.password)throw new Error('Active service requires approved disclosure and HTTPS policy link: '+item.id);
+ }
  }
  return registry.filter(item=>item.status==='active');
 }
