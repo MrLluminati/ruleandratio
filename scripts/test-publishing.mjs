@@ -101,8 +101,19 @@ function expectBuild(success,launch=false,accountLinks=false){
  assert.equal(result.status===0,success,success?'Build must succeed':'Invalid publication must fail validation');
 }
 const html=path=>readFileSync(join('dist',path,'index.html'),'utf8');
+const sectionSlugs=['news','judgments','bare-acts','procedures','areas-of-law','research','education','institutions','tools'];
+function htmlRoutes(dir='dist',prefix='/'){return readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?htmlRoutes(join(dir,e.name),prefix+e.name+'/'):e.name.endsWith('.html')?[prefix+(e.name==='index.html'?'':e.name)]:[]).sort()}
+const routeMarkup=route=>html(route.replace(/^\/|\/$/g,''));
+const indexable=route=>!load(routeMarkup(route))('meta[name="robots"]').attr('content').includes('noindex');
+let baselineRoutes,baselineCoverage;
 function assertNavigation(launch,accountLinks,pages){
  const account=launch||!accountLinks?0:1;
+ const active=launch?sectionSlugs.filter(s=>indexable('/'+s+'/')):sectionSlugs;
+ const deferred=launch?sectionSlugs.filter(s=>!active.includes(s)):[];
+ const hubRoutes=htmlRoutes().filter(route=>/^\/areas-of-law\/[a-z0-9-]+\/$/.test(route));
+ const activeHubs=launch?hubRoutes.filter(indexable):hubRoutes;
+ const plannedHubs=launch?hubRoutes.filter(route=>!activeHubs.includes(route)):[];
+ const digestActive=launch?indexable('/news/digests/'):true;
  for(const path of pages){
   const $=load(html(path));
   const desktop=$('.editorial-nav'),mobile=$('#rr-mobile-menu .mobile-menu-links'),utility=$('.utility-bar'),footer=$('.site-footer');
@@ -110,14 +121,41 @@ function assertNavigation(launch,accountLinks,pages){
   for(const nav of [desktop,mobile,footer])assert.equal(nav.find('a[href="/journal/"]').length,launch?0:1,'Journal navigation: '+path);
   for(const nav of [utility,mobile])assert.equal(nav.find('a[href="'+accountFixture+'/"]').length,account,'Account navigation: '+path);
   assert.equal($('.site-header a[href="'+accountFixture+'/"]').length,account*2);
-  for(const nav of [desktop,mobile])for(const route of ['/','/news/','/judgments/','/bare-acts/','/procedures/','/areas-of-law/','/research/','/education/','/institutions/','/tools/','/search/'])assert.equal(nav.find('a[href="'+route+'"]').length,1,'Preserved navigation: '+route+' '+path);
+  for(const nav of [desktop,mobile]){
+   for(const route of ['/','/search/',...active.map(s=>'/'+s+'/')])assert.equal(nav.find('a[href="'+route+'"]').length,1,'Preserved active navigation: '+route+' '+path);
+   for(const slug of deferred)assert.equal(nav.find('a[href="/'+slug+'/"]').length,0,'Promoted empty section: '+slug+' '+path);
+   assert.equal(nav.find('a[href="/areas-of-law/#planned-coverage"]').length,launch?1:0);
+  }
   for(const route of ['/about/','/editorial-policy/','/search/'])assert.equal(footer.find('a[href="'+route+'"]').length,1);
   assert.equal(footer.find('a[href="/rss.xml"]').length,launch?1:0);
   if(path===''){assert.equal($('.journal-feature').length,launch?0:1);assert.equal($('a[href="/journal/"]').length,launch?0:4);}
  }
  const journal=load(html('journal'));
  assert.equal(journal('h1').text(),'Journal');assert.equal(journal('meta[name="robots"]').attr('content'),'noindex, follow');
+ if(launch){
+  const $home=load(html('')),$areas=load(html('areas-of-law'));
+  for(const slug of deferred){
+   assert.equal($home('.desk-link[href="/'+slug+'/"],.knowledge-link[href="/'+slug+'/"]').length,0);
+   assert.equal($areas('#planned-coverage [data-planned-sections] a[href="/'+slug+'/"]').length,1);
+   const $empty=load(html(slug));assert.equal($empty('[data-pagefind-body]').length,0,'Empty section included in Pagefind: '+slug);
+   assert.equal($empty('meta[name="robots"]').attr('content'),'noindex, follow');
+  }
+  for(const slug of active)assert.equal($home('.knowledge-link[href="/'+slug+'/"]').length,1);
+  for(const route of activeHubs){assert.equal($home('.subject-section a[href="'+route+'"]').length,1);assert.equal($areas('#current-coverage a[href="'+route+'"]').length,1);assert.equal(load(routeMarkup(route))('[data-pagefind-body]').length,1)}
+  for(const route of plannedHubs){
+   assert.equal($home('.subject-section a[href="'+route+'"]').length,0);
+   assert.equal($areas('#planned-coverage [data-planned-hubs] a[href="'+route+'"]').length,1);
+   const $empty=load(routeMarkup(route));assert.equal($empty('[data-pagefind-body]').length,0,'Empty hub included in Pagefind: '+route);
+   assert.equal($empty('meta[name="robots"]').attr('content'),'noindex, follow');
+  }
+  assert.equal($areas('#planned-coverage').attr('data-pagefind-ignore'),'all');
+  assert.equal(load(html('news'))('main a[href="/news/digests/"]').length,digestActive?1:0);
+  const sitemap=readFileSync('dist/sitemap.xml','utf8');
+  for(const route of [...deferred.map(s=>'/'+s+'/'),...plannedHubs])assert.ok(!sitemap.includes('https://example.invalid'+route+'</loc>'),'Empty route in sitemap: '+route);
+  console.log('Coverage presentation passed: '+active.length+' active sections, '+deferred.length+' deferred sections, '+activeHubs.length+' populated hubs, '+plannedHubs.length+' planned hubs.');
+ }
  console.log('Navigation markup passed: '+(launch?'indexing-enabled':'preview')+', account links '+(accountLinks?'opt-in':'off')+'; direct journal route retained.');
+ return {active,deferred,activeHubs,plannedHubs,digestActive};
 }
 // Give related-card fixtures a stronger shared subject match than the
 // single-subject distractors, including real publications in the collection.
@@ -142,6 +180,11 @@ draft: false
 `;
 const mediaDir='public/media',fixtureMedia=[];
 try{
+ // Exercise the real collection before synthetic content can populate empty sections.
+ expectBuild(true,true,true);
+ baselineRoutes=htmlRoutes();
+ baselineCoverage=assertNavigation(true,true,['','journal','education']);
+ if(process.env.RR_TEST_BROWSER==='1')await testSearch({launch:true,navigationOnly:true,accountHref:accountFixture+'/',coverage:baselineCoverage});
  const original=await sharp({create:{width:960,height:540,channels:3,background:'#345678'}}).png().toBuffer();
  const {outputs}=await createDerivatives(original,{id:'12345678-1234-4234-8234-123456789abc',sha256:digest(original),bytes:original.length,...inspectImage(original)});
  if(!existsSync(mediaDir))mkdirSync(mediaDir);
@@ -257,6 +300,7 @@ Synthetic noindex fixture, not confidential.
 [[rr-public-inline:1]]
 `);
  expectBuild(true,false,true);
+ const previewRoutes=htmlRoutes();
  assertNavigation(false,true,['','research/rr-test-article','research/rr-test-noindex','journal']);
  for(const o of outputs)assert.deepEqual(readFileSync(join('dist/media',o.descriptor.file)),o.data);
  assert.match(html('news/digests'),/RR TEST DIGEST/);
@@ -377,8 +421,12 @@ Synthetic noindex fixture, not confidential.
  assert.equal(readFileSync('dist/robots.txt','utf8'),'User-agent: *\nAllow: /\n');
  if(process.env.RR_TEST_BROWSER==='1')await testSearch({accountHref:accountFixture+'/'});
  expectBuild(true,true,true);
- assertNavigation(true,true,['','research/rr-test-article','research/rr-test-noindex','journal']);
- if(process.env.RR_TEST_BROWSER==='1')await testSearch({launch:true,navigationOnly:true,accountHref:accountFixture+'/'});
+ const fixtureCoverage=assertNavigation(true,true,['','research/rr-test-article','research/rr-test-noindex','journal']);
+ assert.deepEqual(htmlRoutes(),previewRoutes,'Production and preview route inventories differ');
+ assert.deepEqual([...fixtureCoverage.active].sort(),[...new Set([...baselineCoverage.active,'news','judgments','bare-acts','research','areas-of-law'])].sort(),'Published fixtures did not activate the expected sections');
+ assert.deepEqual([...fixtureCoverage.activeHubs].sort(),[...new Set([...baselineCoverage.activeHubs,'/areas-of-law/msme-law/','/areas-of-law/civil-procedure/'])].sort(),'Published fixtures did not activate the expected hubs');
+ assert.ok(fixtureCoverage.digestActive,'Reviewed digest must restore its directory link');
+ if(process.env.RR_TEST_BROWSER==='1')await testSearch({launch:true,navigationOnly:true,accountHref:accountFixture+'/',coverage:fixtureCoverage});
  const sitemap=readFileSync('dist/sitemap.xml','utf8');
  const rss=readFileSync('dist/rss.xml','utf8');
  const catalogue=JSON.parse(readFileSync('dist/rr-seo-catalogue.json','utf8'));
@@ -494,6 +542,7 @@ Invalid publication.
  rmSync('dist',{recursive:true,force:true});
  expectBuild(true);
  assertNavigation(false,false,['','journal']);
+ if(baselineRoutes)assert.deepEqual(htmlRoutes(),baselineRoutes,'Clean preview and production route inventories differ');
  assert.doesNotMatch(readFileSync('dist/rr-seo-catalogue.json','utf8'),/rr-test-/);
  assert.ok(!existsSync('dist/news/rr-test-news/index.html'));
  assert.ok(!existsSync('dist/news/rr-test-digest/index.html'));

@@ -9,20 +9,25 @@ import {publicationTypes} from '../data/publication';
 import {publishedArticles} from '../lib/publications';
 import {areas} from '../data/areas';
 import {hubGroups,hubPath} from '../data/hubs';
-import {publishedStatutes} from '../lib/statutes';
+import {indexing} from '../lib/site.mjs';
+import {publicCoverage} from '../lib/public-coverage';
 import StatuteList from '../components/StatuteList.astro';
 export async function getStaticPaths(){
  const entries=await publishedArticles();
  return sections.map(section=>({params:{section:section.slug},props:{section,entries:section.slug==='areas-of-law'?entries:entries.filter(e=>publicationTypes[e.data.type].section===section.slug)}}));
 }
 const {section,entries}=Astro.props;
-const acts=publishedStatutes();
+const coverage=await publicCoverage();
+const acts=coverage.acts;
+const populated=coverage.hasSection(section.slug);
 ---
-<BaseLayout title={section.title} description={section.summary} eligible={section.slug==='tools'||entries.length>0||((section.slug==='bare-acts'||section.slug==='areas-of-law')&&acts.length>0)} searchType={section.slug==='journal'?undefined:'Directory'} breadcrumbs={[{name:'Home',path:'/'},{name:section.title,path:Astro.url.pathname}]}>
+<BaseLayout title={section.title} description={section.summary} eligible={populated} searchType={section.slug==='journal'||(indexing&&!populated)?undefined:'Directory'} breadcrumbs={[{name:'Home',path:'/'},{name:section.title,path:Astro.url.pathname}]}>
 <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">{section.title}</span></nav>
 <header class="section-heading section-page-header"><div><p class="kicker">Rule &amp; Ratio</p><h1>{section.title}</h1><p class="intro">{section.summary}</p></div></header>
 {section.slug==='journal' ? <p>Rule &amp; Ratio Review is a planned academic journal. No issues or calls for submissions have opened.</p> : section.slug==='tools' ? <ToolsDirectory/> : <>
- {section.slug==='areas-of-law' && <section class="home-section"><h2>Browse legal knowledge hubs</h2>{hubGroups.map(group=><div class="chapter-group"><h3>{group.title}</h3><ul class="subject-list">{group.slugs.map(slug=><li><a href={hubPath(slug)}>{areas.find(a=>a.slug===slug)?.title}</a></li>)}</ul></div>)}</section>}
+ {section.slug==='areas-of-law' && (indexing?<><section class="home-section" id="current-coverage"><h2>Current subject coverage</h2><p class="notice">Subjects with published readings or reviewed statutory texts; not comprehensive coverage.</p>{coverage.activeAreas.length?<ul class="subject-list">{coverage.activeAreas.map(area=><li><a href={hubPath(area.slug)}>{area.title}</a></li>)}</ul>:<p class="notice">Reviewed subject coverage is in preparation.</p>}</section>
+ <section class="home-section" id="planned-coverage" data-pagefind-ignore="all"><h2>Planned coverage</h2><p class="notice">These sections and subjects are planned or awaiting reviewed publications. Their existing pages remain available.</p>{coverage.plannedSections.length>0&&<><h3>Planned sections</h3><ul class="subject-list" data-planned-sections>{coverage.plannedSections.map(s=><li><a href={`/${s.slug}/`}>{s.title}</a></li>)}</ul></>}{hubGroups.map(group=>({title:group.title,slugs:group.slugs.filter(slug=>!coverage.hasArea(slug))})).filter(group=>group.slugs.length>0).map(group=><div class="chapter-group"><h3>{group.title}</h3><ul class="subject-list" data-planned-hubs>{group.slugs.map(slug=><li><a href={hubPath(slug)}>{areas.find(a=>a.slug===slug)?.title}</a></li>)}</ul></div>)}</section></>:<section class="home-section"><h2>Browse legal knowledge hubs</h2>{hubGroups.map(group=><div class="chapter-group"><h3>{group.title}</h3><ul class="subject-list">{group.slugs.map(slug=><li><a href={hubPath(slug)}>{areas.find(a=>a.slug===slug)?.title}</a></li>)}</ul></div>)}</section>)}
+ {indexing&&!populated&&section.slug!=='areas-of-law'&&<p class="notice" data-planned-section>This section is planned; no reviewed publications are available yet. <a href="/areas-of-law/#planned-coverage">Browse planned coverage</a>.</p>}
  {section.slug==='bare-acts'&&<section class="home-section"><h2>Statutory texts</h2><StatuteList acts={acts}/></section>}
  <section class="home-section section-publications"><h2>{section.slug==='areas-of-law'?'All published reading':section.slug==='bare-acts'?'Legislative analysis':'Latest publications'}</h2>{section.slug==='judgments'?<JudgmentDirectory entries={entries}/>:section.slug==='news'?<NewsDirectory entries={entries}/>:<ArticleList entries={entries}/>}</section>
 </>}
