@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {createReadStream,statSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
 const contentTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json','.wasm':'application/wasm','.webp':'image/webp'};
-export async function testSearch(){
+export async function testSearch({launch=false,navigationOnly=false,accountHref}={}){
  const root=resolve('dist');
  const server=createServer((req,res)=>{
   try{
@@ -23,6 +23,7 @@ export async function testSearch(){
   browser=await chromium.launch({headless:true});
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const host='http://127.0.0.1:'+server.address().port;
+  if(!navigationOnly){
   await page.goto(host+'/search/?q='+encodeURIComponent('RR TEST REVISED TEXT')+'&type=Provision&subject='+encodeURIComponent('MSME law'));
   await page.locator('#search-results a[href="/bare-acts/acts/rr-test-act/provisions/section-1/"]').waitFor({timeout:30000});
   assert.equal(await page.locator('#search-results a').count(),1);
@@ -76,6 +77,7 @@ export async function testSearch(){
   }
   const missing=await page.goto(host+'/research/rr-test-hidden/');
   assert.equal(missing.status(),404);
+  }
   for(const width of [390,768,1024,1180]){
    await page.setViewportSize({width,height:844});
    await page.goto(host+'/');
@@ -89,7 +91,11 @@ export async function testSearch(){
    await drawer.waitFor({state:'visible'});
    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
    assert.ok(await drawer.locator('a[href="/judgments/"]').isVisible());
-   assert.ok(await drawer.locator('a[href="/journal/"]').isVisible());
+   const journal=drawer.locator('a[href="/journal/"]');
+   assert.equal(await journal.count(),launch?0:1);
+   if(!launch)assert.ok(await journal.isVisible());
+   for(const route of ['/education/','/institutions/','/tools/','/search/','/about/','/editorial-policy/'])assert.ok(await drawer.locator('a[href="'+route+'"]').isVisible(),'Mobile link missing: '+route);
+   if(accountHref){const account=drawer.locator('a[href="'+accountHref+'"]');assert.equal(await account.count(),launch?0:1);if(!launch)assert.ok(await account.isVisible());}
    assert.ok(await page.evaluate(()=>document.documentElement.classList.contains('rr-menu-open')));
    await page.keyboard.press('Escape');
    await drawer.waitFor({state:'hidden'});
@@ -110,6 +116,15 @@ export async function testSearch(){
    assert.ok(await page.locator('.editorial-nav').isVisible());
    assert.ok(!(await page.locator('.mobile-menu-toggle').isVisible()));
    await page.waitForFunction(()=>!document.documentElement.classList.contains('rr-menu-open'));
+   const desktop=page.locator('.editorial-nav');
+   await desktop.locator('.nav-more summary').click();
+   const journalDesktop=desktop.locator('a[href="/journal/"]');
+   assert.equal(await journalDesktop.count(),launch?0:1);
+   if(!launch)assert.ok(await journalDesktop.isVisible());
+   for(const route of ['/education/','/institutions/','/tools/'])assert.ok(await desktop.locator('a[href="'+route+'"]').isVisible());
+   assert.ok(await desktop.locator('a[href="/search/"]').isVisible());
+   if(accountHref){const account=page.locator('.utility-bar a[href="'+accountHref+'"]');assert.equal(await account.count(),launch?0:1);if(!launch)assert.ok(await account.isVisible());}
+   assert.equal(await page.locator('.site-footer a[href="/journal/"]').count(),launch?0:1);
   }
   await page.setViewportSize({width:390,height:844});
   await page.goto(host+'/');
@@ -117,6 +132,13 @@ export async function testSearch(){
   await page.locator('#rr-mobile-menu').waitFor({state:'visible'});
   await page.mouse.click(385,400);
   await page.locator('#rr-mobile-menu').waitFor({state:'hidden'});
+  assert.equal(await page.locator('.journal-feature').count(),launch?0:1);
+  const directJournal=await page.goto(host+'/journal/');
+  assert.equal(directJournal.status(),200);
+  assert.equal(await page.locator('h1').innerText(),'Journal');
+  assert.equal(await page.locator('meta[name="robots"]').getAttribute('content'),'noindex, follow');
+  console.log('Responsive navigation policy passed: '+(launch?'indexing-enabled':'preview')+'; desktop More, mobile drawer, account visibility, footer, homepage and direct journal route.');
+  if(navigationOnly)return;
   await page.goto(host+'/bare-acts/acts/rr-test-act/');
   await page.locator('[data-provision-search]').waitFor({state:'visible'});
   await page.locator('[data-provision-search]').fill('missing nonsense');

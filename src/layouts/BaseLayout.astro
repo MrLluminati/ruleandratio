@@ -72,7 +72,7 @@ const safeJson=(v:unknown)=>JSON.stringify(v).replace(/</g,'\\u003c');
 </main>
 <footer class="site-footer"><div class="wrap footer-inner">
  <div><strong>Rule &amp; Ratio</strong><p>Independent Indian legal information and research.</p></div>
- <nav aria-label="Footer navigation"><a href="/about/">About</a><a href="/editorial-policy/">Editorial policy</a><a href="/journal/">Journal</a><a href="/search/">Search</a>{indexing&&<a href="/rss.xml">RSS</a>}</nav>
+ <nav aria-label="Footer navigation"><a href="/about/">About</a><a href="/editorial-policy/">Editorial policy</a>{!indexing&&<a href="/journal/">Journal</a>}<a href="/search/">Search</a>{indexing&&<a href="/rss.xml">RSS</a>}</nav>
  <p class="notice">{indexing?'':'Pre-launch development. '}General information only; not legal advice.</p>
 </div></footer>
 </body>

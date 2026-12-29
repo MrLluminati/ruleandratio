@@ -91,14 +91,34 @@ const statute={
   ]
 };
 const npm=process.platform==='win32'?'npm.cmd':'npm';
-const build=(launch=false)=>spawnSync(npm,['run','build'],{stdio:'inherit',shell:process.platform==='win32',env:{...process.env,PUBLIC_RR_INDEXING:launch?'true':'false',PUBLIC_RR_SITE_URL:launch?'https://example.invalid':''}});
-function expectBuild(success,launch=false){
- const result=build(launch);
+// Reserved example-domain fixture; no account endpoint is contacted.
+const accountFixture='https://account.example.com';
+const build=(launch=false,accountLinks=false)=>spawnSync(npm,['run','build'],{stdio:'inherit',shell:process.platform==='win32',env:{...process.env,PUBLIC_RR_INDEXING:launch?'true':'false',PUBLIC_RR_SITE_URL:launch?'https://example.invalid':'',PUBLIC_RR_ACCOUNT_LINKS:accountLinks?'true':'false',PUBLIC_RR_ACCOUNT_ORIGIN:accountLinks?accountFixture:''}});
+function expectBuild(success,launch=false,accountLinks=false){
+ const result=build(launch,accountLinks);
  if(result.error)throw result.error;
  if(result.status===null)throw new Error('Build terminated: '+result.signal);
  assert.equal(result.status===0,success,success?'Build must succeed':'Invalid publication must fail validation');
 }
 const html=path=>readFileSync(join('dist',path,'index.html'),'utf8');
+function assertNavigation(launch,accountLinks,pages){
+ const account=launch||!accountLinks?0:1;
+ for(const path of pages){
+  const $=load(html(path));
+  const desktop=$('.editorial-nav'),mobile=$('#rr-mobile-menu .mobile-menu-links'),utility=$('.utility-bar'),footer=$('.site-footer');
+  assert.equal(desktop.length,1);assert.equal(mobile.length,1);assert.equal(utility.length,1);assert.equal(footer.length,1);
+  for(const nav of [desktop,mobile,footer])assert.equal(nav.find('a[href="/journal/"]').length,launch?0:1,'Journal navigation: '+path);
+  for(const nav of [utility,mobile])assert.equal(nav.find('a[href="'+accountFixture+'/"]').length,account,'Account navigation: '+path);
+  assert.equal($('.site-header a[href="'+accountFixture+'/"]').length,account*2);
+  for(const nav of [desktop,mobile])for(const route of ['/','/news/','/judgments/','/bare-acts/','/procedures/','/areas-of-law/','/research/','/education/','/institutions/','/tools/','/search/'])assert.equal(nav.find('a[href="'+route+'"]').length,1,'Preserved navigation: '+route+' '+path);
+  for(const route of ['/about/','/editorial-policy/','/search/'])assert.equal(footer.find('a[href="'+route+'"]').length,1);
+  assert.equal(footer.find('a[href="/rss.xml"]').length,launch?1:0);
+  if(path===''){assert.equal($('.journal-feature').length,launch?0:1);assert.equal($('a[href="/journal/"]').length,launch?0:4);}
+ }
+ const journal=load(html('journal'));
+ assert.equal(journal('h1').text(),'Journal');assert.equal(journal('meta[name="robots"]').attr('content'),'noindex, follow');
+ console.log('Navigation markup passed: '+(launch?'indexing-enabled':'preview')+', account links '+(accountLinks?'opt-in':'off')+'; direct journal route retained.');
+}
 // Give related-card fixtures a stronger shared subject match than the
 // single-subject distractors, including real publications in the collection.
 const relatedFixtureAreas=['msme-law','civil-procedure'];
@@ -236,7 +256,8 @@ Synthetic noindex fixture, not confidential.
 
 [[rr-public-inline:1]]
 `);
- expectBuild(true);
+ expectBuild(true,false,true);
+ assertNavigation(false,true,['','research/rr-test-article','research/rr-test-noindex','journal']);
  for(const o of outputs)assert.deepEqual(readFileSync(join('dist/media',o.descriptor.file)),o.data);
  assert.match(html('news/digests'),/RR TEST DIGEST/);
  assert.match(html('news/rr-test-digest'),/Developments in this edition/);
@@ -354,8 +375,10 @@ Synthetic noindex fixture, not confidential.
  assert.ok(!existsSync('dist/sitemap.xml'));
  assert.ok(!existsSync('dist/rss.xml'));
  assert.equal(readFileSync('dist/robots.txt','utf8'),'User-agent: *\nAllow: /\n');
- if(process.env.RR_TEST_BROWSER==='1')await testSearch();
- expectBuild(true,true);
+ if(process.env.RR_TEST_BROWSER==='1')await testSearch({accountHref:accountFixture+'/'});
+ expectBuild(true,true,true);
+ assertNavigation(true,true,['','research/rr-test-article','research/rr-test-noindex','journal']);
+ if(process.env.RR_TEST_BROWSER==='1')await testSearch({launch:true,navigationOnly:true,accountHref:accountFixture+'/'});
  const sitemap=readFileSync('dist/sitemap.xml','utf8');
  const rss=readFileSync('dist/rss.xml','utf8');
  const catalogue=JSON.parse(readFileSync('dist/rr-seo-catalogue.json','utf8'));
@@ -470,6 +493,7 @@ Invalid publication.
  // Always discard synthetic output and restore a clean production build.
  rmSync('dist',{recursive:true,force:true});
  expectBuild(true);
+ assertNavigation(false,false,['','journal']);
  assert.doesNotMatch(readFileSync('dist/rr-seo-catalogue.json','utf8'),/rr-test-/);
  assert.ok(!existsSync('dist/news/rr-test-news/index.html'));
  assert.ok(!existsSync('dist/news/rr-test-digest/index.html'));
