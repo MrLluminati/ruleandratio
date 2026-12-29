@@ -14,8 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --no-audit --no-fund
-      - run: git diff --no-color -- package-lock.json
+      - run: npm ci --no-audit --no-fund
       - run: npm audit --audit-level=low
       - run: npm ls parse5 domutils css-select
       - run: npm run test:html-dom
@@ -46,7 +45,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '26'
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm audit --audit-level=low
       - run: npm ls parse5 domutils css-select
       - run: npm run test:html-dom
