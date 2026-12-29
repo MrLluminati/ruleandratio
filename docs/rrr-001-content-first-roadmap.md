@@ -133,6 +133,16 @@ Minimum 90/100, with reviewer recording criterion scores, evidence, exact candid
 Post-merge reconciliation: PR #91 merged as `f500d3fd9c6af9be7a3d2b5640c928aaf9bfc2c2`; [Build #277](https://github.com/MrLluminati/ruleandratio/actions/runs/50843258064) passed. No new live deployment or indexing evidence inferred from CI.
 
 
+## 2026-12-22 repository audit closeout
+
+- PR #93 merged llms.txt generator; main Build #281 passed; live output unverified. PR #94 editorial disclosures merged; Build #284 passed. Contact/privacy and verified individual credentials remain open.
+- PR #95 offline IndexNow planner merged as `0cb6330f0776641a46d6774121948139315cb322`; candidate Build #285 passed. Main Build #286 (50952081862) failed npm audit on parse5 advisory GHSA-wp8c-jm64-5g84; no live activation or submission. PR #96 deferred navigation candidate Build #287 (50952106182) failed the same audit on Linux and Windows before application tests. Hold merge and deployment until dependency remediation and exact candidate validation; do not weaken audit or force Cheerio downgrade.
+- RRR-021 source review: publications.ts filters drafts/self, ranks related articles by shared non-general areas; ArticleLayout links topic hubs, breadcrumbs, statutory references and related reading. Live link integrity and contextual links in new content remain open.
+- RRR-022 source review: ArticleLayout has TOC, author/reviewer, publication/review dates, sources, related reading and news corrections; BaseLayout exposes RSS and search. Actual engagement/mobile testing remains open; no claim of measured engagement.
+- RRR-018 source review: BaseLayout emits WebSite, Article/NewsArticle, BreadcrumbList, publisher, organizational author URL, publication/conditional modification dates and genuine image metadata. Optional timestamp, individual profile and image rights metadata require real evidence. No fabricated values.
+- Remaining dependencies: security remediation, PR #96 and main validation, live llms.txt and search/crawler/dashboard checks, IndexNow activation approval, contact/privacy evidence, reviewed content, analytics, performance, visibility and AdSense readiness. No external submission, advertising or private security changes in this batch.
+
+
 ## 2026-12-29 owner-approved qualified closure (IST)
 
 This dated reconciliation supersedes earlier pending security/CI closeout observations, not historical evidence, strategic direction, or release approval gates. The owner explicitly accepted the live production provenance verification limitation and formally closed RRR-001 security remediation at **100% implementation and 100% technical acceptance — CLOSED, QUALIFIED**. The separate audit-documentation PR #97 remains on hold; it is not deemed completed or merged by this decision.
@@ -162,3 +172,19 @@ Independent live production provenance is **unverified**, not failed or establis
 | Deferred Studio, portal, premium and payment expansion | Frozen; preserve infrastructure, data and security |
 
 Historical 21–25 Dec targets and counts remain historical, not current completion claims. Nonblocking CI warnings (checkout/setup-node action runtime deprecation, punycode and experimental SQLite) are maintenance observations only. Do not commence subsequent tasks, initiate additional releases, or alter accepted evidence without scoped authorization. This documentation-only reconciliation requires its own approved main merge; no release is authorized by the closure decision.
+
+
+## 2026-12-29 PR #97 historical audit reconciliation (IST)
+
+Owner authorized resuming PR #97 solely to reconcile documentation against current main and validate CI; merge and deployment remain separately gated. PR #96 remains on hold. The 22 December audit section above is preserved verbatim as historical evidence; its then-outstanding conditions are not present-day assertions. The earlier hold on PR #97 is superseded only to this limited extent. RRR-001 remains closed at 100% implementation and technical acceptance, qualified by Q01; nothing in this reconciliation reopens or waives Q01.
+
+| Historical finding / dependency | Reconciled status on 29 December 2026 |
+|---|---|
+| Security remediation and main recovery | Resolved through PR #98 and CI 52449418090; both platform audits passed with zero reported vulnerabilities. Roadmap closure PR #99 merged as `3bdab10deb3b86f296af4eb616b099284165c144`; [main CI 52451669090](https://github.com/MrLluminati/ruleandratio/actions/runs/52451669090) succeeded. Automatic Pages deployment `cca354be-467b-4430-9fd8-66baf0a7c039` reported success; Q01 live provenance remains separately unverified and owner-accepted. |
+| RRR-004 / PR #96 | Historical audit failure remains part of the record; current navigation candidate requires separate authorization, reconciliation and exact candidate CI. Not resumed, modified or merged here. |
+| RRR-015 / IndexNow | Offline planner merged historically; no live activation or submissions established. Separate approval required. |
+| RRR-026 / llms.txt | Generator merged historically; current live output not independently verified. |
+| RRR-018/021/022 | Preserve source-audit findings and later fixture regression evidence; live structured data, actual contextual link integrity, mobile performance and reader engagement are not established by those tests. No fabricated credentials, timestamps, media rights or metrics. |
+| Trust, content, analytics, visibility and advertising | Contact/privacy and verified individual credentials, reviewed original publication, privacy-aware analytics, current search/AI visibility and AdSense readiness retain their existing priorities and approval gates. No current article count, indexing, ad eligibility or revenue claim. |
+
+This is documentation-only reconciliation. No application, article, CI, security, infrastructure, indexing, advertising or deployment change is authorized. Preserve all earlier decisions and historical evidence. Obtain approval before merging PR #97 because a main merge can automatically trigger Cloudflare Pages. No other task is authorized.
