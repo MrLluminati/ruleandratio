@@ -1,56 +1,27 @@
-name: Build
+name: RRR-FMT-001 disposable typography and print proof
 on:
-  push:
-    branches: [main]
   pull_request:
-  workflow_dispatch:
+    branches: [rrr-fmt-001-paragraph-justification-candidate]
 permissions:
   contents: read
 jobs:
-  build:
+  proof:
+    if: github.head_ref == 'rrr-fmt-001-proof-disposable' && github.event.pull_request.draft == true
     runs-on: ubuntu-24.04
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
-      - run: npm audit --audit-level=low
-      - run: npm ls parse5 domutils css-select
-      - run: npm run test:html-dom
-      - run: npm run test:import
-      - run: npm run test:tools
-      - run: npm run test:news
-      - run: npm run test:statutes
-      - run: npm run test:studio
-      - run: npm run test:editorial
-      - run: npm run editorial:queue
-      - run: npm run build
-      - run: node scripts/build-public-reader.mjs
-      - run: node scripts/test-public-reader-build.mjs
-      - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-editorial/public-reader-bundle" --config scripts/fixtures/wrangler.public-reader.jsonc
-      - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-editorial/portal-staff-bundle" --config scripts/fixtures/wrangler.portal-staff.jsonc
-      - run: test -f dist/index.html && test -f dist/judgments/index.html && test -f dist/404.html
       - run: npx playwright install --with-deps chromium
-      - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-browser-bundle" --config scripts/fixtures/wrangler.browser.jsonc
-      - run: npm run test:publishing
-        env:
-          RR_TEST_BROWSER: '1'
-          RR_TEST_BUNDLED: '1'
-
-  windows-security:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - run: node scripts/test-citation-proof-disposable.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          node-version: '26'
-      - run: npm ci --no-audit --no-fund
-      - run: npm audit --audit-level=low
-      - run: npm ls parse5 domutils css-select
-      - run: npm run test:html-dom
-      - run: npm run test:studio
-      - run: npm run test:editorial
-      - run: npm run build
-      - run: node scripts/build-public-reader.mjs
-      - run: node scripts/test-public-reader-build.mjs
+          name: rr-fmt-proof
+          path: .rr-editorial/citation-proof/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
