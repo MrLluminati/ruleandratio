@@ -136,6 +136,19 @@ const section16=parse(section16Front[1]);
 assert.equal(section16.draft,false);
 const section16Route='/education/'+section16.slug+'/';
 const section16Links=['/education/msmed-act-section-15/','/education/msme-delayed-payments-remedies/','/tools/msme-interest-calculator/'];
+function assertCitations(launch){
+ const d=parse(readFileSync(join(root,'msmed','msme-delayed-payment-eligibility.md'),'utf8').match(/^---\r?\n([\s\S]*?)\r?\n---/)[1]);
+ const route='/education/'+d.slug+'/', $=load(routeMarkup(route));
+ assert.deepEqual($('#sources .rr-citation-label').toArray().map(e=>$(e).text()),Array.from({length:16},(_,i)=>'['+(i+1)+']'));
+ assert.deepEqual($('#sources .rr-citation-source a').toArray().map(e=>$(e).attr('href')),d.sources.map(s=>s.url));
+ assert.deepEqual($('#sources .rr-citation-source .pinpoint').toArray().map(e=>$(e).text()),d.sources.map(s=>s.pinpoint));
+ assert.equal($('#sources ol').length,0);
+ for(const [slug,count] of [['msme-delayed-payments-remedies',14],['msmed-act-section-15',7],['msmed-act-section-16',17]]){
+  const legacy=load(routeMarkup('/education/'+slug+'/'));assert.equal(legacy('#sources > ol > li').length,count);assert.equal(legacy('#sources .rr-citation-label').length,0);
+ }
+ assert.equal(indexable(route),launch);
+ if(launch){assert.equal($('link[rel="canonical"]').attr('href'),'https://example.invalid'+route);for(const f of ['sitemap.xml','rss.xml','llms.txt'])assert.ok(readFileSync('dist/'+f,'utf8').includes('https://example.invalid'+route))}
+}
 function assertSection16(launch){
  const $=load(routeMarkup(section16Route)),canonical='https://example.invalid'+section16Route;
  assert.equal($('.article-header h1').text(),section16.title);
@@ -275,6 +288,7 @@ try{
  baselineRoutes=htmlRoutes();
  baselineCoverage=assertNavigation(true,true,['','journal','education']);
  assertSection16(true);
+ assertCitations(true);
  if(process.env.RR_TEST_BROWSER==='1')await testSearch({launch:true,navigationOnly:true,accountHref:accountFixture+'/',coverage:baselineCoverage,realArticle:{route:section16Route,title:section16.title,featured:section16.featuredImage.featured,thumbnail:section16.featuredImage.thumbnail,alt:section16.featuredImage.alt,links:section16Links}});
  const original=await sharp({create:{width:960,height:540,channels:3,background:'#345678'}}).png().toBuffer();
  const {outputs}=await createDerivatives(original,{id:'12345678-1234-4234-8234-123456789abc',sha256:digest(original),bytes:original.length,...inspectImage(original)});
@@ -383,10 +397,16 @@ Synthetic digest, not legal information.
  writeFileSync(join(fixture,'digest.md'),digestFixture);
  // A newer, single-subject publication exercises competition for the four
  // related-reading slots even when the repository has no genuine articles.
- writeFileSync(join(fixture,'noindex.md'),basic('research','rr-test-noindex','RR TEST NOINDEX',['msme-law'],'2021-01-02')+stringify({inlineImages:[inlineImage]})+`seo:
+ const noteFixture=parse(basic('research','rr-test-noindex','RR TEST NOINDEX',['msme-law'],'2021-01-02').slice(4));
+ noteFixture.citationStyle='scholarly-v1';noteFixture.citationBibliography=true;
+ noteFixture.sources=[{title:'Synthetic statute',url:'https://example.invalid/act',kind:'primary',pinpoint:'Sections 1–2',authorityId:'act',authorityType:'legislation',citationData:{year:2020,jurisdiction:'India'}},{title:'Synthetic case v. Test',url:'https://example.invalid/case',kind:'secondary',pinpoint:'Para 3',authorityId:'case',authorityType:'judgment',citationData:{citation:'TEST 2020 1'}}];
+ noteFixture.notes=[{id:'second',uses:[{authorityId:'case',locator:{type:'paragraph',value:'5'}}]},{id:'first',uses:[{authorityId:'act',locator:{type:'section',value:'1'}},{authorityId:'case',locator:{type:'paragraph',value:'3'}}]}];
+ writeFileSync(join(fixture,'noindex.md'),'---\n'+stringify({...noteFixture,inlineImages:[inlineImage]})+`seo:
   noindex: true
 ---
-Synthetic noindex fixture, not confidential.
+Synthetic noindex fixture, not confidential. [^first]
+
+Later proposition. [^second]
 
 [[rr-public-inline:1]]
 `);
@@ -438,6 +458,9 @@ Synthetic noindex fixture, not confidential.
  assert.equal(inlineFigures.eq(0).next().text(),'Nested heading');
  assert.doesNotMatch($media('.article-body').html(),/rr-public-inline:/);
  const $inlineOnly=load(html('research/rr-test-noindex'));
+ assert.deepEqual($inlineOnly('.rr-note-marker a').toArray().map(e=>$inlineOnly(e).text()),['1','2']);
+ assert.equal($inlineOnly('#sources .rr-citation-note').length,2);
+ assert.match($inlineOnly('#sources .rr-citation-note').eq(1).text(),/\(n 1\), para 5/);
  assert.equal($inlineOnly('.article-featured-image').length,0);
  assert.equal($inlineOnly('.article-body > figure.article-inline-image').length,1);
  const checkCard=(markup,location)=>{
@@ -634,6 +657,7 @@ Invalid publication.
  expectBuild(true);
  assertNavigation(false,false,['','journal']);
  assertSection16(false);
+ assertCitations(false);
  if(baselineRoutes)assert.deepEqual(htmlRoutes(),baselineRoutes,'Clean preview and production route inventories differ');
  assert.doesNotMatch(readFileSync('dist/rr-seo-catalogue.json','utf8'),/rr-test-/);
  assert.ok(!existsSync('dist/news/rr-test-news/index.html'));

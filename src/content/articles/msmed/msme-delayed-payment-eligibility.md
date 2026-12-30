@@ -35,108 +35,135 @@ seo:
   description: Who can claim MSME delayed-payment benefits? Understand Udyam registration, trader and distributor eligibility,
     registration timing and the 2026 amendments.
   focusKeyword: MSME delayed payment eligibility
+citationStyle: grouped
 sources:
-- title: 1. MSMED Act, India Code consolidation
+- title: MSMED Act, India Code consolidation
+  citationGroup: 1
   url: https://indiacode.gov.in/server/api/core/bitstreams/0a6e666f-ea51-4b64-b92c-74fae64c80b7/content
   kind: primary
   pinpoint: Sections 2(n), 7, 8, 15–18; qualified dated official consolidation
-- title: 2. S.O. 2119(E), 26 June 2020
+- title: S.O. 2119(E), 26 June 2020
+  citationGroup: 2
   url: https://udyamregistration.gov.in/docs/220191.pdf
   kind: primary
   pinpoint: Paragraphs 1–3, 5–8
-- title: 3. S.O. 1364(E), 21 March 2025
+- title: S.O. 1364(E), 21 March 2025
+  citationGroup: 3
   url: https://udyamregistration.gov.in/docs/261838_220191.pdf
   kind: primary
   pinpoint: Paragraphs 1–2
-- title: 3. official Udyam guidance and historic/current table
+- title: official Udyam guidance and historic/current table
+  citationGroup: 3
   url: https://www.udyamregistration.gov.in/Important.aspx
   kind: primary
   pinpoint: Historical/current classification table
-- title: 4. RBI MSME FAQ
+- title: RBI MSME FAQ
+  citationGroup: 4
   url: https://www.rbi.org.in/CommonPerson/English/Scripts/FAQs.aspx?Id=966
   kind: primary
   pinpoint: Classification and limited trader registration
-- title: 5. S.O. 4926(E), 18 October 2022
+- title: S.O. 4926(E), 18 October 2022
+  citationGroup: 5
   url: https://udyamregistration.gov.in/docs/239737.pdf
   kind: primary
   pinpoint: Paragraph 8(5)
-- title: 5. Ministry confirmation
+- title: Ministry confirmation
+  citationGroup: 5
   url: https://www.pib.gov.in/PressReleasePage.aspx?PRID=1869091&lang=2&reg=3
   kind: primary
   pinpoint: Ministry confirmation of three-year non-tax benefits continuation
-- title: 6. 2 July 2021 OM
+- title: 2 July 2021 OM
+  citationGroup: 6
   url: https://www.udyamregistration.gov.in/docs/OM_regarding_inclusion_of_Traders02072021.pdf
   kind: primary
   pinpoint: Paragraphs 2–6; official-host text
-- title: 6. 1 September 2021 OM
+- title: 1 September 2021 OM
+  citationGroup: 6
   url: https://www.dcmsme.gov.in/scan0052.pdf
   kind: primary
   pinpoint: Paragraph 2; inherited text evidence, original not authenticated
-- title: 6. 28 June 2024 OM
+- title: 28 June 2024 OM
+  citationGroup: 6
   url: https://www.dcmsme.gov.in/employ-corner/d/OM%20dated%2028th%20June%202024%20related%20to%20Payment%20to%20MSMEs.pdf
   kind: primary
   pinpoint: Opening paragraph; official-host readable text, original bytes not authenticated
-- title: 7. Kendriya Bhandar, CRP 503/2026
+- title: Kendriya Bhandar, CRP 503/2026
+  citationGroup: 7
   url: https://www.casemine.com/judgement/in/6a58a510b22324234c6c923c
   kind: secondary
   pinpoint: Reported text, 15 April 2026, paragraphs 50–51, 66; later status not certified
-- title: 8. Silpi Industries, 2021 INSC 314, SCR reproduction
+- title: Silpi Industries, 2021 INSC 314, SCR reproduction
+  citationGroup: 8
   url: https://judgments.in/judgments/supreme-court/2021/m-s-silpi-industries-etc-v-kerala-state-road-transport-corporation-anr-etc-2021-insc-314/
   kind: secondary
   pinpoint: SCR reproduction, [2021] 3 SCR 1044, paragraph 26
-- title: 9. Mahakali Foods, 2022 INSC 1140, SCR reproduction
+- title: Mahakali Foods, 2022 INSC 1140, SCR reproduction
+  citationGroup: 9
   url: https://judgments.in/judgments/supreme-court/2022/gujarat-state-civil-supplies-corporation-ltd-v-mahakali-foods-pvt-ltd-unit-2022-insc-1140/
   kind: secondary
   pinpoint: SCR reproduction, paragraphs 33–34, conclusion (vi)
-- title: 10. Nitesh Estates, CA 5276/2022
+- title: Nitesh Estates, CA 5276/2022
+  citationGroup: 10
   url: https://www.supremecourtcases.com/nitesh-estates-ltd-v-micro-and-small-enterprises-facilitation-council-of-haryana-and-others/
   kind: secondary
   pinpoint: Reported order, paragraphs 4–5
-- title: 11. NBCC, 2025 INSC 54, official link
+- title: NBCC, 2025 INSC 54, official link
+  citationGroup: 11
   url: https://api.sci.gov.in/supremecourt/2022/24558/24558_2022_12_1501_58501_Judgement_10-Jan-2025.pdf
   kind: primary
   pinpoint: Official judgment link, paragraphs 15, 25–30; use readable reproductions where inaccessible
-- title: 11. NBCC — readable reproduction
+- title: NBCC — readable reproduction
+  citationGroup: 11
   url: https://www.casemine.com/judgement/in/6780f6debed32e07e32985bd
   kind: secondary
   pinpoint: Reported judgment, paragraphs 15, 25–30
-- title: 11. NBCC — SCR reproduction, [2025] 1 SCR 610, pp. 647–648
+- title: NBCC — SCR reproduction, [2025] 1 SCR 610, pp. 647–648
+  citationGroup: 11
   url: https://indian-supreme-court-judgments.s3.ap-south-1.amazonaws.com/data/pdf/year%3D2025/english/2025_1_610_648_EN.pdf
   kind: secondary
   pinpoint: SCR reproduction, printed pp. 647–648, paragraphs 26.1–30
-- title: 11. Jagtap tagging order
+- title: Jagtap tagging order
+  citationGroup: 11
   url: https://api.sci.gov.in/supremecourt/2020/19413/19413_2020_13_25_64082_Order_09-Sep-2025.pdf
   kind: primary
   pinpoint: Tagging order dated 9 September 2025; prior indexed text
-- title: 12. MCD v. Vijay Bansal — W.P.(C) 12308/2023
+- title: MCD v. Vijay Bansal — W.P.(C) 12308/2023
+  citationGroup: 12
   url: https://www.apnilaw.com/judgments/high-court-of-delhi/2026/w-p-c-12308-2023-of-municipal-corporation-of-delhi-v-m-s-vijay-bansal-9cb11f7b-cad8-4344-b101-2af0a8667ab6/
   kind: secondary
   pinpoint: Reported W.P.(C) 12308/2023, paragraphs 1–4
-- title: 12. MCD v. Vijay Bansal — LPA 267/2026
+- title: MCD v. Vijay Bansal — LPA 267/2026
+  citationGroup: 12
   url: https://allcases.in/doc/16109333?cite=2025+INSC+54
   kind: secondary
   pinpoint: Reported LPA 267/2026, paragraphs 3–8; later status not certified
-- title: 13. Act 16 of 2026, Gazette reproduction hosted by PRS
+- title: Act 16 of 2026, Gazette reproduction hosted by PRS
+  citationGroup: 13
   url: https://prsindia.org/files/bills_acts/acts_parliament/2026/Micro_Small_and_Medium_Enterprises_Development_%28A%29_Act_2026.pdf
   kind: secondary
   pinpoint: Enacted Gazette reproduction hosted by PRS, sections 2, 4–5, 7–10, 17; original bytes not authenticated
-- title: 14. S.O. 5575(E) reproduced text
+- title: S.O. 5575(E) reproduced text
+  citationGroup: 14
   url: https://www.gazettetracker.com/g/CG-DL-E-12102026-277080
   kind: secondary
   pinpoint: Reproduced S.O. 5575(E), clauses (a), (b)
-- title: 14. PIB 21 December 2026, PRID 2352404
+- title: PIB 21 December 2026, PRID 2352404
+  citationGroup: 14
   url: https://www.pib.gov.in/PressReleseDetailm.aspx?PRID=2352404&lang=1&reg=1
   kind: primary
   pinpoint: 21 December 2026 reply; commencement and ODR paragraphs
-- title: 15. PIB 28 December 2026, PRID 2355993
+- title: PIB 28 December 2026, PRID 2355993
+  citationGroup: 15
   url: https://www.pib.gov.in/PressReleseDetailm.aspx?PRID=2355993&lang=1&reg=3
   kind: primary
   pinpoint: 28 December 2026 reply; commencement and TReDS paragraphs
-- title: 16. Dhruv Anand, reported secondary case analysis
+- title: Dhruv Anand, reported secondary case analysis
+  citationGroup: 16
   url: https://taxnotice.vittsphere.com/caselaw/case/dhruv-anand-v-state-of-up-msme-office-memorandum-delayed-payment-goods/
   kind: secondary
   pinpoint: Reported case analysis, 19 November 2025; not relied on as operative precedent
-- title: 16. Allahabad High Court cause list, 10 February 2026, p. 1368, items 220–221
+- title: Allahabad High Court cause list, 10 February 2026, p. 1368, items 220–221
+  citationGroup: 16
   url: https://www2.allahabadhighcourt.in/clist/-99_0_CauseList10022026_All_06022026062525.pdf#page=1368
   kind: primary
   pinpoint: Cause list, 10 February 2026, p. 1368, items 220–221; listing only, recall outcome unverified

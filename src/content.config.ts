@@ -6,11 +6,15 @@ import {types,slugPattern} from './data/publication';
 import {digestPeriod} from './lib/digests.mjs';
 import {newsKinds} from './lib/news.mjs';
 import {validArticleSeo,seoTextLimits} from './lib/article-seo.mjs';
+import {validateCitationMetadata,authorityTypes,locatorTypes,signals,citationProfiles,citationDataFields} from './lib/citation-core.mjs';
 
 const nonempty=z.string().trim().min(1);
 const url=z.string().url().refine(value=>/^https?:\/\//i.test(value),'Only HTTP(S) source links are allowed');
 const date=z.coerce.date();
-const source=z.object({title:nonempty,url,kind:z.enum(['primary','secondary']),pinpoint:nonempty.optional()});
+const citationId=z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(100);
+const citationData=z.object(Object.fromEntries(citationDataFields.map(k=>[k,k==='year'?z.number().int().positive().max(9999).optional():nonempty.optional()]))).strict();
+const source=z.object({title:nonempty,url,kind:z.enum(['primary','secondary']),pinpoint:nonempty.optional(),citationGroup:z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),authorityId:citationId.optional(),authorityType:z.enum(authorityTypes).optional(),citationData:citationData.optional(),furtherReading:z.boolean().optional()});
+const note=z.object({id:citationId,uses:z.array(z.object({authorityId:citationId,locator:z.object({type:z.enum(locatorTypes),value:nonempty}).strict(),signal:z.enum(signals).optional(),qualifier:nonempty.optional()}).strict()).min(1),qualifier:nonempty.optional()}).strict();
 const treatmentTypes=['cited','followed','relied-on','distinguished','explained','approved','overruled','partly-overruled','doubted','referred-to-larger-bench'] as const;
 const treatment=z.object({
  relation:z.enum(treatmentTypes),targetCase:nonempty,targetSlug:z.string().regex(slugPattern).optional(),
@@ -62,6 +66,7 @@ const articles=defineCollection({
  author:nonempty,authorType:z.enum(['Person','Organization']).default('Person'),reviewer:nonempty.optional(),
  publishedAt:date.optional(),reviewedAt:date.optional(),modifiedAt:date.optional(),
  sources:z.array(source).default([]),
+ citationStyle:z.enum(citationProfiles).optional(),citationNamespace:citationId.optional(),citationBibliography:z.boolean().optional(),notes:z.array(note).optional(),
  judgment:judgment.optional(),
  news:news.optional(),
  statuteRefs:z.array(z.object({act:z.string().regex(slugPattern),provision:z.string().regex(slugPattern).optional()})).default([]),
@@ -71,6 +76,7 @@ const articles=defineCollection({
  if(data.featuredImage&&(data.draft||!['education','research','legislation','procedure','institution'].includes(data.type)))fail('Featured images require a published supported article',['featuredImage']);
  if(data.inlineImages&&(data.draft||!['education','research','legislation','procedure','institution'].includes(data.type)))fail('Inline images require a published supported article',['inlineImages']);
  if(data.draft)return;
+ try{validateCitationMetadata(data)}catch(e){fail(e instanceof Error?e.message:'Invalid citation metadata',['sources'])}
  if(!data.slug)fail('Published content requires a stable slug',['slug']);
  if(!data.reviewer)fail('Human reviewer is required',['reviewer']);
  if(!data.publishedAt || !data.reviewedAt)fail('Publication and review dates are required',['publishedAt']);
