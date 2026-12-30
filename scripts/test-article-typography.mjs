@@ -7,7 +7,6 @@ import {tmpdir} from 'node:os';
 import {createCMS} from './editorial-cms.mjs';
 
 const widths=[320,390,640,641,768,1024,1366];
-const screenAlign=width=>width<=640?'left':'justify';
 const publicRoutes=[
  '/education/msme-delayed-payments-remedies/',
  '/education/msmed-act-section-15/',
@@ -30,7 +29,7 @@ export async function checkPublicArticleTypography(page,host){
   assert.equal(await page.locator('.article-body.rr-article-prose').count(),1);
   for(const width of widths){
    await page.setViewportSize({width,height:844});
-   await alignment(page,'.article-body.rr-article-prose',screenAlign(width),route+' screen '+width);
+   await alignment(page,'.article-body.rr-article-prose','justify',route+' screen '+width);
    assert.ok(await page.locator('.article-header h1,.article-header .intro,#sources,#sources p,#sources li').evaluateAll(els=>els.every(el=>getComputedStyle(el).textAlign!=='justify')),'Header or references changed: '+route);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Paragraph layout overflow: '+route+' '+width);
   }
@@ -68,16 +67,16 @@ export async function checkEditorialTypography(browser){
   await page.locator('#queue button').filter({hasText:'Synthetic typography fixture'}).click();
   const proof='#proofArticle .proof-body.rr-article-prose';
   await page.locator(proof+' > p').first().waitFor();
-  for(const width of [390,640,641,1366]){
+  for(const width of widths){
    await page.setViewportSize({width,height:844});
-   await alignment(page,proof,screenAlign(width),'editorial proof '+width);
+   await alignment(page,proof,'justify','editorial proof '+width);
   }
   assert.ok(await page.locator('#proofArticle > h1,#proofArticle .proof-description,#proofArticle > ol li').evaluateAll(els=>els.every(el=>getComputedStyle(el).textAlign!=='justify')),'Editorial header or references changed');
   await page.locator('[data-tab="edit"]').click();
   const raw='#rendered.rr-article-prose';
-  for(const width of [390,640,641,1366]){
+  for(const width of widths){
    await page.setViewportSize({width,height:844});
-   await alignment(page,raw,screenAlign(width),'editorial raw preview '+width);
+   await alignment(page,raw,'justify','editorial raw preview '+width);
   }
   // A refresh must keep the shared scope, without saving the altered fixture.
   await page.locator('#raw').fill(fixture+'\nRefresh-only synthetic paragraph.\n');
