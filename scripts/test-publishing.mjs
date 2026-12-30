@@ -3,6 +3,7 @@ import {load} from './html-dom.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {testSearch} from './test-search.mjs';
+import {assertMsmeLock,testIsolatedMsmeFixture} from './test-msme-lock.mjs';
 import {publisher,policy,services,activeServiceDisclosures,trustLinks,revisions,membershipDisclosure} from '../src/lib/trust-policy.mjs';
 assert.equal(policy.contactFormEnabled,false);
 assert.equal(publisher.profileVerified,false);
@@ -119,6 +120,7 @@ function expectBuild(success,launch=false,accountLinks=false){
  if(result.error)throw result.error;
  if(result.status===null)throw new Error('Build terminated: '+result.signal);
  assert.equal(result.status===0,success,success?'Build must succeed':'Invalid publication must fail validation');
+ if(success)assertMsmeLock('dist');
 }
 const html=path=>readFileSync(join('dist',path,'index.html'),'utf8');
 const sectionSlugs=['news','judgments','bare-acts','procedures','areas-of-law','research','education','institutions','tools'];
@@ -142,6 +144,8 @@ function assertSection16(launch){
  assert.equal($('#sources ol li').length,section16.sources.length);
  assert.ok($('.article-body').text().includes('₹2,096.74'));
  assert.ok($('.article-body').text().includes('₹1,02,096.74'));
+ assert.match($('.article-body a[href="/tools/msme-interest-calculator/"]').text(),/premium.*coming soon/i);
+ assert.ok($('.article-body').text().includes('is currently unavailable'));
  assert.equal($('.article-featured-image img').attr('src'),section16.featuredImage.featured.src);
  assert.equal($('.article-featured-image img').attr('alt'),section16.featuredImage.alt);
  assert.ok($('.article-featured-image .publication-image-credit').text().includes(section16.featuredImage.credit));
@@ -645,3 +649,6 @@ Invalid publication.
  assert.ok(!existsSync('dist/rss.xml'));
  assert.doesNotMatch(html('areas-of-law/msme-law'),/RR TEST (ARTICLE|CASE|STATUTE)/);
 }
+
+// The original executable page is built only in a disposable, separate test workspace.
+if(process.env.RR_TEST_BROWSER==='1')await testIsolatedMsmeFixture();
