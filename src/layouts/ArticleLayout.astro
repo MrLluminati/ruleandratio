@@ -1,5 +1,6 @@
 ---
 import BaseLayout from './BaseLayout.astro';
+import {disclaimers,routes} from '../lib/trust-policy.mjs';
 import {articleMetadataDate} from '../lib/article-seo.mjs';
 import {resolveDigest} from '../lib/digests.mjs';
 import {newsKinds} from '../lib/news.mjs';
@@ -54,7 +55,7 @@ const inlineBody=d.inlineImages?renderPublicInline(d,await Astro.slots.render('d
      <h2 id="source-title">Sources and references</h2>
      <ol>{d.sources.map(source=><li><a href={source.url}>{source.title}</a> <span class="source-kind">{source.kind==='primary'?'Primary source':'Secondary source'}</span>{source.pinpoint && <span class="pinpoint">{source.pinpoint}</span>}</li>)}</ol>
     </section>
-    <p class="notice article-disclaimer">This publication provides general legal information, not advice on individual matters. Consult the original legal sources and verify subsequent developments before relying on it.</p>
+    <p class="notice article-disclaimer">{disclaimers.article} <a href={routes.disclaimer}>Legal disclaimer</a>.</p>
    </div>
    {toc.length>0 && <aside class="article-toc"><nav aria-label="Article contents"><h2>In this article</h2><ol>{toc.map(h=><li class:list={[h.depth===3&&'toc-sub']}><a href={'#'+h.slug}>{h.text}</a></li>)}<li><a href="#sources">Sources and references</a></li></ol></nav></aside>}
   </div>

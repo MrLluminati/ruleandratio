@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import Masthead from '../components/Masthead.astro';
+import {trustLinks,disclaimers} from '../lib/trust-policy.mjs';
 import { indexing, siteOrigin, absolute } from '../lib/site.mjs';
 import {resolveArticleSeo} from '../lib/article-seo.mjs';
 import {resolveSocialImage} from '../lib/social-image.mjs';
@@ -72,8 +73,8 @@ const safeJson=(v:unknown)=>JSON.stringify(v).replace(/</g,'\\u003c');
 </main>
 <footer class="site-footer"><div class="wrap footer-inner">
  <div><strong>Rule &amp; Ratio</strong><p>Independent Indian legal information and research.</p></div>
- <nav aria-label="Footer navigation"><a href="/about/">About</a><a href="/editorial-policy/">Editorial policy</a>{!indexing&&<a href="/journal/">Journal</a>}<a href="/search/">Search</a>{indexing&&<a href="/rss.xml">RSS</a>}</nav>
- <p class="notice">{indexing?'':'Pre-launch development. '}General information only; not legal advice.</p>
+ <nav aria-label="Footer navigation">{trustLinks.map(link=><a href={link.href}>{link.label}</a>)}{!indexing&&<a href="/journal/">Journal</a>}<a href="/search/">Search</a>{indexing&&<a href="/rss.xml">RSS</a>}</nav>
+ <p class="notice">{indexing?'':'Pre-launch development. '}{disclaimers.short}</p>
 </div></footer>
 </body>
 </html>
