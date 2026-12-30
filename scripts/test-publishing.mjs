@@ -143,6 +143,11 @@ function assertCitations(launch){
  assert.deepEqual($('#sources .rr-citation-source a').toArray().map(e=>$(e).attr('href')),d.sources.map(s=>s.url));
  assert.deepEqual($('#sources .rr-citation-source .pinpoint').toArray().map(e=>$(e).text()),d.sources.map(s=>s.pinpoint));
  assert.equal($('#sources ol').length,0);
+ assert.equal($('#sources').length,1);assert.equal($('#source-title').text(),'Notes and References');
+ assert.equal($('#sources-and-authorities').length,1);assert.equal($('.article-body #sources-and-authorities').length,0);
+ assert.equal($('.article-toc a[href="#sources"]').length,1);assert.equal($('.article-toc a[href="#sources-and-authorities"]').length,0);
+ assert.equal($('#sources .rr-group-qualifier').length,4);
+ assert.match($('#citation-8').text(),/\(2021\) 18 SCC 790/);assert.match($('#citation-9').text(),/\(2023\) 6 SCC 401/);
  for(const [slug,count] of [['msme-delayed-payments-remedies',14],['msmed-act-section-15',7],['msmed-act-section-16',17]]){
   const legacy=load(routeMarkup('/education/'+slug+'/'));assert.equal(legacy('#sources > ol > li').length,count);assert.equal(legacy('#sources .rr-citation-label').length,0);
  }

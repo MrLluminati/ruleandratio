@@ -8,7 +8,7 @@ jurisdiction: India
 author: Replace with actual author
 draft: true
 sources: []
-# For new scholarly articles see docs/rr-cite-v1.md (citationStyle: scholarly-v1).
+# For new scholarly articles see docs/rr-cite-v1.md (citationStyle: scholarly-v1); use structured notes, not a duplicate manual reference list.
 ---
 ## Introduction
 

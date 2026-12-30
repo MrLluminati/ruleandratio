@@ -13,7 +13,9 @@ const url=z.string().url().refine(value=>/^https?:\/\//i.test(value),'Only HTTP(
 const date=z.coerce.date();
 const citationId=z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(100);
 const citationData=z.object(Object.fromEntries(citationDataFields.map(k=>[k,k==='year'?z.number().int().positive().max(9999).optional():nonempty.optional()]))).strict();
-const source=z.object({title:nonempty,url,kind:z.enum(['primary','secondary']),pinpoint:nonempty.optional(),citationGroup:z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),authorityId:citationId.optional(),authorityType:z.enum(authorityTypes).optional(),citationData:citationData.optional(),furtherReading:z.boolean().optional()});
+const groupedCitationDetails=z.object({caseName:nonempty.optional(),caseLabel:nonempty.optional(),reportedCitations:z.array(nonempty).min(1).optional(),decisionDate:nonempty.optional()}).strict();
+const citationGroupDefinition=z.object({number:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),sourceIds:z.array(citationId).min(1),qualifier:nonempty.optional()}).strict();
+const source=z.object({sourceId:citationId.optional(),citationDetails:groupedCitationDetails.optional(),title:nonempty,url,kind:z.enum(['primary','secondary']),pinpoint:nonempty.optional(),citationGroup:z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),authorityId:citationId.optional(),authorityType:z.enum(authorityTypes).optional(),citationData:citationData.optional(),furtherReading:z.boolean().optional()});
 const note=z.object({id:citationId,uses:z.array(z.object({authorityId:citationId,locator:z.object({type:z.enum(locatorTypes),value:nonempty}).strict(),signal:z.enum(signals).optional(),qualifier:nonempty.optional()}).strict()).min(1),qualifier:nonempty.optional()}).strict();
 const treatmentTypes=['cited','followed','relied-on','distinguished','explained','approved','overruled','partly-overruled','doubted','referred-to-larger-bench'] as const;
 const treatment=z.object({
@@ -66,6 +68,7 @@ const articles=defineCollection({
  author:nonempty,authorType:z.enum(['Person','Organization']).default('Person'),reviewer:nonempty.optional(),
  publishedAt:date.optional(),reviewedAt:date.optional(),modifiedAt:date.optional(),
  sources:z.array(source).default([]),
+ citationGroups:z.array(citationGroupDefinition).optional(),
  citationStyle:z.enum(citationProfiles).optional(),citationNamespace:citationId.optional(),citationBibliography:z.boolean().optional(),notes:z.array(note).optional(),
  judgment:judgment.optional(),
  news:news.optional(),

@@ -31,3 +31,17 @@
  .rr-citation-article .rr-citation-group a,.rr-citation-article .rr-citation-note a,.rr-citation-article .rr-note-marker a{outline:none!important}
  .rr-citation-article .rr-citation-sources,.rr-citation-article .rr-note-body{padding-left:1.7em!important}
 }
+
+/* RRR-CIT-002: compact legal-reference paragraphs, scoped to consolidated groups. */
+.rr-reference-alias{display:block;scroll-margin-top:3rem}
+.rr-consolidated .rr-group-content{min-width:0;overflow-wrap:anywhere}
+.rr-consolidated .rr-citation-source{font:inherit;line-height:1.55;margin:0 0 .5em}
+.rr-consolidated .rr-citation-source .pinpoint{display:inline;font:inherit;color:inherit;margin:0}
+.rr-consolidated .rr-citation-source .source-kind{font-size:.78em;white-space:normal}
+.rr-consolidated .rr-group-qualifier{margin:.3em 0 .5em;font-size:.9em;line-height:1.5}
+@media print{
+ .rr-reference-alias{display:none}
+ .rr-consolidated .rr-group-content{break-inside:avoid-page}
+ .rr-consolidated .rr-group-qualifier{break-inside:avoid-page}
+ .rr-consolidated .rr-citation-source{line-height:1.4}
+}
