@@ -1,8 +1,9 @@
 // Public policy configuration only. Never store private credential evidence or secrets here.
 export const publisher=Object.freeze({name:'Rule & Ratio',operator:'Abhijeet Kumar',role:'Founder and Editor-in-Chief',location:'Patna, Bihar, India',email:'ruleandratio@gmail.com',fundingDisclosure:'The publication is personally funded and currently receives no sponsorship.',profileVerified:false});
 export const policy=Object.freeze({publicMembershipsEnabled:false,paidSubscriptionsEnabled:false,grievanceTargetDays:30,correspondenceMonths:12,minimumReviewScore:90,contactFormEnabled:false});
-// Individual revision records allow targeted policy changes; dates remain unset until adoption.
-export const revisions=Object.freeze(Object.fromEntries(['editorial','privacy','disclaimer'].map(key=>[key,Object.freeze({version:'1.0',effectiveDate:null})])));
+// Policy effective date selected under the 30 December 2026 owner-authorized candidate preparation.
+// This is a policy date, not a publication/deployment date; reconfirm at release.
+export const revisions=Object.freeze(Object.fromEntries(['editorial','privacy','disclaimer'].map(key=>[key,Object.freeze({version:'1.0',effectiveDate:'2026-12-30'})])));
 export function membershipDisclosure(settings=policy){
  return [settings.publicMembershipsEnabled?'Public memberships are offered.':'Public memberships are not offered.',settings.paidSubscriptionsEnabled?'Paid subscriptions are offered.':'Paid subscriptions are not offered.'].join(' ');
 }

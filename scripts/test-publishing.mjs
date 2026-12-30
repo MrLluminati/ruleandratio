@@ -16,7 +16,7 @@ assert.equal(policy.paidSubscriptionsEnabled,false);
 assert.equal(membershipDisclosure(),'Public memberships are not offered. Paid subscriptions are not offered.');
 assert.equal(membershipDisclosure({publicMembershipsEnabled:true,paidSubscriptionsEnabled:false}),'Public memberships are offered. Paid subscriptions are not offered.');
 assert.deepEqual(Object.keys(revisions).sort(),['disclaimer','editorial','privacy']);
-for(const record of Object.values(revisions))assert.equal(record.effectiveDate,null,'Do not invent a release date');
+for(const record of Object.values(revisions))assert.equal(record.effectiveDate,'2026-12-30','Owner-authorized policy date; not a deployment timestamp');
 assert.throws(()=>activeServiceDisclosures([{id:'missing',name:'Missing',status:'active'}]),/requires approved disclosure/);
 assert.throws(()=>activeServiceDisclosures([{id:'http',name:'HTTP',status:'active',disclosure:'Test',url:'http://example.invalid'}]),/requires approved disclosure/);
 assert.throws(()=>activeServiceDisclosures([{id:'bad',name:'Bad',status:'unknown'}]),/Invalid service registry/);
@@ -163,7 +163,20 @@ function assertNavigation(launch,accountLinks,pages){
  assert.ok($privacy('main').text().includes(membershipDisclosure()));
  assert.ok($privacy('main').text().includes(policy.grievanceTargetDays+' days'));
  assert.ok(load(html('about'))('main').text().includes(publisher.fundingDisclosure));
- for(const slug of ['editorial-policy','privacy','disclaimer'])assert.equal(load(html(slug))('main .notice').first().text().trim(),'Policy version 1.0');
+ for(const [slug,key] of [['editorial-policy','editorial'],['privacy','privacy'],['disclaimer','disclaimer']]){
+  const $revision=load(html(slug));
+  const record=revisions[key];
+  const notice=$revision('main .notice').first();
+  assert.equal(notice.text().trim(),`Policy version ${record.version} · Effective ${record.effectiveDate}`);
+  assert.equal(notice.find('time').length,1);
+  assert.equal(notice.find('time').attr('datetime'),record.effectiveDate);
+ }
+ assert.ok($privacy('main').text().includes('Privacy Grievance Officer is '+publisher.operator));
+ assert.ok($privacy('main').text().includes('one calendar month'));
+ assert.ok($privacy('main').text().includes('Rule 5(9)'));
+ assert.ok($privacy('main').text().includes('or any shorter applicable legal period'));
+ assert.ok(load(html('contact'))('main').text().includes('Privacy Grievance Officer'));
+ assert.equal($privacy('main a[href="mailto:'+publisher.email+'"]').length,1);
  assert.ok($privacy('main').text().includes('Cloudflare Web Analytics'));
  for(const name of ['Google Analytics','Google Tag Manager','Google AdSense'])assert.ok(!$privacy('main').text().includes(name),'Planned service disclosed as active: '+name);
  assert.equal(load(html('editorial-policy'))('#corrections').length,1);
