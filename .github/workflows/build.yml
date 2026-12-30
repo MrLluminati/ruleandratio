@@ -38,6 +38,18 @@ jobs:
           RR_TEST_BROWSER: '1'
           RR_TEST_BUNDLED: '1'
 
+      - name: B01.02 disposable exact rendered-page validation
+        run: node scripts/test-b0102-disposable.mjs
+      - name: Retain disposable validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b0102-rendered-validation
+          path: .rr-editorial/b0102-evidence/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: warn
+
   windows-security:
     runs-on: windows-latest
     steps:
