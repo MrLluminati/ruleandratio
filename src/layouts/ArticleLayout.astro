@@ -2,6 +2,7 @@
 import BaseLayout from './BaseLayout.astro';
 import {renderCitations} from '../lib/citation-render.mjs';
 import '../styles/citations.css';
+import '../styles/article-typography.css';
 import {disclaimers,routes} from '../lib/trust-policy.mjs';
 import {articleMetadataDate} from '../lib/article-seo.mjs';
 import {resolveDigest} from '../lib/digests.mjs';
@@ -49,7 +50,7 @@ const cited=d.citationStyle&&d.citationStyle!=='legacy'?renderCitations(d,entry.
     {d.type==='judgment' && d.judgment && <JudgmentDetails judgment={d.judgment}/>}
     {d.news&&!digest&&<section class="article-sources" aria-label="Development details"><p class="kicker">{newsKinds[d.news.kind]}</p><dl class="rr-tool-breakdown"><dt>Event date</dt><dd><time datetime={isoDate(d.news.eventDate)}>{formatDate(d.news.eventDate)}</time></dd><dt>Authority</dt><dd>{d.news.authority}</dd><dt>Document or case reference</dt><dd>{d.news.identifier}</dd></dl><p><a href={d.news.primaryUrl}>Read primary document</a></p></section>}
     {digest&&<section class="article-sources" aria-label="Digest coverage"><p class="kicker">{digest.frequency==='daily'?'Daily legal digest':'Weekly legal digest'}</p><p>Coverage: <time datetime={isoDate(digest.start)}>{formatDate(digest.start)}</time> — <time datetime={isoDate(digest.end)}>{formatDate(digest.end)}</time></p><p class="notice">Selected reviewed developments, not an exhaustive record of legal news.</p></section>}
-    <div class="prose article-body">{cited?<Fragment set:html={cited.body}/>:inlineBody===null?<slot/>:<Fragment set:html={inlineBody}/>}</div>
+    <div class="prose article-body rr-article-prose">{cited?<Fragment set:html={cited.body}/>:inlineBody===null?<slot/>:<Fragment set:html={inlineBody}/>}</div>
     {digest&&<section class="article-sources"><h2>Developments in this edition</h2>{digestReports.map(r=><article class="publication-card"><p class="kicker">{newsKinds[r.data.news!.kind]} · {formatDate(r.data.news!.eventDate)}</p><h3><a href={articlePath(r)}>{r.data.title}</a></h3><p>{r.data.description}</p><p>{r.data.news!.authority} · {r.data.news!.identifier}</p><p><a href={r.data.news!.primaryUrl}>Primary document</a></p></article>)}</section>}
     {d.news&&d.news.corrections.length>0&&<section class="article-sources"><h2>Corrections and updates</h2><ul>{d.news.corrections.map(c=><li><time datetime={isoDate(c.date)}>{formatDate(c.date)}</time> — {c.summary}</li>)}</ul></section>}
     {d.type==='judgment'&&d.judgment&&<JudgmentRelationships entry={entry} relationships={relationships}/>}

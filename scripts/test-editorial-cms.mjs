@@ -14,7 +14,8 @@ test('loopback CMS security, draft edits, review, bulk and publication preparati
  try{
   const html=await (await fetch(origin)).text(),token=html.match(/name="rr-session" content="([a-f0-9]+)"/)[1];
   assert.equal((await fetch(origin+'/cms.js')).status,200);
-  assert.equal((await fetch(origin+'/cms.css')).status,200);
+  const cssResponse=await fetch(origin+'/cms.css');assert.equal(cssResponse.status,200);
+  assert.ok((await cssResponse.text()).includes(readFileSync(new URL('../src/styles/article-typography.css',import.meta.url),'utf8')),'Shared paragraph typography must be served verbatim to the local CMS');
   const request=async(action,fields={},headers={})=>{const r=await fetch(origin+'/api',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-RR-Session':token,...headers},body:JSON.stringify({action,...fields})});return {status:r.status,data:await r.json()}};
   assert.equal((await request('queue',{}, {'X-RR-Session':'bad'})).status,403);
   assert.equal((await request('queue',{}, {Origin:'https://attacker.invalid'})).status,403);

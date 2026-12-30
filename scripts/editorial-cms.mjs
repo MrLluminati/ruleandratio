@@ -170,7 +170,7 @@ export function createCMS(root=process.cwd(),port=4317){
    if(req.headers.host!==host||req.headers.origin&&req.headers.origin!==origin||req.headers['sec-fetch-site']==='cross-site')error('Local origin required',403);
    const u=new URL(req.url,origin);
    if(req.method==='GET'&&u.pathname==='/')return send(200,readFileSync(join(assets,'editorial-cms.html'),'utf8').replace('__SESSION_TOKEN__',token),'text/html; charset=utf-8');
-   if(req.method==='GET'&&['/cms.js','/cms.css'].includes(u.pathname))return send(200,readFileSync(join(assets,'editorial-cms'+u.pathname.slice(4)),'utf8')+(u.pathname==='/cms.css'?'\n'+readFileSync(join(assets,'../src/styles/citations.css'),'utf8'):''),u.pathname.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8');
+   if(req.method==='GET'&&['/cms.js','/cms.css'].includes(u.pathname))return send(200,readFileSync(join(assets,'editorial-cms'+u.pathname.slice(4)),'utf8')+(u.pathname==='/cms.css'?'\n'+readFileSync(join(assets,'../src/styles/citations.css'),'utf8')+'\n'+readFileSync(join(assets,'../src/styles/article-typography.css'),'utf8'):''),u.pathname.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8');
    if(req.method!=='POST'||u.pathname!=='/api')error('Not found',404);
    if(req.headers['x-rr-session']!==token||req.headers.origin!==origin)error('Session or origin rejected',403);
    const b=await readBody(req);if(!b||typeof b!=='object'||Array.isArray(b))error('Invalid request');

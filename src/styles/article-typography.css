@@ -1,0 +1,10 @@
+/* RRR-FMT-001 — shared article paragraph typography.
+ * Deliberately target direct prose paragraphs, not the whole article:
+ * headings, lists, blockquotes, tables, captions and references retain
+ * their own alignment. Owner requires justification at all screen
+ * widths, including mobile, and in print.
+ */
+.rr-article-prose > p {
+  text-align: justify;
+  text-align-last: left;
+}
