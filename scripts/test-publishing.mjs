@@ -28,7 +28,7 @@ assert.equal(articleMetadataDate(new Date('2020-01-02')),'2020-01-02');
 assert.equal(articleMetadataDate(new Date('2020-01-02T13:15:00+05:30')),'2020-01-02T07:45:00.000Z');
 import {spawnSync} from 'node:child_process';
 import sharp from 'sharp';
-import {stringify} from 'yaml';
+import {parse,stringify} from 'yaml';
 import {createDerivatives,digest} from './media-derivatives.mjs';
 import {inspectImage} from '../studio/media-workspace.mjs';
 
@@ -125,6 +125,42 @@ const sectionSlugs=['news','judgments','bare-acts','procedures','areas-of-law','
 function htmlRoutes(dir='dist',prefix='/'){return readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?htmlRoutes(join(dir,e.name),prefix+e.name+'/'):e.name.endsWith('.html')?[prefix+(e.name==='index.html'?'':e.name)]:[]).sort()}
 const routeMarkup=route=>html(route.replace(/^\/|\/$/g,''));
 const indexable=route=>!load(routeMarkup(route))('meta[name="robots"]').attr('content').includes('noindex');
+// Real reviewed publication, not a synthetic article. Read approved metadata from source
+// so publication-date changes do not require changing test expectations.
+const section16Source=readFileSync(join(root,'msmed','msmed-act-section-16.md'),'utf8');
+const section16Front=section16Source.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+assert.ok(section16Front,'Section 16 front matter missing');
+const section16=parse(section16Front[1]);
+assert.equal(section16.draft,false);
+const section16Route='/education/'+section16.slug+'/';
+const section16Links=['/education/msmed-act-section-15/','/education/msme-delayed-payments-remedies/','/tools/msme-interest-calculator/'];
+function assertSection16(launch){
+ const $=load(routeMarkup(section16Route)),canonical='https://example.invalid'+section16Route;
+ assert.equal($('.article-header h1').text(),section16.title);
+ assert.equal($('.article-header .byline').text().includes(section16.reviewer),true);
+ assert.equal($('.publication-meta time').first().attr('datetime'),String(section16.publishedAt));
+ assert.equal($('#sources ol li').length,section16.sources.length);
+ assert.ok($('.article-body').text().includes('₹2,096.74'));
+ assert.ok($('.article-body').text().includes('₹1,02,096.74'));
+ assert.equal($('.article-featured-image img').attr('src'),section16.featuredImage.featured.src);
+ assert.equal($('.article-featured-image img').attr('alt'),section16.featuredImage.alt);
+ assert.ok($('.article-featured-image .publication-image-credit').text().includes(section16.featuredImage.credit));
+ for(const href of section16Links){
+  assert.ok($('.article-body a[href="'+href+'"]').length>0,'Section 16 internal link missing: '+href);
+  assert.ok(existsSync(join('dist',href.slice(1),'index.html')),'Section 16 internal link target missing: '+href);
+ }
+ assert.equal(indexable(section16Route),launch);
+ if(launch){
+  assert.equal($('link[rel="canonical"]').attr('href'),canonical);
+  assert.equal($('meta[property="og:image"]').attr('content'),'https://example.invalid'+section16.featuredImage.featured.src);
+  assert.ok(readFileSync('dist/sitemap.xml','utf8').includes('<loc>'+canonical+'</loc>'));
+  assert.ok(readFileSync('dist/rss.xml','utf8').includes('<guid isPermaLink="true">'+canonical+'</guid>'));
+  assert.ok(readFileSync('dist/llms.txt','utf8').includes(']('+canonical+')'));
+ }else{
+  for(const name of ['sitemap.xml','rss.xml','llms.txt'])assert.ok(!existsSync(join('dist',name)),'Preview exposes '+name);
+ }
+ console.log('Section 16 exact article markup and discovery checks passed: '+(launch?'production-mode':'preview'));
+}
 let baselineRoutes,baselineCoverage;
 function assertNavigation(launch,accountLinks,pages){
  const account=launch||!accountLinks?0:1;
@@ -234,7 +270,8 @@ try{
  expectBuild(true,true,true);
  baselineRoutes=htmlRoutes();
  baselineCoverage=assertNavigation(true,true,['','journal','education']);
- if(process.env.RR_TEST_BROWSER==='1')await testSearch({launch:true,navigationOnly:true,accountHref:accountFixture+'/',coverage:baselineCoverage});
+ assertSection16(true);
+ if(process.env.RR_TEST_BROWSER==='1')await testSearch({launch:true,navigationOnly:true,accountHref:accountFixture+'/',coverage:baselineCoverage,realArticle:{route:section16Route,title:section16.title,featured:section16.featuredImage.featured,thumbnail:section16.featuredImage.thumbnail,alt:section16.featuredImage.alt,links:section16Links}});
  const original=await sharp({create:{width:960,height:540,channels:3,background:'#345678'}}).png().toBuffer();
  const {outputs}=await createDerivatives(original,{id:'12345678-1234-4234-8234-123456789abc',sha256:digest(original),bytes:original.length,...inspectImage(original)});
  if(!existsSync(mediaDir))mkdirSync(mediaDir);
@@ -592,6 +629,7 @@ Invalid publication.
  rmSync('dist',{recursive:true,force:true});
  expectBuild(true);
  assertNavigation(false,false,['','journal']);
+ assertSection16(false);
  if(baselineRoutes)assert.deepEqual(htmlRoutes(),baselineRoutes,'Clean preview and production route inventories differ');
  assert.doesNotMatch(readFileSync('dist/rr-seo-catalogue.json','utf8'),/rr-test-/);
  assert.ok(!existsSync('dist/news/rr-test-news/index.html'));

@@ -22,10 +22,31 @@ test('MSME month-end clamp',()=>{const r=msmeEstimate([{...inv,acceptance:'2025-
 import {readFileSync} from 'node:fs';
 import {historicalRatePeriods} from '../src/lib/rbi-rates.mjs';
 const history=JSON.parse(readFileSync(new URL('../src/data/rbi-bank-rates.json',import.meta.url),'utf8'));
-test('RBI history is ordered, sourced and continuous',()=>{const r=historicalRatePeriods(history,history.coverageStart,history.endExclusive);assert.equal(r.length,history.changes.length);assert.equal(r[0].rate,6);assert.equal(r.at(-1).rate,5.75);assert.ok(r.every((p,i)=>i===0||p.from===r[i-1].to));assert.ok(r.every(p=>p.url.startsWith('https://')&&p.source.includes('RBI')))});
+test('RBI history is ordered, sourced and continuous',()=>{const r=historicalRatePeriods(history,history.coverageStart,history.endExclusive);assert.equal(r.length,history.changes.length);assert.equal(r[0].rate,6);assert.equal(r.at(-1).rate,6.25);assert.ok(r.every((p,i)=>i===0||p.from===r[i-1].to));assert.ok(r.every(p=>p.url.startsWith('https://')&&p.source.includes('RBI')))});
 test('RBI 2025 rate transitions and clipping',()=>{const r=historicalRatePeriods(history,'2025-04-08','2025-06-07');assert.deepEqual(r.map(p=>[p.from,p.to,p.rate]),[['2025-04-08','2025-04-09',6.5],['2025-04-09','2025-06-06',6.25],['2025-06-06','2025-06-07',5.75]])});
-test('RBI history rejects extrapolation',()=>{assert.throws(()=>historicalRatePeriods(history,'2006-10-01','2006-10-03'),/coverage/);assert.throws(()=>historicalRatePeriods(history,'2026-11-26','2026-11-28'),/coverage/)});
+test('RBI history rejects extrapolation',()=>{assert.throws(()=>historicalRatePeriods(history,'2006-10-01','2006-10-03'),/coverage/);assert.throws(()=>historicalRatePeriods(history,history.verifiedThrough,'2026-12-31'),/coverage/)});
 test('RBI automatic rates integrate with MSME model',()=>{const r=msmeEstimate([inv],historicalRatePeriods(history,'2025-01-17','2025-01-27'),'2025-01-27');assert.ok(Math.abs(r.totals.interest-100000*.2025*10/365)<1e-8)});
+test('RBI December 2026 exact rate boundary and provenance',()=>{
+ const r=historicalRatePeriods(history,'2026-12-03','2026-12-05');
+ assert.deepEqual(r.map(p=>[p.from,p.to,p.rate]),[['2026-12-03','2026-12-04',5.75],['2026-12-04','2026-12-05',6.25]]);
+ assert.match(r[1].source,/RBI\/2026-27\/324/);
+ assert.equal(r[1].url,'https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13777&Mode=0');
+});
+test('RBI November cutoff extension and new inclusive boundary',()=>{
+ assert.deepEqual(historicalRatePeriods(history,'2026-11-26','2026-11-28').map(p=>p.rate),[5.75]);
+ assert.equal(history.verifiedThrough,'2026-12-29');
+ assert.equal(history.endExclusive,'2026-12-30');
+ assert.deepEqual(historicalRatePeriods(history,'2026-12-29','2026-12-30').map(p=>p.rate),[6.25]);
+ assert.throws(()=>historicalRatePeriods(history,'2026-12-29','2026-12-31'),/coverage/);
+});
+test('Section 16 worked example across December rate change and monthly rest',()=>{
+ const rates=historicalRatePeriods(history,'2026-11-17','2026-12-29');
+ const row=msmeEstimate([{id:'RR-SECTION16-EXAMPLE',amount:100000,acceptance:'2026-11-01',terms:null}],rates,'2026-12-29').rows[0];
+ const a=100000*0.1725*17/365,b=100000*0.1875*13/365,c=(100000+a+b)*0.1875*12/365;
+ assert.equal(row.due,'2026-11-16');assert.equal(row.defaultDate,'2026-11-17');
+ assert.deepEqual(row.ledger.map(p=>[p.days,p.bankRate,p.rest]),[[17,5.75,false],[13,6.25,true],[12,6.25,false]]);
+ assert.ok(Math.abs(row.interest-a-b-c)<1e-8);assert.equal(row.interest.toFixed(2),'2096.74');assert.equal(row.total.toFixed(2),'102096.74');
+});
 
 import {msmeCsv,csvCell} from '../src/lib/msme-export.mjs';
 test('principal-only payment splits accrual at payment date',()=>{const r=msmeEstimate([{...inv,payments:[{date:'2025-01-22',amount:30000,mode:'principal-only'}]}],[bank],'2025-01-27').rows[0];assert.equal(r.principal,70000);assert.equal(r.principalPaid,30000);assert.ok(Math.abs(r.interest-170000*.18*5/365)<1e-8)});
