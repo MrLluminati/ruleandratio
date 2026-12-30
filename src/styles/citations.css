@@ -23,9 +23,11 @@
  .rr-citation-article .article-sources{font-size:10pt;line-height:1.4}
  .rr-citation-article .rr-note-return{display:none}
  .rr-citation-article .rr-print-url{display:block;font-size:9pt;overflow-wrap:anywhere}
- .rr-citation-article .rr-citation-label{break-after:avoid}
- .rr-citation-article .rr-citation-source,.rr-citation-article .rr-authority-access li{break-inside:avoid}
- .rr-citation-article .rr-citation-group,.rr-citation-article .rr-citation-note{display:block}
- .rr-citation-article .rr-citation-label{display:inline-block;margin-bottom:.3em}
+ /* Keep the reference label with its group where it fits a page; Chromium may split oversized groups. */
+ .rr-citation-article :is(h1,h2,h3,h4,h5,h6){break-after:avoid-page}
+ .rr-citation-article .rr-citation-label{display:block;break-after:avoid-page;margin-bottom:.3em}
+ .rr-citation-article .rr-citation-source,.rr-citation-article .rr-authority-access li,.rr-citation-article .rr-note-use{break-inside:avoid-page}
+ .rr-citation-article .rr-citation-group,.rr-citation-article .rr-citation-note{display:block;break-inside:avoid-page}
+ .rr-citation-article .rr-citation-group a,.rr-citation-article .rr-citation-note a,.rr-citation-article .rr-note-marker a{outline:none!important}
  .rr-citation-article .rr-citation-sources,.rr-citation-article .rr-note-body{padding-left:1.7em!important}
 }

@@ -83,7 +83,10 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
     assert.ok(await page.locator('#sources .rr-citation-group').evaluateAll(els=>els.every(e=>e.getBoundingClientRect().right<=innerWidth+1)));
     const shot=await page.locator('#citation-6').screenshot();assert.ok(shot.length>100);
    }
-   await page.emulateMedia({media:'print'});assert.ok((await page.pdf({format:'A4'})).subarray(0,4).equals(Buffer.from('%PDF')));await page.emulateMedia({media:'screen'});
+   await page.emulateMedia({media:'print'});
+   assert.ok(await page.locator('#sources .rr-citation-group').evaluateAll(els=>els.every(e=>['avoid','avoid-page'].includes(getComputedStyle(e).breakInside))));
+   assert.ok(await page.locator('#sources .rr-citation-label').evaluateAll(els=>els.every(e=>getComputedStyle(e).display==='block'&&['avoid','avoid-page'].includes(getComputedStyle(e).breakAfter))));
+   assert.ok((await page.pdf({format:'A4'})).subarray(0,4).equals(Buffer.from('%PDF')));await page.emulateMedia({media:'screen'});
    for(const slug of ['msme-delayed-payments-remedies','msmed-act-section-15','msmed-act-section-16']){
     await page.goto(host+'/education/'+slug+'/');assert.notEqual(await page.locator('#sources > ol > li').first().evaluate(e=>getComputedStyle(e).listStyleType),'none');
    }
