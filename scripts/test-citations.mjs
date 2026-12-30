@@ -11,13 +11,15 @@ import {citationPreview} from './editorial-cms.mjs';
 import {makeItem,createReview,reviewState} from './editorial.mjs';
 const parser=new MarkdownIt({html:false});
 const path='src/content/articles/msmed/msme-delayed-payment-eligibility.md';
-const raw=readFileSync(path,'utf8'),m=raw.match(/^---\r?\n([\s\S]*?)\r?\n---([\s\S]*)$/),data=parse(m[1]),body=m[2];
+const raw=readFileSync(path,'utf8').replace(/\r\n/g,'\n'),m=raw.match(/^---\r?\n([\s\S]*?)\r?\n---([\s\S]*)$/),data=parse(m[1]),body=m[2];
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const syntheticSource={title:'Synthetic statute',url:'https://example.invalid/act',kind:'primary',pinpoint:'Sections 1–2',authorityId:'act',authorityType:'legislation',citationData:{year:2020,jurisdiction:'India',actNumber:'1 of 2020'}};
 const caseSource={title:'Synthetic case v. Test',url:'https://example.invalid/case',kind:'secondary',pinpoint:'Para 3',authorityId:'case',authorityType:'judgment',citationData:{citation:'TEST 2020 1',shortTitle:'Synthetic case'}};
 const use=(authorityId,value,type='section')=>({authorityId,locator:{type,value}});
 export const syntheticCitation={citationStyle:'scholarly-v1',slug:'rr-test-noindex',citationBibliography:true,sources:[syntheticSource,caseSource],notes:[{id:'again',uses:[use('case','5','paragraph')]},{id:'first',uses:[use('act','1'),use('case','3','paragraph')]}]};
 export const syntheticBody='First proposition. [^first]\n\nLater proposition. [^again]\n\nLegal report year [2025] 1 SCR 610; code \x60[^literal]\x60.';
+// Git checkout may use CRLF on Windows; normalize only this repository fixture.
+// The production review hash still uses exact raw bytes, and remote tree readback checks exact blobs.
 test('exact B01.02 migration: unchanged body and exactly reversible metadata',()=>{
  assert.equal(sha(body),'4191255db5f6e63452f4426026ae2511044332df2edde5c27a3165a94adc1556');
  const reconstructed=raw.replace(/^citationStyle: grouped\n/m,'').replace(/^- title: (.+)\n  citationGroup: (\d+)$/gm,(_,title,n)=>'- title: '+n+'. '+title);
