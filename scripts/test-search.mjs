@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {createReadStream,statSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
+import {publisher,trustLinks} from '../src/lib/trust-policy.mjs';
 const contentTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json','.wasm':'application/wasm','.webp':'image/webp'};
 export async function testSearch({launch=false,navigationOnly=false,accountHref,coverage,realArticle}={}){
  const root=resolve('dist');
@@ -193,6 +194,34 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
   assert.equal(await page.locator('h1').innerText(),'Journal');
   assert.equal(await page.locator('meta[name="robots"]').getAttribute('content'),'noindex, follow');
   console.log('Responsive navigation policy passed: '+(launch?'indexing-enabled':'preview')+'; desktop More, mobile drawer, account visibility, footer, homepage and direct journal route.');
+  // Exercise all static trust routes on actual rendered pages; isolate any unexpected network request.
+  const policyRoutes=[...new Set(trustLinks.map(link=>link.href.split('#')[0]))];
+  const policyExternal=[];
+  const guard=async route=>{if(new URL(route.request().url()).origin!==host){policyExternal.push(route.request().url());await route.abort();}else await route.continue();};
+  const errors=[];const onError=error=>errors.push(error.message);
+  page.on('pageerror',onError);await page.route('**/*',guard);
+  try{
+   for(const width of [390,768,1024,1366]){
+    await page.setViewportSize({width,height:844});
+    for(const route of policyRoutes){
+     assert.equal((await page.goto(host+route)).status(),200,'Policy route '+route);
+     assert.equal(await page.locator('main h1').count(),1);
+     assert.ok(await page.locator('main h1').isVisible());
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Policy overflow '+route+' at '+width);
+     assert.equal(await page.locator('meta[name="robots"]').getAttribute('content'),launch?'index, follow, max-image-preview:large':'noindex, follow');
+     assert.equal(await page.locator('main form').count(),0,'D2 disabled');
+     for(const link of trustLinks){const item=page.locator('.site-footer a[href="'+link.href+'"]');assert.equal(await item.count(),1);assert.ok(await item.isVisible());}
+    }
+   }
+   await page.goto(host+'/contact/');
+   assert.ok(await page.locator('main a[href="mailto:'+publisher.email+'"]').isVisible());
+   await page.locator('.site-footer a[href="/editorial-policy/#corrections"]').click();
+   await page.waitForURL('**/editorial-policy/#corrections');
+   assert.ok(await page.locator('#corrections').isVisible());
+   assert.deepEqual(policyExternal,[],'Unexpected external request on built trust routes');
+   assert.deepEqual(errors,[],'Trust-page browser errors');
+  }finally{await page.unroute('**/*',guard);page.off('pageerror',onError);}
+  console.log('Trust policy browser checks passed: '+policyRoutes.length+' routes at 390/768/1024/1366px; footer links, correction anchor, mailto, robots, no forms or external requests in local build.');
   if(navigationOnly)return;
   await page.goto(host+'/bare-acts/acts/rr-test-act/');
   await page.locator('[data-provision-search]').waitFor({state:'visible'});

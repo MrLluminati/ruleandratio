@@ -1,0 +1,13 @@
+---
+import PolicyLayout from '../components/PolicyLayout.astro';
+import {disclaimers,routes} from '../lib/trust-policy.mjs';
+---
+<PolicyLayout title="Legal disclaimer" description="Scope and limitations of Rule & Ratio legal information." revision="disclaimer">
+<p>{disclaimers.article}</p>
+<h2>Scope of information</h2>
+<p>Legal information, case summaries, reference resources and calculators are provided for education and research. Law may change, and outcomes depend on jurisdiction, facts and procedure. Verify relevant legislation, judgments, dates and amendments independently. Calculation results are indicative and depend on the accuracy of inputs and applicable rules.</p>
+<h2>No professional engagement</h2>
+<p>The publication is not a channel for soliciting legal work. Reading material or communicating with the editorial mailbox does not establish an advocate-client relationship or an obligation to represent you. Obtain independent advice appropriate to your circumstances where necessary.</p>
+<h2>Accuracy and links</h2>
+<p>We aim to publish reviewed, accurate material but cannot guarantee that information is complete, current or free of error. External resources are independently operated. Report material errors through our <a href={routes.corrections}>corrections procedure</a>. Nothing in this disclaimer excludes rights or responsibilities that cannot lawfully be excluded.</p>
+</PolicyLayout>

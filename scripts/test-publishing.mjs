@@ -3,6 +3,26 @@ import {load} from './html-dom.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {testSearch} from './test-search.mjs';
+import {publisher,policy,services,activeServiceDisclosures,trustLinks,revisions,membershipDisclosure} from '../src/lib/trust-policy.mjs';
+assert.equal(policy.contactFormEnabled,false);
+assert.equal(publisher.profileVerified,false);
+assert.equal(policy.minimumReviewScore,90);
+assert.equal(policy.correspondenceMonths,12);
+assert.deepEqual(activeServiceDisclosures().map(s=>s.id),['cloudflare-hosting','cloudflare-analytics','gmail']);
+for(const id of ['google-analytics','google-tag-manager','google-adsense'])assert.equal(services.find(s=>s.id===id)?.status,'planned');
+assert.equal(policy.grievanceTargetDays,30);
+assert.equal(policy.publicMembershipsEnabled,false);
+assert.equal(policy.paidSubscriptionsEnabled,false);
+assert.equal(membershipDisclosure(),'Public memberships are not offered. Paid subscriptions are not offered.');
+assert.equal(membershipDisclosure({publicMembershipsEnabled:true,paidSubscriptionsEnabled:false}),'Public memberships are offered. Paid subscriptions are not offered.');
+assert.deepEqual(Object.keys(revisions).sort(),['disclaimer','editorial','privacy']);
+for(const record of Object.values(revisions))assert.equal(record.effectiveDate,'2026-12-30','Owner-authorized policy date; not a deployment timestamp');
+assert.throws(()=>activeServiceDisclosures([{id:'missing',name:'Missing',status:'active'}]),/requires approved disclosure/);
+assert.throws(()=>activeServiceDisclosures([{id:'http',name:'HTTP',status:'active',disclosure:'Test',url:'http://example.invalid'}]),/requires approved disclosure/);
+assert.throws(()=>activeServiceDisclosures([{id:'bad',name:'Bad',status:'unknown'}]),/Invalid service registry/);
+assert.throws(()=>activeServiceDisclosures([services[0],services[0]]),/Invalid service registry/);
+assert.deepEqual(activeServiceDisclosures([{id:'future',name:'Future',status:'planned'}]),[]);
+assert.equal(activeServiceDisclosures([{id:'new',name:'New service',status:'active',disclosure:'Example disclosure',url:'https://example.invalid/privacy'}]).length,1);
 import {articleMetadataDate} from '../src/lib/article-seo.mjs';
 assert.equal(articleMetadataDate(new Date('2020-01-02')),'2020-01-02');
 assert.equal(articleMetadataDate(new Date('2020-01-02T13:15:00+05:30')),'2020-01-02T07:45:00.000Z');
@@ -162,10 +182,40 @@ function assertNavigation(launch,accountLinks,pages){
    for(const slug of deferred)assert.equal(nav.find('a[href="/'+slug+'/"]').length,0,'Promoted empty section: '+slug+' '+path);
    assert.equal(nav.find('a[href="/areas-of-law/#planned-coverage"]').length,launch?1:0);
   }
-  for(const route of ['/about/','/editorial-policy/','/search/'])assert.equal(footer.find('a[href="'+route+'"]').length,1);
+  for(const route of [...trustLinks.map(link=>link.href),'/search/'])assert.equal(footer.find('a[href="'+route+'"]').length,1);
   assert.equal(footer.find('a[href="/rss.xml"]').length,launch?1:0);
   if(path===''){assert.equal($('.journal-feature').length,launch?0:1);assert.equal($('a[href="/journal/"]').length,launch?0:4);}
  }
+ for(const slug of ['about','editorial-policy','contact','privacy','disclaimer']){
+  const $policy=load(html(slug));
+  assert.equal($policy('main h1').length,1);
+  assert.equal(indexable('/'+slug+'/'),launch);
+  assert.equal($policy('main form').length,0,'D2 must not be enabled');
+  assert.equal($policy('main [data-pagefind-body]').length,0);
+  assert.equal($policy('main a[href*="/authors/"]').length,0,'Unverified professional profile');
+ }
+ const $privacy=load(html('privacy'));
+ assert.ok($privacy('main').text().includes(policy.correspondenceMonths+' months'));
+ assert.ok($privacy('main').text().includes(membershipDisclosure()));
+ assert.ok($privacy('main').text().includes(policy.grievanceTargetDays+' days'));
+ assert.ok(load(html('about'))('main').text().includes(publisher.fundingDisclosure));
+ for(const [slug,key] of [['editorial-policy','editorial'],['privacy','privacy'],['disclaimer','disclaimer']]){
+  const $revision=load(html(slug));
+  const record=revisions[key];
+  const notice=$revision('main .notice').first();
+  assert.equal(notice.text().trim(),`Policy version ${record.version} · Effective ${record.effectiveDate}`);
+  assert.equal(notice.find('time').length,1);
+  assert.equal(notice.find('time').attr('datetime'),record.effectiveDate);
+ }
+ assert.ok($privacy('main').text().includes('Privacy Grievance Officer is '+publisher.operator));
+ assert.ok($privacy('main').text().includes('one calendar month'));
+ assert.ok($privacy('main').text().includes('Rule 5(9)'));
+ assert.ok($privacy('main').text().includes('or any shorter applicable legal period'));
+ assert.ok(load(html('contact'))('main').text().includes('Privacy Grievance Officer'));
+ assert.equal($privacy('main a[href="mailto:'+publisher.email+'"]').length,1);
+ assert.ok($privacy('main').text().includes('Cloudflare Web Analytics'));
+ for(const name of ['Google Analytics','Google Tag Manager','Google AdSense'])assert.ok(!$privacy('main').text().includes(name),'Planned service disclosed as active: '+name);
+ assert.equal(load(html('editorial-policy'))('#corrections').length,1);
  const journal=load(html('journal'));
  assert.equal(journal('h1').text(),'Journal');assert.equal(journal('meta[name="robots"]').attr('content'),'noindex, follow');
  if(launch){
