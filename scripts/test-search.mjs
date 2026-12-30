@@ -5,8 +5,45 @@ import {createReadStream,statSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
 import {publisher,trustLinks} from '../src/lib/trust-policy.mjs';
 const contentTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json','.wasm':'application/wasm','.webp':'image/webp'};
-export async function testSearch({launch=false,navigationOnly=false,accountHref,coverage,realArticle}={}){
- const root=resolve('dist');
+async function checkMsmeEstimator(page,host){
+  await page.goto(host+'/tools/msme-interest-calculator/');
+  await page.locator('#msme-form').waitFor({state:'visible'});
+  await page.locator('[name="asOf"]').fill('2025-01-27');
+  await page.locator('#invoice-list [data-field="amount"]').fill('100000');
+  await page.locator('#invoice-list [data-field="acceptance"]').fill('2025-01-01');
+  await page.locator('#msme-form input[type="checkbox"]').check();
+  await page.locator('#msme-form button[type="submit"]').click();
+  assert.equal(await page.locator('#msme-interest').innerText(),'₹554.79');
+  await page.locator('#rate-mode').selectOption('manual');
+  await page.locator('#rate-list [data-field="from"]').fill('2025-01-01');
+  await page.locator('#rate-list [data-field="to"]').fill('2026-01-01');
+  await page.locator('#rate-list [data-field="rate"]').fill('6');
+  await page.locator('#rate-list [data-field="source"]').fill('Synthetic test rate only');
+  await page.locator('#msme-form input[type="checkbox"]').check();
+  await page.locator('#msme-form button[type="submit"]').click();
+  assert.equal(await page.locator('#msme-interest').innerText(),'₹493.15');
+  assert.equal(await page.locator('#msme-rows tr').count(),1);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'MSME calculator overflow');
+  await page.locator('#rate-list [data-field="from"]').fill('2025-01-20');
+  await page.locator('#msme-form button[type="submit"]').click();
+  assert.match(await page.locator('#msme-status').innerText(),/Missing bank-rate coverage/);
+  assert.ok(!(await page.locator('#msme-result').isVisible()));
+  await page.locator('#rate-list [data-field="from"]').fill('2025-01-01');
+  await page.locator('#invoice-list [data-add-payment]').click();
+  await page.locator('[data-payment="date"]').fill('2025-01-22');
+  await page.locator('[data-payment="amount"]').fill('30000');
+  await page.locator('[data-payment="mode"]').selectOption('principal-only');
+  await page.locator('#msme-form button[type="submit"]').click();
+  assert.equal(await page.locator('#msme-principal').innerText(),'₹70,000.00');
+  assert.equal(await page.locator('#msme-interest').innerText(),'₹419.18');
+  assert.equal(await page.locator('#msme-payments-result tr').count(),1);
+  const [csv]=await Promise.all([page.waitForEvent('download'),page.locator('#msme-csv').click()]);
+  assert.equal(csv.suggestedFilename(),'rule-and-ratio-msme-estimate.csv');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Payment calculator overflow');
+  console.log('MSME estimator browser checks passed.');
+}
+export async function testSearch({launch=false,navigationOnly=false,accountHref,coverage,realArticle,distDir='dist',msmeFixtureOnly=false}={}){
+ const root=resolve(distDir);
  const server=createServer((req,res)=>{
   try{
    const path=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
@@ -24,6 +61,7 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
   browser=await chromium.launch({headless:true});
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const host='http://127.0.0.1:'+server.address().port;
+  if(msmeFixtureOnly){await checkMsmeEstimator(page,host);return;}
   if(launch){
    assert.ok(coverage,'Production coverage fixture required');
    await page.goto(host+'/search/');
@@ -222,6 +260,24 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
    assert.deepEqual(errors,[],'Trust-page browser errors');
   }finally{await page.unroute('**/*',guard);page.off('pageerror',onError);}
   console.log('Trust policy browser checks passed: '+policyRoutes.length+' routes at 390/768/1024/1366px; footer links, correction anchor, mailto, robots, no forms or external requests in local build.');
+  for(const width of [390,768,1024,1366]){
+   await page.setViewportSize({width,height:844});
+   assert.equal((await page.goto(host+'/tools/msme-interest-calculator/')).status(),200);
+   assert.ok(await page.locator('[data-msme-locked]').isVisible());
+   assert.match(await page.locator('[data-msme-locked]').innerText(),/currently unavailable/);
+   assert.equal(await page.locator('main form, #msme-form, #msme-result, #msme-csv, #invoice-template').count(),0);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Locked MSME page overflow');
+  }
+  await page.goto(host+'/tools/');
+  assert.match(await page.locator('main a[href="/tools/msme-interest-calculator/"]').innerText(),/Premium.*coming soon/i);
+  await page.goto(host+'/tools/rbi-bank-rates/');
+  assert.match(await page.locator('main a[href="/tools/msme-interest-calculator/"]').innerText(),/premium coming soon/i);
+  await page.goto(host+'/search/');
+  const lockedHits=await page.evaluate(async()=>{const pf=await import('/pagefind/pagefind.js');const result=await pf.search(null);const data=await Promise.all(result.results.map(hit=>hit.data()));return data.filter(x=>new URL(x.url,location.origin).pathname.replace(/index\.html$/,'')==='/tools/msme-interest-calculator/').map(x=>[x.meta?.title,x.content,x.excerpt].join(' '));});
+  assert.equal(lockedHits.length,1,'Locked page should retain one discoverable Pagefind record');
+  assert.match(lockedHits[0],/premium coming soon/i);
+  assert.doesNotMatch(lockedHits[0],/Enter calculation details|Download calculation CSV/);
+  console.log('MSME locked-route browser and Pagefind checks passed (390/768/1024/1366px).');
   if(navigationOnly)return;
   await page.goto(host+'/bare-acts/acts/rr-test-act/');
   await page.locator('[data-provision-search]').waitFor({state:'visible'});
@@ -272,41 +328,6 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
   assert.match(await page.locator('#interest-status').innerText(),/must not precede/);
   assert.ok(!(await page.locator('#interest-result').isVisible()));
   console.log('Interest calculator browser checks passed.');
-  await page.goto(host+'/tools/msme-interest-calculator/');
-  await page.locator('#msme-form').waitFor({state:'visible'});
-  await page.locator('[name="asOf"]').fill('2025-01-27');
-  await page.locator('#invoice-list [data-field="amount"]').fill('100000');
-  await page.locator('#invoice-list [data-field="acceptance"]').fill('2025-01-01');
-  await page.locator('#msme-form input[type="checkbox"]').check();
-  await page.locator('#msme-form button[type="submit"]').click();
-  assert.equal(await page.locator('#msme-interest').innerText(),'₹554.79');
-  await page.locator('#rate-mode').selectOption('manual');
-  await page.locator('#rate-list [data-field="from"]').fill('2025-01-01');
-  await page.locator('#rate-list [data-field="to"]').fill('2026-01-01');
-  await page.locator('#rate-list [data-field="rate"]').fill('6');
-  await page.locator('#rate-list [data-field="source"]').fill('Synthetic test rate only');
-  await page.locator('#msme-form input[type="checkbox"]').check();
-  await page.locator('#msme-form button[type="submit"]').click();
-  assert.equal(await page.locator('#msme-interest').innerText(),'₹493.15');
-  assert.equal(await page.locator('#msme-rows tr').count(),1);
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'MSME calculator overflow');
-  await page.locator('#rate-list [data-field="from"]').fill('2025-01-20');
-  await page.locator('#msme-form button[type="submit"]').click();
-  assert.match(await page.locator('#msme-status').innerText(),/Missing bank-rate coverage/);
-  assert.ok(!(await page.locator('#msme-result').isVisible()));
-  await page.locator('#rate-list [data-field="from"]').fill('2025-01-01');
-  await page.locator('#invoice-list [data-add-payment]').click();
-  await page.locator('[data-payment="date"]').fill('2025-01-22');
-  await page.locator('[data-payment="amount"]').fill('30000');
-  await page.locator('[data-payment="mode"]').selectOption('principal-only');
-  await page.locator('#msme-form button[type="submit"]').click();
-  assert.equal(await page.locator('#msme-principal').innerText(),'₹70,000.00');
-  assert.equal(await page.locator('#msme-interest').innerText(),'₹419.18');
-  assert.equal(await page.locator('#msme-payments-result tr').count(),1);
-  const [csv]=await Promise.all([page.waitForEvent('download'),page.locator('#msme-csv').click()]);
-  assert.equal(csv.suggestedFilename(),'rule-and-ratio-msme-estimate.csv');
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Payment calculator overflow');
-  console.log('MSME estimator browser checks passed.');
   await page.goto(host+'/tools/');
   await page.locator('a[href="/tools/date-calculator/"]').click();
   await page.locator('#date-tool-form').waitFor({state:'visible'});

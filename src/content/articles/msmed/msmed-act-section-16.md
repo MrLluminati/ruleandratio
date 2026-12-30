@@ -183,7 +183,7 @@ Section 17 links the unpaid consideration to the interest payable under Section 
 
 For each invoice, preserve the supply or performance evidence, acceptance date, written terms, objections and resolution dates, historical supplier registration and classification, original eligible consideration, dated payments and adjustments, each RBI rate period, the monthly rest ledger, and the calculation cutoff. Keep the source documents and assumptions with the calculation so that the buyer, reviewer or adjudicator can reproduce it.
 
-The [MSME interest calculator (beta)](/tools/msme-interest-calculator/) can help organise invoice-wise estimates. Verify its displayed automatic rate coverage before using it; enter independently verified manual rate periods where the automatic data does not cover the entire interval. The tool does not determine entitlement, limitation, payment allocation or enforceability. For the broader recovery framework, see [Delayed Payments to MSMEs: Remedies under the MSMED Act](/education/msme-delayed-payments-remedies/).
+The [MSME interest calculator (premium — coming soon)](/tools/msme-interest-calculator/) is currently unavailable. If it becomes available, verify its displayed automatic rate coverage before using it; enter independently verified manual rate periods where the automatic data does not cover the entire interval. The tool does not determine entitlement, limitation, payment allocation or enforceability. For the broader recovery framework, see [Delayed Payments to MSMEs: Remedies under the MSMED Act](/education/msme-delayed-payments-remedies/).
 
 ## Frequently asked questions
 
