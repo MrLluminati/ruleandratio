@@ -32,7 +32,7 @@ const checkMarkup=$=>{
  assert.deepEqual($('#sources ol li a').toArray().map(a=>$(a).attr('href')),d.sources.map(s=>s.url));
  const bodyUrls=$('.article-body a[href^="https://"]').toArray().map(e=>$(e).attr('href'));
  assert.deepEqual(new Set(bodyUrls),new Set(d.sources.map(s=>s.url)));
- assert.equal($('.article-body ol').last().children('li').length,16);
+ assert.equal($('.article-body ol').eq(-1).children('li').length,16);
  for(const [i,s] of d.sources.entries()){
   const li=$('#sources ol li').eq(i);
   assert.equal(li.find('.source-kind').text(),s.kind==='primary'?'Primary source':'Secondary source');
