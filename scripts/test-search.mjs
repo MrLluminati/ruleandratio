@@ -73,6 +73,24 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
    console.log('Production Pagefind membership passed: '+indexedPaths.size+' indexed routes; empty hubs and sections excluded, useful tools retained.');
   }
   if(realArticle){
+   const citationRoute='/education/msme-delayed-payment-eligibility/';
+   for(const width of [390,768,1024,1366]){
+    await page.setViewportSize({width,height:844});await page.goto(host+citationRoute);
+    assert.equal(await page.locator('#sources .rr-citation-label').count(),16);
+    assert.equal(await page.locator('#sources .rr-citation-source').count(),26);
+    assert.ok(await page.locator('#sources .rr-citation-group, #sources .rr-citation-source').evaluateAll(els=>els.every(e=>getComputedStyle(e).listStyleType==='none')));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    assert.ok(await page.locator('#sources .rr-citation-group').evaluateAll(els=>els.every(e=>e.getBoundingClientRect().right<=innerWidth+1)));
+    const shot=await page.locator('#citation-6').screenshot();assert.ok(shot.length>100);
+   }
+   await page.emulateMedia({media:'print'});
+   assert.ok(await page.locator('#sources .rr-citation-group').evaluateAll(els=>els.every(e=>['avoid','avoid-page'].includes(getComputedStyle(e).breakInside))));
+   assert.ok(await page.locator('#sources .rr-citation-label').evaluateAll(els=>els.every(e=>getComputedStyle(e).display==='block'&&['avoid','avoid-page'].includes(getComputedStyle(e).breakAfter))));
+   assert.ok((await page.pdf({format:'A4'})).subarray(0,4).equals(Buffer.from('%PDF')));await page.emulateMedia({media:'screen'});
+   for(const slug of ['msme-delayed-payments-remedies','msmed-act-section-15','msmed-act-section-16']){
+    await page.goto(host+'/education/'+slug+'/');assert.notEqual(await page.locator('#sources > ol > li').first().evaluate(e=>getComputedStyle(e).listStyleType),'none');
+   }
+   console.log('RR-CITE grouped responsive marker and print smoke checks passed.');
    const {route,title,featured,thumbnail,alt,links}=realArticle;
    const errors=[];const onError=err=>errors.push(err.message);
    page.on('pageerror',onError);
@@ -108,6 +126,11 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
   const activeRoutes=launch?coverage.active.map(s=>'/'+s+'/'):['/news/','/judgments/','/bare-acts/','/procedures/','/areas-of-law/','/research/','/education/','/institutions/','/tools/'];
   const clickRoute=launch?'/tools/':'/judgments/';
   if(!navigationOnly){
+  await page.goto(host+'/research/rr-test-noindex/');
+  assert.equal(await page.locator('.rr-note-marker a').count(),2);
+  await page.locator('.rr-note-marker a').first().click();assert.match(new URL(page.url()).hash,/rr-note-rr-test-noindex-first/);
+  await page.locator('#rr-note-rr-test-noindex-first .rr-note-return').click();assert.match(new URL(page.url()).hash,/rr-ref-rr-test-noindex-first/);
+  await page.emulateMedia({media:'print'});assert.equal(await page.locator('.rr-note-return').first().isVisible(),false);assert.ok((await page.pdf({format:'A4'})).length>100);await page.emulateMedia({media:'screen'});
   await page.goto(host+'/search/?q='+encodeURIComponent('RR TEST REVISED TEXT')+'&type=Provision&subject='+encodeURIComponent('MSME law'));
   await page.locator('#search-results a[href="/bare-acts/acts/rr-test-act/provisions/section-1/"]').waitFor({timeout:30000});
   assert.equal(await page.locator('#search-results a').count(),1);

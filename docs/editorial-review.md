@@ -27,3 +27,7 @@ npm run test:editorial checks missing/changed review records, explicit approval,
 
 ## Visual editorial CMS
 See [editorial-cms.md](editorial-cms.md) for the local browser-based editor and interactive review workflow. The static dashboard remains available.
+
+## Citation profiles
+
+See [RR-CITE v1.0](rr-cite-v1.md). The local proof uses the same grouped and scholarly citation renderer as the public article. Check note order, all source manifestations, pinpoints and qualifications. The hash-bound review remains tied to the exact raw file. A citation metadata migration requires a separate documented exact-diff acceptance, not an automatic transfer of historical approval.

@@ -3,6 +3,8 @@ import {join,resolve,relative,dirname} from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {parseDocument,stringify} from 'yaml';
+import {reviewSourceTitle} from '../src/lib/citation-core.mjs';
+import {citationModel} from '../src/lib/citation-render.mjs';
 
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const nonempty=v=>typeof v==='string'&&Boolean(v.trim());
@@ -40,7 +42,7 @@ function sourcesFor(d,type){
  const seen=new Set();
  return entries.map(s=>{
   if(!s||!nonempty(s.title)||!safeURL(s.url)||!['primary','secondary'].includes(s.kind))fail('Invalid source metadata');
-  const r={title:s.title,url:s.url,kind:s.kind,pinpoint:s.pinpoint??''};
+  const r={title:type==='statute'?s.title:reviewSourceTitle(d,s),url:s.url,kind:s.kind,pinpoint:s.pinpoint??''};
   return {...r,key:hash(JSON.stringify(r)).slice(0,24)};
  }).filter(s=>!seen.has(s.key)&&seen.add(s.key));
 }
@@ -78,6 +80,7 @@ export function reviewState(item,record){
   if(s.kind==='primary'&&!nonempty(s.pinpoint))missing.push('Primary source pinpoint: '+s.title);
  }
  if(item.kind==='article'){
+  try{citationModel(item.data,item.body)}catch(e){missing.push(e.message)}
   if(!nonempty(item.data.author)||!nonempty(item.data.description)||!item.areas.length||!nonempty(item.data.jurisdiction))missing.push('Required article metadata');
   if(/(?:^|\n)##\s+(?:Verification pending|Editorial verification pending|Verification before publication|Editorial checks(?: before publication)?|Before publication|Editorial caution|Editorial review points|Editorial checks before publication)\s*(?:\r?\n|$)/i.test(item.body))missing.push('Resolve/remove internal editorial verification sections before final review');
  }else{

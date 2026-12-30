@@ -1,0 +1,33 @@
+/* RR-CITE profiles only; legacy lists and general article lists unchanged. */
+.rr-citation-groups,.rr-citation-sources,.rr-citation-notes,.rr-authority-access,.rr-bibliography ul{list-style:none!important;margin:0;padding:0!important}
+.rr-citation-group,.rr-citation-note{display:grid;grid-template-columns:2.8em minmax(0,1fr);gap:.6em;margin:0 0 1em;list-style:none!important}
+.rr-citation-label{font-weight:600;font-variant-numeric:tabular-nums;align-self:start;white-space:nowrap}
+.rr-citation-source,.rr-authority-access li,.rr-bibliography li{list-style:none!important;overflow-wrap:anywhere;margin:0 0 .5em}
+.rr-note-body{min-width:0;overflow-wrap:anywhere}
+.rr-note-use{margin-bottom:.65em}
+.rr-authority-access{font-size:.84em;margin:.3em 0 .8em;padding-left:.5em!important}
+.rr-note-marker{font-size:.75em;line-height:0;vertical-align:super}
+.rr-note-marker a,.rr-note-return{text-decoration:underline;text-underline-offset:3px}
+.rr-note-marker a:focus-visible,.rr-note-return:focus-visible,.rr-citation-group a:focus-visible,.rr-citation-note a:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.rr-citation-group,.rr-citation-note{scroll-margin-top:1rem}
+.rr-note-return{font-size:.82em}
+.rr-print-url{display:none}
+@media print{
+ @page rr-cite{size:A4;margin:18mm}
+ .rr-citation-article{page:rr-cite}
+ body:has(.rr-citation-article) .site-footer,body:has(.rr-citation-article) .skip,body:has(.rr-citation-article) > header,body:has(.rr-citation-article) > nav,body:has(.rr-citation-article) .breadcrumbs,body:has(.rr-citation-article) .article-toc,body:has(.rr-citation-article) .home-section{display:none!important}
+ body:has(.rr-citation-article) .article-columns{display:block!important}
+ body:has(.rr-citation-article) .wrap{max-width:none!important;width:auto!important;padding:0!important}
+ .rr-citation-article,.rr-citation-article *{color:#000!important;background:transparent!important;box-shadow:none!important}
+ .rr-citation-article .article-body{font-size:11pt;line-height:1.45}
+ .rr-citation-article .article-sources{font-size:10pt;line-height:1.4}
+ .rr-citation-article .rr-note-return{display:none}
+ .rr-citation-article .rr-print-url{display:block;font-size:9pt;overflow-wrap:anywhere}
+ /* Keep the reference label with its group where it fits a page; Chromium may split oversized groups. */
+ .rr-citation-article :is(h1,h2,h3,h4,h5,h6){break-after:avoid-page}
+ .rr-citation-article .rr-citation-label{display:block;break-after:avoid-page;margin-bottom:.3em}
+ .rr-citation-article .rr-citation-source,.rr-citation-article .rr-authority-access li,.rr-citation-article .rr-note-use{break-inside:avoid-page}
+ .rr-citation-article .rr-citation-group,.rr-citation-article .rr-citation-note{display:block;break-inside:avoid-page}
+ .rr-citation-article .rr-citation-group a,.rr-citation-article .rr-citation-note a,.rr-citation-article .rr-note-marker a{outline:none!important}
+ .rr-citation-article .rr-citation-sources,.rr-citation-article .rr-note-body{padding-left:1.7em!important}
+}

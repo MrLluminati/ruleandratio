@@ -36,3 +36,7 @@ Use the local inventory, source checklist and hash-bound review workflow in [edi
 ## Direct publishing pilot receipt (21 December 2026)
 
 The owner-approved Section 15 pilot was published via PR #89 and verified on production at https://ruleandratio.in/education/msmed-act-section-15/. PR #90 corrected title and masthead alt findings; exact candidate and main CI succeeded and live Bing inspection reports no SEO/GEO issues. Google and Bing indexing requests were separately approved and accepted; actual indexation pending (both discovered). Google sitemap processed 13 URLs successfully. See [Issue #88](https://github.com/MrLluminati/ruleandratio/issues/88#issuecomment-7915964856) for release and indexing receipts. Use this as the first direct-publication pilot, retaining the review and approval workflow above; no automatic IndexNow or new indexing submissions without authorization.
+
+## RR-CITE v1.0
+
+For citation profiles, scholarly note metadata, grouped compatibility and print boundaries, see [RR-CITE authoring and acceptance](rr-cite-v1.md). Existing references and historical reviews must not be silently migrated. Run citation regression tests as part of the existing publishing and editorial suite.

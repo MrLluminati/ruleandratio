@@ -1,5 +1,7 @@
 ---
 import BaseLayout from './BaseLayout.astro';
+import {renderCitations} from '../lib/citation-render.mjs';
+import '../styles/citations.css';
 import {disclaimers,routes} from '../lib/trust-policy.mjs';
 import {articleMetadataDate} from '../lib/article-seo.mjs';
 import {resolveDigest} from '../lib/digests.mjs';
@@ -27,10 +29,11 @@ const digest=d.news?.digest;
 const digestReports=digest?resolveDigest(entry,await publishedArticles()):[];
 const toc=headings.filter(h=>h.depth===2||h.depth===3);
 const inlineBody=d.inlineImages?renderPublicInline(d,await Astro.slots.render('default')):null;
+const cited=d.citationStyle&&d.citationStyle!=='legacy'?renderCitations(d,entry.body,inlineBody??await Astro.slots.render('default')):null;
 ---
 <BaseLayout title={d.title} description={d.description} seo={d.seo} featuredImage={d.featuredImage} eligible={true} searchType={info.label} searchSubjects={d.areas.map(areaTitle)} breadcrumbs={crumbs} article={{type:d.type==='news'?'NewsArticle':'Article',author:d.author,authorType:d.authorType,published:articleMetadataDate(d.publishedAt!),modified:d.modifiedAt?articleMetadataDate(d.modifiedAt):undefined,feed:true}}>
  <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href={`/${info.section}/`}>{section?.title}</a><span aria-hidden="true">/</span><span aria-current="page">{d.title}</span></nav>
- <article class="article-shell">
+ <article class:list={["article-shell",cited&&"rr-citation-article"]}>
   <header class="article-header">
    <p class="kicker">{info.label} · {d.jurisdiction}</p>
    <h1 data-pagefind-meta="title">{d.title}</h1>
@@ -46,18 +49,18 @@ const inlineBody=d.inlineImages?renderPublicInline(d,await Astro.slots.render('d
     {d.type==='judgment' && d.judgment && <JudgmentDetails judgment={d.judgment}/>}
     {d.news&&!digest&&<section class="article-sources" aria-label="Development details"><p class="kicker">{newsKinds[d.news.kind]}</p><dl class="rr-tool-breakdown"><dt>Event date</dt><dd><time datetime={isoDate(d.news.eventDate)}>{formatDate(d.news.eventDate)}</time></dd><dt>Authority</dt><dd>{d.news.authority}</dd><dt>Document or case reference</dt><dd>{d.news.identifier}</dd></dl><p><a href={d.news.primaryUrl}>Read primary document</a></p></section>}
     {digest&&<section class="article-sources" aria-label="Digest coverage"><p class="kicker">{digest.frequency==='daily'?'Daily legal digest':'Weekly legal digest'}</p><p>Coverage: <time datetime={isoDate(digest.start)}>{formatDate(digest.start)}</time> — <time datetime={isoDate(digest.end)}>{formatDate(digest.end)}</time></p><p class="notice">Selected reviewed developments, not an exhaustive record of legal news.</p></section>}
-    <div class="prose article-body">{inlineBody===null?<slot/>:<Fragment set:html={inlineBody}/>}</div>
+    <div class="prose article-body">{cited?<Fragment set:html={cited.body}/>:inlineBody===null?<slot/>:<Fragment set:html={inlineBody}/>}</div>
     {digest&&<section class="article-sources"><h2>Developments in this edition</h2>{digestReports.map(r=><article class="publication-card"><p class="kicker">{newsKinds[r.data.news!.kind]} · {formatDate(r.data.news!.eventDate)}</p><h3><a href={articlePath(r)}>{r.data.title}</a></h3><p>{r.data.description}</p><p>{r.data.news!.authority} · {r.data.news!.identifier}</p><p><a href={r.data.news!.primaryUrl}>Primary document</a></p></article>)}</section>}
     {d.news&&d.news.corrections.length>0&&<section class="article-sources"><h2>Corrections and updates</h2><ul>{d.news.corrections.map(c=><li><time datetime={isoDate(c.date)}>{formatDate(c.date)}</time> — {c.summary}</li>)}</ul></section>}
     {d.type==='judgment'&&d.judgment&&<JudgmentRelationships entry={entry} relationships={relationships}/>}
     {statuteLinks.length>0&&<section class="article-sources"><h2>Statutory references</h2><ul class="reference-list">{statuteLinks.map(ref=><li><a href={ref.href}>{ref.label}</a></li>)}</ul></section>}
     <section class="article-sources" id="sources" aria-labelledby="source-title">
-     <h2 id="source-title">Sources and references</h2>
-     <ol>{d.sources.map(source=><li><a href={source.url}>{source.title}</a> <span class="source-kind">{source.kind==='primary'?'Primary source':'Secondary source'}</span>{source.pinpoint && <span class="pinpoint">{source.pinpoint}</span>}</li>)}</ol>
+     <h2 id="source-title">{cited?.profile==="scholarly-v1"?"Notes":"Sources and references"}</h2>
+     {cited?<Fragment set:html={cited.references}/>:<ol>{d.sources.map(source=><li><a href={source.url}>{source.title}</a> <span class="source-kind">{source.kind==='primary'?'Primary source':'Secondary source'}</span>{source.pinpoint && <span class="pinpoint">{source.pinpoint}</span>}</li>)}</ol>}
     </section>
     <p class="notice article-disclaimer">{disclaimers.article} <a href={routes.disclaimer}>Legal disclaimer</a>.</p>
    </div>
-   {toc.length>0 && <aside class="article-toc"><nav aria-label="Article contents"><h2>In this article</h2><ol>{toc.map(h=><li class:list={[h.depth===3&&'toc-sub']}><a href={'#'+h.slug}>{h.text}</a></li>)}<li><a href="#sources">Sources and references</a></li></ol></nav></aside>}
+   {toc.length>0 && <aside class="article-toc"><nav aria-label="Article contents"><h2>In this article</h2><ol>{toc.map(h=><li class:list={[h.depth===3&&'toc-sub']}><a href={'#'+h.slug}>{h.text}</a></li>)}<li><a href="#sources">{cited?.profile==="scholarly-v1"?"Notes":"Sources and references"}</a></li></ol></nav></aside>}
   </div>
  </article>
  {related.length>0 && <section class="home-section" aria-labelledby="related-title"><h2 id="related-title">Related reading</h2><ArticleList entries={related}/></section>}

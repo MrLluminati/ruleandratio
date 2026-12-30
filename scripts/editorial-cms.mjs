@@ -5,6 +5,7 @@ import {join,resolve,relative,dirname,isAbsolute,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {stringify} from 'yaml';
 import MarkdownIt from 'markdown-it';
+import {renderCitations} from '../src/lib/citation-render.mjs';
 import {inventory,buildReport,makeItem,createReview,reviewState,prepare,parseArticle} from './editorial.mjs';
 import {importStatute} from './import-statute.mjs';
 
@@ -43,11 +44,16 @@ function mutable(root,id,hash){
  if(i.sha256!==hash)error('Draft changed. Reload before continuing.',409);
  return i;
 }
+export function citationPreview(data,body){
+ const html=md.render(body);
+ try{return renderCitations(data,body,html)}catch(e){return {body:html,references:null,error:e.message}}
+}
 const toRaw=(data,body)=>'---\n'+stringify(data,{lineWidth:0})+'---\n'+body;
 function detail(root,i){
  const raw=readFileSync(confined(root,i.path),'utf8'),r=record(root,i.id);
  if(sha(raw)!==i.sha256)error('Document changed. Reload.',409);
- return {item:{...i,body:undefined,data:undefined},raw,metadata:i.data,record:r,state:reviewState(i,r),preview:i.kind==='article'?md.render(i.body):null};
+ const preview=i.kind==='article'?citationPreview(i.data,i.body):null;
+ return {item:{...i,body:undefined,data:undefined},raw,metadata:i.data,record:r,state:reviewState(i,r),preview:preview?.body??null,citationReferences:preview?.references??null,citationError:preview?.error??null};
 }
 function saveDraft(root,i,raw){
  if(typeof raw!=='string'||Buffer.byteLength(raw)>2_000_000)error('Draft text must be at most 2 MB');
@@ -164,7 +170,7 @@ export function createCMS(root=process.cwd(),port=4317){
    if(req.headers.host!==host||req.headers.origin&&req.headers.origin!==origin||req.headers['sec-fetch-site']==='cross-site')error('Local origin required',403);
    const u=new URL(req.url,origin);
    if(req.method==='GET'&&u.pathname==='/')return send(200,readFileSync(join(assets,'editorial-cms.html'),'utf8').replace('__SESSION_TOKEN__',token),'text/html; charset=utf-8');
-   if(req.method==='GET'&&['/cms.js','/cms.css'].includes(u.pathname))return send(200,readFileSync(join(assets,'editorial-cms'+u.pathname.slice(4)),'utf8'),u.pathname.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8');
+   if(req.method==='GET'&&['/cms.js','/cms.css'].includes(u.pathname))return send(200,readFileSync(join(assets,'editorial-cms'+u.pathname.slice(4)),'utf8')+(u.pathname==='/cms.css'?'\n'+readFileSync(join(assets,'../src/styles/citations.css'),'utf8'):''),u.pathname.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8');
    if(req.method!=='POST'||u.pathname!=='/api')error('Not found',404);
    if(req.headers['x-rr-session']!==token||req.headers.origin!==origin)error('Session or origin rejected',403);
    const b=await readBody(req);if(!b||typeof b!=='object'||Array.isArray(b))error('Invalid request');
@@ -173,7 +179,7 @@ export function createCMS(root=process.cwd(),port=4317){
     return send(200,{...report,manifests:manifests(root),targets:{statutes:items.filter(i=>i.kind==='statute'&&!i.draft).map(i=>({slug:i.slug,title:i.title,provisions:i.data.provisions?.map(p=>({slug:p.slug,heading:p.heading}))??[]})),judgments:items.filter(i=>i.type==='judgment'&&!i.draft).map(i=>({slug:i.slug,title:i.title}))}});
    }
    if(b.action==='detail')return send(200,reviewHash(detail(root,itemFor(root,b.id))));
-   if(b.action==='preview')return send(200,{html:md.render(parseArticle(b.raw).body)});
+   if(b.action==='preview'){const {data,body}=parseArticle(b.raw),p=citationPreview(data,body);if(p.error)error(p.error,422);return send(200,{html:p.body+(p.references??'')});}
    if(b.action==='import')return send(200,importLocal(root,b.path));
    if(b.action==='bulk'){
     if(!Array.isArray(b.ids)||b.ids.length>500||b.ids.some(x=>!idOK(x)))error('Invalid selection');
