@@ -53,7 +53,7 @@ function detail(root,i){
  const raw=readFileSync(confined(root,i.path),'utf8'),r=record(root,i.id);
  if(sha(raw)!==i.sha256)error('Document changed. Reload.',409);
  const preview=i.kind==='article'?citationPreview(i.data,i.body):null;
- return {item:{...i,body:undefined,data:undefined},raw,metadata:i.data,record:r,state:reviewState(i,r),preview:preview?.body??null,citationReferences:preview?.references??null,citationError:preview?.error??null};
+ return {item:{...i,body:undefined,data:undefined},raw,metadata:i.data,record:r,state:reviewState(i,r),preview:preview?.body??null,citationReferences:preview?.references??null,citationHeading:preview?.heading??null,citationError:preview?.error??null};
 }
 function saveDraft(root,i,raw){
  if(typeof raw!=='string'||Buffer.byteLength(raw)>2_000_000)error('Draft text must be at most 2 MB');
@@ -179,7 +179,7 @@ export function createCMS(root=process.cwd(),port=4317){
     return send(200,{...report,manifests:manifests(root),targets:{statutes:items.filter(i=>i.kind==='statute'&&!i.draft).map(i=>({slug:i.slug,title:i.title,provisions:i.data.provisions?.map(p=>({slug:p.slug,heading:p.heading}))??[]})),judgments:items.filter(i=>i.type==='judgment'&&!i.draft).map(i=>({slug:i.slug,title:i.title}))}});
    }
    if(b.action==='detail')return send(200,reviewHash(detail(root,itemFor(root,b.id))));
-   if(b.action==='preview'){const {data,body}=parseArticle(b.raw),p=citationPreview(data,body);if(p.error)error(p.error,422);return send(200,{html:p.body+(p.references??'')});}
+   if(b.action==='preview'){const {data,body}=parseArticle(b.raw),p=citationPreview(data,body);if(p.error)error(p.error,422);return send(200,{html:p.body+(p.references?'<h2>'+p.heading+'</h2>'+p.references:'')});}
    if(b.action==='import')return send(200,importLocal(root,b.path));
    if(b.action==='bulk'){
     if(!Array.isArray(b.ids)||b.ids.length>500||b.ids.some(x=>!idOK(x)))error('Invalid selection');

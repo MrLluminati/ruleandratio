@@ -12,6 +12,7 @@ const urlOK=v=>{try{const u=new URL(v);return ['http:','https:'].includes(u.prot
 const dateOK=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v&&v<=new Date().toISOString().slice(0,10);
 const dateLabel=v=>v?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(v)):'';
 export const citationProfile=d=>d.citationStyle??'legacy';
+export const citationHeading=d=>citationProfile(d)==='scholarly-v1'?'Notes':d.citationGroups!==undefined?'Notes and References':'Sources and references';
 export const reviewSourceTitle=(d,s)=>citationProfile(d)==='grouped'?s.citationGroup+'. '+s.title:s.title;
 export function groupSources(sources){
  const groups=[];
@@ -25,6 +26,31 @@ export function groupSources(sources){
   else {need(s.citationGroup===groups.length+1,'Groups must be ordered and contiguous');groups.push({number:s.citationGroup,sources:[s]})}
  }
  return groups;
+}
+// A grouped source ID identifies an access manifestation, not a new authority or a note occurrence.
+function consolidatedGroups(data,groups){
+ const definitions=data.citationGroups;
+ need(Array.isArray(definitions)&&definitions.length===groups.length,'Complete consolidated group definitions required');
+ const used=new Set();
+ for(const s of data.sources){
+  need(idOK(s.sourceId)&&!used.has(s.sourceId),'Missing or duplicate source ID');
+  used.add(s.sourceId);
+  if(s.citationDetails!==undefined){
+   const d=s.citationDetails;
+   need(d&&typeof d==='object'&&!Array.isArray(d)&&Object.keys(d).every(k=>['caseName','caseLabel','reportedCitations','decisionDate'].includes(k)),'Invalid grouped citation details');
+   need((d.caseName===undefined)===(d.caseLabel===undefined),'Case name and source label must be paired');
+   if(d.caseName!==undefined)need(nonempty(d.caseName)&&nonempty(d.caseLabel)&&(s.title===d.caseLabel||s.title.startsWith(d.caseLabel+',')||s.title.startsWith(d.caseLabel+' —')),'Case label must match the source title');
+   if(d.reportedCitations!==undefined)need(Array.isArray(d.reportedCitations)&&d.reportedCitations.length>0&&d.reportedCitations.every(nonempty)&&new Set(d.reportedCitations).size===d.reportedCitations.length,'Invalid or duplicate reported citations');
+   if(d.decisionDate!==undefined)need(dateOK(d.decisionDate),'Invalid or future decision date');
+  }
+ }
+ return groups.map((group,i)=>{
+  const def=definitions[i];
+  need(def&&typeof def==='object'&&!Array.isArray(def)&&Object.keys(def).every(k=>['number','sourceIds','qualifier'].includes(k)),'Invalid group definition');
+  need(def.number===group.number&&Array.isArray(def.sourceIds)&&def.sourceIds.length===group.sources.length&&def.sourceIds.every((id,j)=>id===group.sources[j].sourceId),'Group source IDs must match every source in order');
+  need(def.qualifier===undefined||nonempty(def.qualifier),'Invalid group qualification');
+  return {...group,qualifier:def.qualifier};
+ });
 }
 const required=(d,keys)=>{for(const key of keys)need(d[key]!==undefined&&d[key]!=='','Missing authority metadata: '+key)};
 function checkAuthority(s){
@@ -58,11 +84,16 @@ export function validateCitationMetadata(d){
  need(citationProfiles.includes(profile),'Unknown citation profile');
  need(Array.isArray(sources),'Sources must be an array');
  const scholarlyKeys=['authorityId','authorityType','citationData','furtherReading'];
+ const consolidated=d.citationGroups!==undefined;
+ const hasConsolidatedSources=sources.some(s=>present(s,'sourceId')||present(s,'citationDetails'));
+ need(profile==='grouped'||(!consolidated&&!hasConsolidatedSources),'Consolidated metadata requires grouped profile');
+ need(consolidated||!hasConsolidatedSources,'Consolidated source details require group definitions');
  if(profile!=='scholarly-v1'){
   need(d.notes===undefined&&d.citationNamespace===undefined&&d.citationBibliography===undefined,'Scholarly fields require scholarly-v1');
   need(sources.every(s=>scholarlyKeys.every(k=>!present(s,k))),'Scholarly source metadata requires scholarly-v1');
   if(profile==='legacy'){need(sources.every(s=>!present(s,'citationGroup')),'Group metadata requires grouped profile');return {profile}}
-  return {profile,groups:groupSources(sources)};
+  const groups=groupSources(sources);
+  return {profile,consolidated,groups:consolidated?consolidatedGroups(d,groups):groups};
  }
  need(sources.length>0&&sources.every(s=>!present(s,'citationGroup')),'Mixed citation profiles');
  const namespace=d.citationNamespace??d.slug;

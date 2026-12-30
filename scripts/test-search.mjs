@@ -74,8 +74,13 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
   }
   if(realArticle){
    const citationRoute='/education/msme-delayed-payment-eligibility/';
-   for(const width of [390,768,1024,1366]){
+   // 683 CSS px also exercises the reflow width corresponding to 200% of 1366 px; actual browser zoom proof is separate.
+   for(const width of [390,683,768,1024,1366]){
     await page.setViewportSize({width,height:844});await page.goto(host+citationRoute);
+    assert.equal(await page.locator('#source-title').textContent(),'Notes and References');
+    assert.equal(await page.locator('#sources-and-authorities').count(),1);
+    assert.equal(await page.locator('.article-toc a[href="#sources"]').count(),1);
+    assert.equal(await page.locator('.article-toc a[href="#sources-and-authorities"]').count(),0);
     assert.equal(await page.locator('#sources .rr-citation-label').count(),16);
     assert.equal(await page.locator('#sources .rr-citation-source').count(),26);
     assert.ok(await page.locator('#sources .rr-citation-group, #sources .rr-citation-source').evaluateAll(els=>els.every(e=>getComputedStyle(e).listStyleType==='none')));
@@ -83,6 +88,8 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
     assert.ok(await page.locator('#sources .rr-citation-group').evaluateAll(els=>els.every(e=>e.getBoundingClientRect().right<=innerWidth+1)));
     const shot=await page.locator('#citation-6').screenshot();assert.ok(shot.length>100);
    }
+   await page.goto(host+citationRoute+'#sources-and-authorities');assert.equal(new URL(page.url()).hash,'#sources-and-authorities');
+   const refLink=page.locator('#citation-6 a').first();await refLink.focus();assert.ok(await refLink.evaluate(e=>document.activeElement===e));
    await page.emulateMedia({media:'print'});
    assert.ok(await page.locator('#sources .rr-citation-group').evaluateAll(els=>els.every(e=>['avoid','avoid-page'].includes(getComputedStyle(e).breakInside))));
    assert.ok(await page.locator('#sources .rr-citation-label').evaluateAll(els=>els.every(e=>getComputedStyle(e).display==='block'&&['avoid','avoid-page'].includes(getComputedStyle(e).breakAfter))));

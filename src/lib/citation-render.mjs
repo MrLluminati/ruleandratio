@@ -1,7 +1,7 @@
 // Shared server-side renderer for Astro and the local editorial preview.
 import MarkdownIt from 'markdown-it';
 import {JSDOM} from 'jsdom';
-import {validateCitationMetadata,resolveNotes,expandGroups,authorityParts,locatorText} from './citation-core.mjs';
+import {validateCitationMetadata,resolveNotes,expandGroups,authorityParts,locatorText,citationHeading} from './citation-core.mjs';
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const need=(ok,msg)=>{if(!ok)throw Error('RR-CITE: '+msg)};
 const parser=new MarkdownIt({html:false,linkify:false,typographer:false});
@@ -21,6 +21,16 @@ export function citationModel(data,body){
  const model=validateCitationMetadata(data);
  if(model.profile==='legacy')return model;
  const tokens=tokensFor(body);
+ // Reserve explicit reference headings in canonical profiles; never strip substantive prose.
+ if(model.consolidated||model.profile==='scholarly-v1'){
+  for(let i=0;i<tokens.length;i++){
+   const t=tokens[i];if(t.type!=='inline'||tokens[i-1]?.type!=='heading_open')continue;
+   const title=t.content.trim();
+   const manual=/^(?:sources\s+(?:and|&)\s+(?:authorities|references)|notes\s+(?:and|&)\s+references|references|bibliography|table of cases|table of authorities|table of legislation(?: and instruments)?)$/i.test(title);
+   const numberedNotes=/^notes$/i.test(title)&&tokens[i+2]?.type==='ordered_list_open';
+   need(!manual&&!numberedNotes,'Manual reference section duplicates canonical citation metadata: '+title);
+  }
+ }
  if(model.profile==='grouped'){
   const seen=new Set();let bibliography=false;
   for(let i=0;i<tokens.length;i++){
@@ -62,7 +72,17 @@ const partsHtml=parts=>parts.map(p=>p.italic?'<i>'+esc(p.text)+'</i>':esc(p.text
 const kind=s=>'<span class="source-kind">'+(s.kind==='primary'?'Primary source':'Secondary source')+'</span>';
 const pinpoint=s=>s.pinpoint?'<span class="pinpoint">'+esc(s.pinpoint)+'</span>':'';
 const sourceRow=s=>href(s.url,esc(s.title))+' '+kind(s)+pinpoint(s)+'<span class="rr-print-url">'+esc(s.url)+'</span>';
+const groupedTitle=s=>{
+ const d=s.citationDetails;
+ return d?.caseName?'<i>'+esc(d.caseName)+'</i>'+esc(s.title.slice(d.caseLabel.length)):esc(s.title);
+};
+const consolidatedRow=s=>{
+ const d=s.citationDetails;
+ const extras=[...(d?.reportedCitations??[]),...(d?.decisionDate?[new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(d.decisionDate))]:[])];
+ return href(s.url,groupedTitle(s))+(extras.length?'<span class="rr-citation-details">; '+extras.map(esc).join('; ')+'</span>':'')+(s.pinpoint?'; '+pinpoint(s):'')+' '+kind(s)+'<span class="rr-print-url">'+esc(s.url)+'</span>';
+};
 function groupMarkup(model){
+ if(model.consolidated)return '<span id="sources-and-authorities" class="rr-reference-alias" aria-hidden="true"></span><ul class="rr-citation-groups rr-consolidated" role="list">'+model.groups.map(g=>'<li class="rr-citation-group" id="citation-'+g.number+'"><span class="rr-citation-label">['+g.number+']</span><div class="rr-group-content"><ul class="rr-citation-sources" role="list">'+g.sources.map(s=>'<li class="rr-citation-source" data-source-id="'+esc(s.sourceId)+'">'+consolidatedRow(s)+'</li>').join('')+'</ul>'+(g.qualifier?'<p class="rr-group-qualifier">'+esc(g.qualifier)+'</p>':'')+'</div></li>').join('')+'</ul>';
  return '<ul class="rr-citation-groups" role="list">'+model.groups.map(g=>'<li class="rr-citation-group" id="citation-'+g.number+'"><span class="rr-citation-label">['+g.number+']</span><ul class="rr-citation-sources" role="list">'+g.sources.map(s=>'<li class="rr-citation-source">'+sourceRow(s)+'</li>').join('')+'</ul></li>').join('')+'</ul>';
 }
 function access(a,includePinpoint=true){
@@ -90,8 +110,15 @@ function noteMarkup(model,data){
 }
 export function renderCitations(data,body,html){
  const model=citationModel(data,body);
- if(model.profile==='legacy')return {profile:model.profile,body:html,references:null};
- if(model.profile==='grouped')return {profile:model.profile,body:html,references:groupMarkup(model)};
+ const heading=citationHeading(data);
+ if(model.profile==='legacy')return {profile:model.profile,heading,body:html,references:null};
+ if(model.profile==='grouped'){
+  if(model.consolidated){
+   const fragment=JSDOM.fragment(html),reserved=new Set(['sources','source-title','sources-and-authorities',...model.groups.map(g=>'citation-'+g.number)]);
+   need([...fragment.querySelectorAll('[id]')].every(e=>!reserved.has(e.id)),'Conflicting canonical reference anchor');
+  }
+  return {profile:model.profile,heading,body:html,references:groupMarkup(model)};
+ }
  // Transform only actual text nodes in the trusted rendered Markdown, and
  // require the exact AST-derived occurrence sequence before returning HTML.
  const fragment=JSDOM.fragment(html),doc=fragment.ownerDocument;
@@ -117,5 +144,5 @@ export function renderCitations(data,body,html){
  const ids=[...fragment.querySelectorAll('[id]')].map(e=>e.id);
  need(new Set(ids).size===ids.length&&model.resolved.every(n=>!ids.includes(n.anchor)),'Duplicate citation/heading anchor');
  const template=doc.createElement('template');template.content.append(fragment);
- return {profile:model.profile,body:template.innerHTML,references:noteMarkup(model,data)};
+ return {profile:model.profile,heading,body:template.innerHTML,references:noteMarkup(model,data)};
 }
