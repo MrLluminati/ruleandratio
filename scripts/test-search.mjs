@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {createReadStream,statSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
 import {publisher,trustLinks} from '../src/lib/trust-policy.mjs';
+import {checkPublicArticleTypography,checkEditorialTypography} from './test-article-typography.mjs';
 const contentTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json','.wasm':'application/wasm','.webp':'image/webp'};
 async function checkMsmeEstimator(page,host){
   await page.goto(host+'/tools/msme-interest-calculator/');
@@ -73,6 +74,8 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
    console.log('Production Pagefind membership passed: '+indexedPaths.size+' indexed routes; empty hubs and sections excluded, useful tools retained.');
   }
   if(realArticle){
+   await checkPublicArticleTypography(page,host);
+   await checkEditorialTypography(browser);
    const citationRoute='/education/msme-delayed-payment-eligibility/';
    // 683 CSS px also exercises the reflow width corresponding to 200% of 1366 px; actual browser zoom proof is separate.
    for(const width of [390,683,768,1024,1366]){
