@@ -1,4 +1,4 @@
-name: RR-LH-001 disposable synthetic proof (never merge)
+name: RR-LH-001 I11 download-only authentication (never merge)
 "on":
   pull_request:
     types: [opened]
@@ -9,41 +9,34 @@ concurrency:
   group: rr-lh-disposable-proof
   cancel-in-progress: false
 jobs:
-  proof:
+  authenticate:
     if: github.repository == 'MrLluminati/ruleandratio' && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.action == 'opened' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository && github.head_ref == 'rr-lh-001-proof-disposable' && github.base_ref == 'rr-lh-001-i06' && github.event.pull_request.base.sha == 'e44b66274f17eebfc02cd0c48cb7e567e211492e'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      RR_LH_STAGE: inventory
-      RR_LH_SCOPE: synthetic
+      RR_LH_STAGE: download-only
       RR_LH_COMMIT: ${{ github.event.pull_request.head.sha }}
-      RR_LH_CHROME: /opt/google/chrome/chrome
-      # Empty by design: independently authenticate the exact runner package
-      # before a separately authorized synthetic-stage change.
-      RR_LH_CHROME_VERSION: ''
-      RR_LH_CHROME_SHA256: ''
-      RR_LH_PUBLIC_ONLY: 'yes'
       RR_LH_SECURITY_CLEARANCE: 'no'
       PUBLIC_RR_INDEXING: 'false'
       PUBLIC_RR_SITE_URL: ''
-      NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
-      NPM_CONFIG_STRICT_SSL: 'true'
     steps:
-      - name: Check out exact disposable head (not the PR merge commit)
+      - name: Check out exact disposable head
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 3
-      - name: Verify approved base, two-file diff, and immutable evidence
+          fetch-depth: 4
+      - name: Verify accepted ancestry and unchanged candidate files
         shell: bash
         run: |
           set -euo pipefail
           base=e44b66274f17eebfc02cd0c48cb7e567e211492e
+          initial=e9256370bb6dc6639264ca3dc0706739dd9e5c1c
+          previous=a3afa78b6bc4f13bde9566518e3c85ae6203d60c
           [[ "$(git rev-parse HEAD)" == "$RR_LH_COMMIT" ]]
-          previous=e9256370bb6dc6639264ca3dc0706739dd9e5c1c
           [[ "$(git show -s --format=%P HEAD)" == "$previous" ]]
-          [[ "$(git show -s --format=%P "$previous")" == "$base" ]]
+          [[ "$(git show -s --format=%P "$previous")" == "$initial" ]]
+          [[ "$(git show -s --format=%P "$initial")" == "$base" ]]
           [[ "$(git diff --name-only "$previous" HEAD)" == '.github/workflows/build.yml' ]]
           [[ "$(git diff --name-only "$base" HEAD)" == $'.github/workflows/build.yml\nscripts/lighthouse/run.mjs' ]]
           sha256sum -c <<'HASHES'
@@ -56,74 +49,352 @@ jobs:
           88caaead2507d2498540b75d4463dcb32cf352a2f227ba158311d4e12741d428  scripts/lighthouse/assert.test.mjs
           dfee0b081866e87a0aaa60e63878c3b0274b8dbb3b71d7b2d7bf14cc245075fc  scripts/lighthouse/run.mjs
           HASHES
-          [[ "$(id -u)" != 0 ]]
-          if [[ "$RR_LH_STAGE" == inventory ]]; then
-            [[ -z "$RR_LH_CHROME_VERSION" && -z "$RR_LH_CHROME_SHA256" && "$RR_LH_SECURITY_CLEARANCE" == no ]]
-          else
-            [[ "$RR_LH_STAGE" == synthetic && "$RR_LH_SCOPE" == synthetic && "$RR_LH_SECURITY_CLEARANCE" == yes ]]
-            [[ "$RR_LH_CHROME_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]
-            [[ "$RR_LH_CHROME_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          fi
-      - name: Read-only Chrome provenance inventory (not browser execution)
+          [[ "$(id -u)" != 0 && "$RR_LH_STAGE" == download-only && "$RR_LH_SECURITY_CLEARANCE" == no ]]
+          for utility in python3 curl gpg dpkg-deb; do command -v "$utility" >/dev/null; done
+      - name: Acquire signed vendor evidence and inspect package without installation
         shell: bash
         run: |
           set -euo pipefail
-          printf 'Runner image: %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
-          uname -srm
-          fail() { printf 'INVENTORY HOLD: %s\n' "$1" >&2; exit 1; }
-          printf 'Expected browser: %s\n' "$RR_LH_CHROME"
-          for name in google-chrome-stable google-chrome chromium chromium-browser; do
-            location="$(command -v "$name" || true)"
-            if [[ -n "$location" ]]; then
-              printf 'PATH candidate: %s -> %s\n' "$name" "$location"
-              realpath -- "$location" || true
-            fi
-          done
-          echo 'Installed Google Chrome package metadata:'
-          dpkg-query -W -f='${Package} ${Version} ${Architecture} ${Status}\n' google-chrome-stable || true
-          apt-cache policy google-chrome-stable || true
-          echo 'Package-listed browser paths (discovery only):'
-          dpkg-query -L google-chrome-stable 2>/dev/null | grep -E '/(chrome|google-chrome|google-chrome-stable|chrome-sandbox)$' || true
-          echo 'Expected path metadata:'
-          ls -ld -- "$RR_LH_CHROME" || true
-          stat -c 'Browser ownership=%u:%g mode=%a bytes=%s' -- "$RR_LH_CHROME" || true
-          realpath -- "$RR_LH_CHROME" || true
-          dpkg-query -S "$RR_LH_CHROME" || true
-          [[ -f "$RR_LH_CHROME" ]] || fail 'Expected browser is missing or not a regular file; no alternate selected.'
-          [[ -x "$RR_LH_CHROME" ]] || fail 'Expected browser is not executable.'
-          resolved="$(realpath -- "$RR_LH_CHROME")" || fail 'Canonical browser path could not be resolved.'
-          [[ "$resolved" == "$RR_LH_CHROME" ]] || fail 'Expected browser path resolves elsewhere; independent review required.'
-          [[ ! -w "$RR_LH_CHROME" ]] || fail 'Expected browser is writable by runner user.'
-          owner="$(dpkg-query -S "$RR_LH_CHROME")" || fail 'Package ownership could not be established.'
-          [[ "$owner" == "google-chrome-stable: $RR_LH_CHROME" ]] || fail 'Unexpected package ownership.'
-          dpkg-query -W -f='${Package} ${Version} ${Architecture} ${Status}\n' google-chrome-stable || fail 'Package metadata unavailable.'
-          apt-cache policy google-chrome-stable || fail 'APT policy unavailable.'
-          stat -c 'Browser ownership=%u:%g mode=%a bytes=%s' -- "$RR_LH_CHROME" || fail 'Browser metadata unavailable.'
-          sha256sum -- "$RR_LH_CHROME" || fail 'Browser fingerprint unavailable.'
-          command -v ss >/dev/null || fail 'Required loopback diagnostic utility ss unavailable.'
-          if [[ "$RR_LH_STAGE" == inventory ]]; then
-            echo 'INVENTORY ONLY: independent signed-package verification required. No browser executed.'
-          else
-            [[ "$(sha256sum "$RR_LH_CHROME" | cut -d' ' -f1)" == "${RR_LH_CHROME_SHA256,,}" ]]
-            [[ "$(dpkg-query -W -f='${Version}' google-chrome-stable)" == "$RR_LH_CHROME_VERSION"-* ]]
-          fi
-      - name: Use exact reviewed Node version, no cache
-        if: env.RR_LH_STAGE == 'synthetic'
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version: '26.15.1'
-          package-manager-cache: false
-      - name: Locked dependencies and security audit
-        if: env.RR_LH_STAGE == 'synthetic'
-        working-directory: scripts/lighthouse
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$(node --version)" == v26.15.1 ]]
-          npm ci --ignore-scripts --include=dev --no-audit --no-fund --engine-strict
-          npm audit --audit-level=low
-          npm audit signatures
-          node --test assert.test.mjs
-      - name: Guarded synthetic diagnostic only (no uploads)
-        if: env.RR_LH_STAGE == 'synthetic'
-        run: node scripts/lighthouse/run.mjs
+          [[ "$RR_LH_STAGE" == download-only && "$RR_LH_SECURITY_CLEARANCE" == no ]]
+          python3 -I -B - <<'PY'
+          # Download and inspect only. No package scripts, browser or application code execute.
+          import base64
+          import datetime as dt
+          import email.utils
+          import gzip
+          import hashlib
+          import json
+          import os
+          from pathlib import Path, PurePosixPath
+          import re
+          import resource
+          import subprocess
+          import tarfile
+          import tempfile
+          
+          PRIMARY = 'EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796'
+          FLOOR = (159, 0, 8154, 112)  # reviewed 17 December 2026 Linux security release
+          ORIGIN = 'https://dl.google.com'
+          REPO = ORIGIN + '/linux/chrome/deb/'
+          DIST = REPO + 'dists/stable/'
+          MiB = 1024 * 1024
+          MAX_DEB = 512 * MiB
+          MAX_ARCHIVE = 2048 * MiB
+          MAX_EVIDENCE = 256 * 1024
+          SHA256 = re.compile(r'[0-9a-fA-F]{64}')
+          BAD_STATUS = {'BADSIG','ERRSIG','EXPSIG','EXPKEYSIG','REVKEYSIG','KEYEXPIRED',
+                        'SIGEXPIRED','KEYREVOKED','NO_PUBKEY','NODATA','FAILURE','ERROR','BADARMOR'}
+          
+          
+          def require(condition, message):
+              if not condition:
+                  raise RuntimeError(message)
+          
+          
+          def emit(kind, value):
+              # Single-line JSON; never render untrusted vendor bytes as runner commands.
+              print('RR_VENDOR ' + json.dumps({'kind': kind, 'data': value}, ensure_ascii=True,
+                                              sort_keys=True), flush=True)
+          
+          
+          def digest(path):
+              with path.open('rb') as f:
+                  return hashlib.file_digest(f, 'sha256').hexdigest()
+          
+          
+          def download(url, path, cap, allow_404=False):
+              require(url.startswith(ORIGIN + '/'), 'Unapproved download origin')
+              p = subprocess.run(['curl','-q','--proto','=https','--tlsv1.2','--fail',
+                                  '--silent','--show-error','--connect-timeout','15','--max-time','300',
+                                  '--max-filesize',str(cap),'--output',str(path),'--write-out','%{http_code}',url],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=310)
+              code = p.stdout.decode('ascii', errors='replace').strip()
+              if allow_404 and code == '404' and p.returncode == 22:
+                  path.unlink(missing_ok=True)
+                  return False
+              require(p.returncode == 0 and code == '200', 'Vendor download failed: HTTP ' + code + ' curl=' + str(p.returncode))
+              require(path.is_file() and 0 < path.stat().st_size <= cap, 'Download size outside approved cap')
+              emit('download', {'url':url,'bytes':path.stat().st_size,'sha256':digest(path)})
+              return True
+          
+          
+          def run(args, timeout=60):
+              p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+              require(p.returncode == 0, 'Inspection command failed: ' + Path(args[0]).name + ' exit=' + str(p.returncode))
+              return p.stdout
+          
+          
+          def deb822(raw):
+              """Parse strict, unfolded Debian control stanzas; reject duplicate fields."""
+              records, record, key = [], {}, None
+              for line in raw.decode('utf-8', errors='strict').splitlines():
+                  if not line.strip():
+                      if record:
+                          records.append(record)
+                      record, key = {}, None
+                  elif line[0] in ' \t':
+                      require(key is not None, 'Orphan control continuation')
+                      record[key] += '\n' + line.strip()
+                  else:
+                      key, sep, value = line.partition(':')
+                      require(sep and re.fullmatch(r'[A-Za-z0-9-]+', key) and key not in record,
+                              'Malformed or duplicate control field')
+                      record[key] = value.strip()
+              if record:
+                  records.append(record)
+              return records
+          
+          
+          def one_record(raw):
+              records = deb822(raw)
+              require(len(records) == 1, 'Expected exactly one metadata stanza')
+              return records[0]
+          
+          
+          def valid_key_fingerprints(listing, now):
+              result, entry, primary = {}, None, None
+              for line in listing.decode('utf-8', errors='strict').splitlines():
+                  fields = line.split(':')
+                  if fields[0] in ('pub','sub'):
+                      require(len(fields) > 11, 'Incomplete key record')
+                      entry = (fields[0], fields[1], fields[6], fields[11])
+                  elif fields[0] == 'fpr' and entry:
+                      fp = fields[9].upper()
+                      if entry[0] == 'pub':
+                          primary = fp
+                      if primary == PRIMARY:
+                          valid = entry[1] not in {'r','e','d','i'} and 'D' not in entry[3]
+                          valid = valid and (not entry[2] or int(entry[2]) > now)
+                          result[fp] = bool(valid)
+                      entry = None
+              require(result.get(PRIMARY) is True, 'Pinned active primary unavailable or invalid')
+              return result
+          
+          
+          def verify_status(raw, keys, now):
+              rows = [line.split() for line in raw.decode('utf-8', errors='strict').splitlines()
+                      if line.startswith('[GNUPG:] ')]
+              require(not any(len(x)>1 and x[1] in BAD_STATUS for x in rows), 'Rejected GPG signature status')
+              valid = [x for x in rows if len(x)>1 and x[1]=='VALIDSIG']
+              require(len(valid) == 1, 'Expected one independently verified signature')
+              sig = valid[0]
+              require(len(sig) >= 12 and sig[11].upper() == PRIMARY and keys.get(sig[2].upper()) is True,
+                      'Signature is not from pinned valid primary or subkey')
+              require(sig[9] in {'8','9','10'}, 'Signature digest weaker than approved SHA-256 family')
+              require(int(sig[4]) <= now + 300 and (int(sig[5]) == 0 or int(sig[5]) > now), 'Signature time invalid')
+              emit('signature', {'primary':sig[11], 'signer':sig[2], 'signed_at_epoch':sig[4],
+                                 'hash_algorithm':sig[9], 'expires_epoch':sig[5]})
+          
+          
+          def check_release(record, now):
+              require(record.get('Suite') == 'stable' and record.get('Codename','stable') == 'stable', 'Unexpected release suite')
+              require('amd64' in record.get('Architectures','').split() and 'main' in record.get('Components','').split(), 'Unexpected release architecture/component')
+              date = email.utils.parsedate_to_datetime(record['Date'])
+              require(date.tzinfo is not None, 'Release date lacks timezone')
+              age = now - date.timestamp()
+              require(-300 <= age <= 14 * 86400, 'Release metadata too old or future-dated')
+              until = record.get('Valid-Until')
+              if until:
+                  expiry = email.utils.parsedate_to_datetime(until)
+                  require(expiry.tzinfo is not None and expiry.timestamp() >= now and expiry >= date, 'Release expiry invalid')
+              emit('release-freshness', {'date':record['Date'],'valid_until':until,
+                                         'age_seconds':round(age),'maximum_age_days':14,
+                                         'qualification':None if until else 'No signed Valid-Until; bounded date check only'})
+              checks = {}
+              for line in record['SHA256'].splitlines():
+                  if not line.strip():
+                      continue
+                  fields = line.split()
+                  require(len(fields)==3 and SHA256.fullmatch(fields[0]) and fields[1].isdigit(), 'Invalid signed SHA256 row')
+                  h, n, path = fields
+                  require(path not in checks, 'Duplicate signed index path')
+                  checks[path] = (h.lower(), int(n))
+              for path in ('main/binary-amd64/Packages.gz','main/binary-amd64/Packages'):
+                  if path in checks:
+                      h, n = checks[path]
+                      require(0 < n <= 16 * MiB, 'Index exceeds approved limit')
+                      return path, h, n
+              raise RuntimeError('No approved SHA256-index entry')
+          
+          
+          def check_file(path, sha, size):
+              require(path.stat().st_size == size, 'Signed size mismatch: ' + path.name)
+              require(digest(path) == sha, 'Signed SHA256 mismatch: ' + path.name)
+          
+          
+          def select_package(raw):
+              entries = [r for r in deb822(raw) if r.get('Package') == 'google-chrome-stable'
+                         and r.get('Architecture') == 'amd64']
+              require(len(entries) == 1, 'Package record missing or ambiguous')
+              p = entries[0]
+              ver = p.get('Version','')
+              m = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)\.(\d+)-(\d+)', ver)
+              require(m is not None and tuple(map(int,m.groups()[:4])) >= FLOOR, 'Package below independently reviewed patch floor or invalid version')
+              require(SHA256.fullmatch(p.get('SHA256','')) is not None and p.get('Size','').isdigit(), 'No exact package SHA256 or size')
+              size = int(p['Size'])
+              require(0 < size <= MAX_DEB, 'Package exceeds approved download cap')
+              filename = p.get('Filename','')
+              expected = 'google-chrome-stable_' + ver + '_amd64.deb'
+              require(filename == 'pool/main/g/google-chrome-stable/' + expected, 'Unexpected vendor package path; no substitute')
+              return p
+          
+          
+          def log_evidence(name, path):
+              raw = path.read_bytes()
+              require(len(raw) <= MAX_EVIDENCE, 'Exact metadata exceeds log evidence cap: ' + name)
+              encoded = base64.b64encode(raw).decode('ascii')
+              for i in range(0,len(encoded),2048):
+                  emit('metadata-bytes', {'name':name,'offset':i,'base64':encoded[i:i+2048],
+                                          'sha256':hashlib.sha256(raw).hexdigest(),'total_bytes':len(raw)})
+          
+          
+          def archive(deb, output, control=False):
+              limit = 8 * MiB if control else MAX_ARCHIVE
+              def restrict_size():
+                  resource.setrlimit(resource.RLIMIT_FSIZE, (limit,limit))
+              with output.open('xb') as out:
+                  proc = subprocess.run(['dpkg-deb','--ctrl-tarfile' if control else '--fsys-tarfile',str(deb)],
+                                        stdout=out,stderr=subprocess.PIPE,timeout=240,preexec_fn=restrict_size)
+              require(proc.returncode==0 and 0 < output.stat().st_size <= limit, 'Debian archive inspection failed or oversized')
+          
+          
+          def member_name(member):
+              name = member.name
+              if name in ('.','./'):
+                  return '.'
+              if name.startswith('./'):
+                  name = name[2:]
+              name = name.rstrip('/')
+              require(name and not name.startswith('/') and not any(x in ('','.','..') for x in name.split('/'))
+                      and not any(ord(c)<32 or ord(c)==127 for c in name), 'Unsafe archive member path')
+              return name
+          
+          
+          def inspect_control(path, pkg):
+              seen, content, total = set(), {}, 0
+              with tarfile.open(path,'r:') as tar:
+                  for i, member in enumerate(tar):
+                      require(i < 256, 'Too many control members')
+                      name = member_name(member)
+                      require(name not in seen, 'Duplicate control member')
+                      seen.add(name)
+                      if name == '.':
+                          require(member.isdir(), 'Unexpected control root')
+                          continue
+                      require(member.isfile() and '/' not in name and member.size <= MAX_EVIDENCE,
+                              'Unexpected control member type/path/size')
+                      total += member.size
+                      require(total <= MAX_EVIDENCE, 'Control evidence exceeds log cap')
+                      with tar.extractfile(member) as f:
+                          data = f.read()
+                      require(len(data)==member.size, 'Short control member')
+                      content[name] = data
+                      emit('control-member', {'path':name,'mode':oct(member.mode),'uid':member.uid,
+                                              'gid':member.gid,'sha256':hashlib.sha256(data).hexdigest(),
+                                              'bytes':len(data)})
+                      # md5sums is inventory, not a maintainer script or a security proof.
+                      # Preserve all other control files exactly as bounded base64 chunks for review.
+                      if name != 'md5sums':
+                          enc = base64.b64encode(data).decode('ascii')
+                          for j in range(0,len(enc),2048):
+                              emit('control-bytes', {'path':name,'offset':j,'base64':enc[j:j+2048]})
+              require('control' in content, 'Missing package control file')
+              fields = one_record(content['control'])
+              require(all(fields.get(k)==pkg.get(k) for k in ('Package','Version','Architecture')), 'Package control identity differs from signed index')
+              emit('control-summary',{k:fields.get(k) for k in ('Package','Version','Architecture','Depends','Pre-Depends','Recommends','Conflicts','Breaks','Replaces','Installed-Size')})
+              emit('maintainer-review-required', {'members':sorted(seen), 'scripts_executed':False})
+          
+          
+          def inspect_data(path):
+              seen, holds, required, count = set(), [], {}, 0
+              prefix = 'opt/google/chrome'
+              critical = {prefix+'/chrome',prefix+'/chrome-sandbox'}
+              # No filesystem extraction. Read regular-file streams only; never follow links.
+              with tarfile.open(path,'r:') as tar:
+                  for i, member in enumerate(tar):
+                      require(i < 12000, 'Too many data members')
+                      name = member_name(member)
+                      require(name not in seen, 'Duplicate archive member')
+                      seen.add(name)
+                      if name == '.':
+                          require(member.isdir(), 'Unexpected data root')
+                          continue
+                      require(member.isfile() or member.isdir() or member.issym() or member.islnk(), 'Special archive member rejected')
+                      entry = {'path':name,'mode':oct(member.mode),'uid':member.uid,'gid':member.gid,'size':member.size}
+                      if member.isfile():
+                          with tar.extractfile(member) as f:
+                              entry['sha256'] = hashlib.file_digest(f,'sha256').hexdigest()
+                          count += 1
+                      elif member.issym() or member.islnk():
+                          entry['link_target'] = member.linkname
+                          entry['type'] = 'symlink' if member.issym() else 'hardlink'
+                      else:
+                          entry['type'] = 'directory'
+                      if member.isfile() or member.isdir():
+                          if member.uid != 0 or member.gid != 0 or member.mode & 0o022:
+                              holds.append(name)
+                      if name in critical:
+                          require(member.isfile() and member.mode & 0o111 and member.uid == member.gid == 0,
+                                  'Critical browser member is not a root-owned executable regular file')
+                          required[name]=entry
+                      emit('data-member',entry)
+              require(set(required)==critical, 'Required Chrome binary/helper missing')
+              emit('browser-fingerprints',required)
+              emit('data-summary', {'members':len(seen),'regular_files_hashed':count,
+                                    'unsafe_owner_or_write_modes':holds,'actual_runner_integrity_verified':False})
+              require(not holds, 'Vendor archive contains non-root ownership or group/world-writable regular files/directories')
+          
+          
+          def main():
+              require(os.getuid()!=0, 'Elevated execution forbidden')
+              now = int(dt.datetime.now(dt.timezone.utc).timestamp())
+              with tempfile.TemporaryDirectory(prefix='rr-chrome-auth-',dir=os.environ['RUNNER_TEMP']) as tmp:
+                  d=Path(tmp)
+                  home=d/'gnupg'; home.mkdir(mode=0o700)
+                  key=d/'vendor.key'; release=d/'Release'
+                  download(ORIGIN+'/linux/linux_signing_key.pub',key,128*1024)
+                  gpg=['gpg','--no-options','--batch','--no-tty','--homedir',str(home),'--no-auto-key-retrieve']
+                  run(gpg+['--import-options','import-minimal','--import',str(key)])
+                  keys=valid_key_fingerprints(run(gpg+['--with-colons','--fingerprint','--with-subkey-fingerprint','--list-keys',PRIMARY]),now)
+                  emit('key-inventory',{'primary':PRIMARY,'fingerprints':keys,'key_sha256':digest(key)})
+                  signed=d/'InRelease'; raw_evidence=[('vendor.key',key)]
+                  if download(DIST+'InRelease',signed,MAX_EVIDENCE,allow_404=True):
+                      status=run(gpg+['--status-fd','1','--output',str(release),'--decrypt',str(signed)])
+                      raw_evidence.append(('InRelease',signed))
+                  else:
+                      download(DIST+'Release',release,MAX_EVIDENCE)
+                      sig=d/'Release.gpg'; download(DIST+'Release.gpg',sig,128*1024)
+                      status=run(gpg+['--status-fd','1','--verify',str(sig),str(release)])
+                      raw_evidence.extend([('Release',release),('Release.gpg',sig)])
+                  verify_status(status,keys,now)
+                  index_path,h,n=check_release(one_record(release.read_bytes()),now)
+                  index=d/'Packages.index'; download(DIST+index_path,index,n); check_file(index,h,n)
+                  if index_path.endswith('.gz'):
+                      with gzip.open(index,'rb') as f:
+                          raw=f.read(64*MiB+1)
+                  else:
+                      raw=index.read_bytes()
+                  require(len(raw)<=64*MiB, 'Expanded package index too large')
+                  pkg=select_package(raw)
+                  emit('signed-package-record',pkg)
+                  raw_evidence.append((index_path,index))
+                  # Retain signed metadata byte-for-byte in bounded public logs, no CI artifacts.
+                  for name,p in raw_evidence:
+                      log_evidence(name,p)
+                  deb=d/'chrome.deb'; download(REPO+pkg['Filename'],deb,int(pkg['Size']))
+                  check_file(deb,pkg['SHA256'].lower(),int(pkg['Size']))
+                  emit('verified-package',{'version':pkg['Version'],'sha256':digest(deb),'bytes':deb.stat().st_size})
+                  control=d/'control.tar'; data=d/'data.tar'
+                  archive(deb,control,True); inspect_control(control,pkg)
+                  archive(deb,data); inspect_data(data)
+                  emit('disposition',{'signed_metadata_and_package_match':True,'review_of_maintainer_scripts_required':True,
+                                      'installed':False,'executed':False,'browser_security_clearance':False,
+                                      'raw_package_retained':False,'Q08':'hold','Q09':'hold'})
+          
+          if __name__ == '__main__':
+              try:
+                  main()
+              except Exception as exc:
+                  emit('AUTHENTICATION HOLD', {'reason':str(exc), 'installed':False, 'executed':False})
+                  raise SystemExit(1)
+          PY
