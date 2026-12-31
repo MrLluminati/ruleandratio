@@ -25,7 +25,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 6
       - name: Verify accepted ancestry and unchanged candidate files
         shell: bash
         run: |
@@ -34,12 +34,15 @@ jobs:
           initial=e9256370bb6dc6639264ca3dc0706739dd9e5c1c
           previous=a3afa78b6bc4f13bde9566518e3c85ae6203d60c
           authentication=5d77ca4bd990cefc1c6f29ce62f2d30725523712
+          diagnostics=4adbeb60a18d413c06c11256e16aac030f613568
           [[ "$(git rev-parse HEAD)" == "$RR_LH_COMMIT" ]]
-          [[ "$(git show -s --format=%P HEAD)" == "$authentication" ]]
+          [[ "$(git show -s --format=%P HEAD)" == "$diagnostics" ]]
+          [[ "$(git show -s --format=%P "$diagnostics")" == "$authentication" ]]
           [[ "$(git show -s --format=%P "$authentication")" == "$previous" ]]
           [[ "$(git show -s --format=%P "$previous")" == "$initial" ]]
           [[ "$(git show -s --format=%P "$initial")" == "$base" ]]
-          [[ "$(git diff --name-only "$authentication" HEAD)" == '.github/workflows/build.yml' ]]
+          [[ "$(git diff --name-only "$diagnostics" HEAD)" == '.github/workflows/build.yml' ]]
+          [[ "$(git diff --name-only "$authentication" "$diagnostics")" == '.github/workflows/build.yml' ]]
           [[ "$(git diff --name-only "$previous" "$authentication")" == '.github/workflows/build.yml' ]]
           [[ "$(git diff --name-only "$base" HEAD)" == $'.github/workflows/build.yml\nscripts/lighthouse/run.mjs' ]]
           sha256sum -c <<'HASHES'
@@ -155,24 +158,32 @@ jobs:
           
           
           def valid_key_fingerprints(listing, now):
+              # Keep authenticated GnuPG key-list records, not merely a Boolean map:
+              # KEYEXPIRED has no fingerprint and must be correlated to unused subkeys.
               result, entry, primary = {}, None, None
               for line in listing.decode('utf-8', errors='strict').splitlines():
                   fields = line.split(':')
                   if fields[0] in ('pub','sub'):
-                      require(len(fields) > 11, 'Incomplete key record')
-                      entry = (fields[0], fields[1], fields[6], fields[11])
+                      require(entry is None and len(fields) > 11, 'Incomplete key record')
+                      require(fields[5].isdigit() and (not fields[6] or fields[6].isdigit()),
+                              'Invalid key lifecycle timestamp')
+                      entry = {'role':fields[0], 'validity':fields[1], 'created':int(fields[5]),
+                               'expires':int(fields[6] or 0), 'capabilities':fields[11]}
                   elif fields[0] == 'fpr' and entry:
+                      require(len(fields)>9 and re.fullmatch(r'[0-9A-Fa-f]{40}',fields[9]), 'Invalid key fingerprint record')
                       fp = fields[9].upper()
-                      if entry[0] == 'pub':
+                      if entry['role'] == 'pub':
                           primary = fp
                       if primary == PRIMARY:
-                          valid = entry[1] not in {'r','e','d','i'} and 'D' not in entry[3]
-                          valid = valid and (not entry[2] or int(entry[2]) > now)
-                          result[fp] = bool(valid)
+                          require(fp not in result, 'Duplicate key fingerprint record')
+                          entry['valid'] = (entry['validity'] not in {'r','e','d','i'} and 'D' not in entry['capabilities']
+                                            and entry['created'] <= now and (not entry['expires'] or entry['expires'] > now))
+                          result[fp] = entry
                       entry = None
-              require(result.get(PRIMARY) is True, 'Pinned active primary unavailable or invalid')
+              require(entry is None, 'Incomplete key fingerprint record')
+              require(PRIMARY in result and result[PRIMARY]['role']=='pub' and result[PRIMARY]['valid'] is True,
+                      'Pinned active primary unavailable or invalid')
               return result
-          
           
           def signature_rows(raw):
               return [line.split() for line in raw.decode('utf-8', errors='strict').splitlines()
@@ -200,7 +211,7 @@ jobs:
               rows = signature_rows(raw)
               rejected = rejected_statuses(rows)
               emit('gpg-status-summary', {'codes':[x[1] for x in rows if len(x)>1],
-                                          'rejected':rejected,'validsig_count':sum(len(x)>1 and x[1]=='VALIDSIG' for x in rows),
+                                          'rejected':rejected,'conditional_statuses':['KEYEXPIRED'] if 'KEYEXPIRED' in rejected else [],'validsig_count':sum(len(x)>1 and x[1]=='VALIDSIG' for x in rows),
                                           'authenticated':False})
               require(p.returncode == 0, 'GPG verification command failed: exit=' + str(p.returncode)
                       + '; rejected statuses=' + (','.join(rejected) or 'none reported'))
@@ -209,18 +220,48 @@ jobs:
           
           def verify_status(raw, keys, now):
               rows = signature_rows(raw)
-              rejected = rejected_statuses(rows)
-              require(not rejected, 'Rejected GPG signature status: ' + ','.join(rejected))
+              # Retain all original BAD_STATUS names in evidence. Only KEYEXPIRED is
+              # conditional, and only after proving that it describes unused expired
+              # subkeys rather than the actual signer (GnuPG doc/DETAILS).
+              rejected = set(rejected_statuses(rows)) - {'KEYEXPIRED'}
+              require(not rejected, 'Rejected GPG signature status: ' + ','.join(sorted(rejected)))
               valid = [x for x in rows if len(x)>1 and x[1]=='VALIDSIG']
-              require(len(valid) == 1, 'Expected one independently verified signature')
+              good = [x for x in rows if len(x)>1 and x[1]=='GOODSIG']
+              require(len(valid)==1 and len(good)==1, 'Expected one valid and good signature')
               sig = valid[0]
-              require(len(sig) >= 12 and sig[11].upper() == PRIMARY and keys.get(sig[2].upper()) is True,
-                      'Signature is not from pinned valid primary or subkey')
+              require(len(sig)>=12 and sig[11].upper()==PRIMARY, 'Wrong primary fingerprint')
+              signer = sig[2].upper()
+              require(re.fullmatch(r'[0-9A-F]{40}',signer) and len(good[0])>=3
+                      and good[0][2].upper() in {signer,signer[-16:]}, 'GOODSIG and VALIDSIG signer mismatch')
+              primary = keys.get(PRIMARY)
+              signing = keys.get(signer)
+              require(primary is not None and primary['role']=='pub' and primary['valid'] is True,
+                      'Pinned primary expired, revoked or invalid')
+              require(signing is not None and signing['valid'] is True and 's' in signing['capabilities'],
+                      'Actual signer expired, revoked, disabled, invalid or not signing-capable')
               require(sig[9] in {'8','9','10'}, 'Signature digest weaker than approved SHA-256 family')
-              require(int(sig[4]) <= now + 300 and (int(sig[5]) == 0 or int(sig[5]) > now), 'Signature time invalid')
+              signed_at, sig_expiry = int(sig[4]), int(sig[5])
+              require(max(primary['created'],signing['created'])<=signed_at<=now+300
+                      and (sig_expiry==0 or sig_expiry>now), 'Signature time invalid')
+              for k in (primary,signing):
+                  require(k['validity'] not in {'r','e','d','i'} and 'D' not in k['capabilities']
+                          and k['created']<=now and (not k['expires'] or (k['expires']>now and signed_at<k['expires'])),
+                          'Primary or actual signer lifecycle invalid')
+              historical = []
+              for row in rows:
+                  if len(row)>1 and row[1]=='KEYEXPIRED':
+                      require(len(row)==3 and row[2].isdigit(), 'Unattributed KEYEXPIRED timestamp')
+                      expiry = int(row[2])
+                      matches = [(fp,k) for fp,k in keys.items() if k['expires']==expiry]
+                      require(0<expiry<=now and matches and all(fp not in {PRIMARY,signer}
+                              and k['role']=='sub' and k['validity']=='e' and k['valid'] is False
+                              for fp,k in matches), 'KEYEXPIRED is not exclusively attributable to unused expired subkeys')
+                      historical.extend(fp for fp,k in matches)
+              emit('historical-expiry-attribution', {'unused_expired_subkeys':sorted(set(historical)),
+                                                   'actual_signer':signer, 'primary':PRIMARY})
               emit('signature', {'primary':sig[11], 'signer':sig[2], 'signed_at_epoch':sig[4],
-                                 'hash_algorithm':sig[9], 'expires_epoch':sig[5]})
-          
+                                 'hash_algorithm':sig[9], 'expires_epoch':sig[5],
+                                 'primary_key_expires':primary['expires'], 'signing_key_expires':signing['expires']})
           
           def check_release(record, now):
               require(record.get('Suite') == 'stable' and record.get('Codename','stable') == 'stable', 'Unexpected release suite')
@@ -395,7 +436,8 @@ jobs:
                   gpg=['gpg','--no-options','--batch','--no-tty','--homedir',str(home),'--no-auto-key-retrieve']
                   run(gpg+['--import-options','import-minimal','--import',str(key)])
                   keys=valid_key_fingerprints(run(gpg+['--with-colons','--fingerprint','--with-subkey-fingerprint','--list-keys',PRIMARY]),now)
-                  emit('key-inventory',{'primary':PRIMARY,'fingerprints':keys,'key_sha256':digest(key)})
+                  emit('key-inventory',{'primary':PRIMARY,'fingerprints':{fp:k['valid'] for fp,k in keys.items()},
+                                        'key_records':keys,'key_sha256':digest(key)})
                   signed=d/'InRelease'
                   if download(DIST+'InRelease',signed,MAX_EVIDENCE,allow_404=True):
                       log_evidence('InRelease',signed)
