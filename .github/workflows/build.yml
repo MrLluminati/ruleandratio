@@ -1,4 +1,4 @@
-name: RR-LH-001 I12E Windows inventory only (never merge)
+name: RR-LH-001 I12G Windows inventory diagnostic correction only (never merge)
 "on":
   pull_request:
     types: [opened]
@@ -28,7 +28,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 8
+          fetch-depth: 9
       - name: Verify exact ancestry, scope and byte hashes
         shell: pwsh
         run: |
@@ -39,15 +39,15 @@ jobs:
             return $v
           }
           function Need([bool]$Condition,[string]$Reason) { if (-not $Condition) { throw $Reason } }
-          $accepted='d646f90d7da6d89b74cedecbadebc6966eafa52e'
+          $accepted='3cfdda68a12db21f348becabf1097e3746103f5e'
           $base='e44b66274f17eebfc02cd0c48cb7e567e211492e'
           Need ((GitValue @('rev-parse','HEAD')) -ceq $env:RR_LH_COMMIT) 'Head mismatch'
           Need ((GitValue @('show','-s','--format=%P','HEAD')) -ceq $accepted) 'Parent mismatch'
-          $ancestry=@('cdb1a4c9f493feccea7cf1521744957dbe3ab60e','4adbeb60a18d413c06c11256e16aac030f613568','5d77ca4bd990cefc1c6f29ce62f2d30725523712','a3afa78b6bc4f13bde9566518e3c85ae6203d60c','e9256370bb6dc6639264ca3dc0706739dd9e5c1c',$base)
+          $ancestry=@('d646f90d7da6d89b74cedecbadebc6966eafa52e','cdb1a4c9f493feccea7cf1521744957dbe3ab60e','4adbeb60a18d413c06c11256e16aac030f613568','5d77ca4bd990cefc1c6f29ce62f2d30725523712','a3afa78b6bc4f13bde9566518e3c85ae6203d60c','e9256370bb6dc6639264ca3dc0706739dd9e5c1c',$base)
           $p=$accepted
           foreach($q in $ancestry){Need ((GitValue @('show','-s','--format=%P',$p)) -ceq $q) 'Historical parent mismatch';$p=$q}
           $delta=@(GitValue @('diff','--name-only',$accepted,'HEAD'))
-          Need (($delta -join '|') -ceq '.github/workflows/build.yml|scripts/lighthouse/windows_inventory.ps1|scripts/lighthouse/windows_inventory_native.cs') 'Unexpected candidate paths'
+          Need (($delta -join '|') -ceq '.github/workflows/build.yml|scripts/lighthouse/windows_inventory.ps1') 'Unexpected candidate paths'
           $all=@(GitValue @('diff','--name-only',$base,'HEAD'))
           Need (($all -join '|') -ceq '.github/workflows/build.yml|scripts/lighthouse/provision.py|scripts/lighthouse/provision_smoke.py|scripts/lighthouse/run.mjs|scripts/lighthouse/windows_inventory.ps1|scripts/lighthouse/windows_inventory_native.cs') 'Unexpected cumulative paths'
           $pins=@{
@@ -61,7 +61,7 @@ jobs:
             'scripts/lighthouse/run.mjs'='dfee0b081866e87a0aaa60e63878c3b0274b8dbb3b71d7b2d7bf14cc245075fc'
             'scripts/lighthouse/provision.py'='1a612f10084e13896395e0a737eb5990f78c0cff4a7f23c6a9ab760f12900c53'
             'scripts/lighthouse/provision_smoke.py'='9376843014386a8425d551f3eff06d6dcbac15db13a35486f4c5139a458556d7'
-            'scripts/lighthouse/windows_inventory.ps1'='2a7d14d42c4e066f683c05f487f469156c97ae5cf1e15c6d7e15a4b2c19a6917'
+            'scripts/lighthouse/windows_inventory.ps1'='d95e94fc1d373f619aec992d512f059ded7c4bb08aa186575f62055c70644d36'
             'scripts/lighthouse/windows_inventory_native.cs'='e89862bed672a364d00198294b6dfad30e9b2b05f7cc29ff8018feb60df391fd'
           }
           foreach($path in $pins.Keys){Need ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $pins[$path]) ('Exact byte mismatch: '+$path)}

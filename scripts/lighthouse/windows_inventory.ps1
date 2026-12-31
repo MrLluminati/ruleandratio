@@ -1,10 +1,12 @@
-# RR-LH-001-I12E read-only inventory. No browser launch or account/policy/ACL mutation.
+# RR-LH-001-I12G read-only inventory. No browser launch or account/policy/ACL mutation.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $script:holds = [Collections.Generic.List[string]]::new()
 $script:chainCache = @{}
 $script:evidenceBytes = [long]0
+$script:stage = 'initialization'
+$script:nodeOrdinal = 0
 function Emit([string]$Kind, $Data) {
     $line='RR_WIN_INVENTORY ' + (@{kind=$Kind;data=$Data} | ConvertTo-Json -Depth 12 -Compress)
     $script:evidenceBytes += [Text.Encoding]::UTF8.GetByteCount($line)
@@ -13,6 +15,39 @@ function Emit([string]$Kind, $Data) {
 }
 function Hold([string]$Code) { if (-not $script:holds.Contains($Code)) { $script:holds.Add($Code) } }
 function Need([bool]$Condition,[string]$Reason) { if (-not $Condition) { throw $Reason } }
+# Match only complete quoted CSV fields, never localized display names or substrings.
+function Get-IntegritySid([string[]]$Rows) {
+    $found = [Collections.Generic.List[string]]::new()
+    foreach ($row in $Rows) {
+        foreach ($match in [regex]::Matches($row, '(?:^|,)"(S-1-16-[0-9]+)"(?=,|$)')) {
+            $found.Add($match.Groups[1].Value)
+        }
+    }
+    Need ($found.Count -eq 1) 'Token integrity SID missing or ambiguous'
+    return $found[0]
+}
+function Test-IntegritySidParser {
+    $cases = @(
+        @{rows=@('"Everyone","Well-known group","S-1-1-0","Enabled"','"High Mandatory Level","Label","S-1-16-12288",""');expected='S-1-16-12288'},
+        @{rows=@('"Medium Mandatory Level","Label","S-1-16-8192",""');expected='S-1-16-8192'},
+        @{rows=@('"Untrusted Mandatory Level","Label","S-1-16-0",""');expected='S-1-16-0'},
+        @{rows=@('"Everyone","Well-known group","S-1-1-0","Enabled"');expected=$null},
+        @{rows=@();expected=$null},
+        @{rows=@('"Label","S-1-16-8192"','"Label","S-1-16-12288"');expected=$null},
+        @{rows=@('"Label","S-1-16-8192"','"Label","S-1-16-8192"');expected=$null},
+        @{rows=@('"Label","S-1-16-8192x"');expected=$null},
+        @{rows=@('"Label","S-1-16-"');expected=$null},
+        @{rows=@('"Label","prefix S-1-16-8192"');expected=$null}
+    )
+    foreach ($case in $cases) {
+        $actual=$null; $rejected=$false
+        try { $actual=Get-IntegritySid $case.rows }
+        catch { if ($_.Exception.Message -cne 'Token integrity SID missing or ambiguous') { throw }; $rejected=$true }
+        if ($null -eq $case.expected) { Need $rejected 'Integrity parser negative control accepted' }
+        else { Need (-not $rejected -and $actual -ceq $case.expected) 'Integrity parser positive control failed' }
+    }
+    Emit 'integrity-parser-controls' @{passed=$cases.Count;total=$cases.Count;synthetic=$true;securityClearance=$false}
+}
 function VersionFloor([string]$Version) {
     if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$') { return $false }
     # Reviewed Windows branch, .112 and .113 published; never auto-adopt newer bytes.
@@ -100,46 +135,65 @@ function Ancestors([string]$Path) {
     foreach($q in $paths){[void](Attributes $q);Emit 'ancestor' @{path=$q;acl=(AclEvidence $q)}}
 }
 try {
+    $script:stage = 'scope'
     Need ($IsWindows -and $env:RUNNER_OS -eq 'Windows' -and $env:RR_LH_STAGE -eq 'windows-inventory' -and $env:RR_LH_SECURITY_CLEARANCE -eq 'no') 'Unexpected scope'
     Need ($env:GITHUB_REPOSITORY -eq 'MrLluminati/ruleandratio' -and $env:GITHUB_EVENT_NAME -eq 'pull_request' -and $env:GITHUB_RUN_ATTEMPT -eq '1' -and $env:GITHUB_BASE_REF -eq 'rr-lh-001-i06' -and $env:GITHUB_HEAD_REF -eq 'rr-lh-001-proof-disposable') 'Unexpected CI identity'
+    $script:stage = 'integrity-parser-controls'
+    Test-IntegritySidParser
+    $script:stage = 'host-os'
     $os=Get-CimInstance -ClassName Win32_OperatingSystem
     Need ($os.Caption -like '*Windows Server 2025*' -and [Environment]::Is64BitOperatingSystem -and [Environment]::Is64BitProcess) 'Unexpected OS/architecture'
+    $script:stage = 'native-helper-compile'
     Add-Type -Path (Join-Path $PSScriptRoot 'windows_inventory_native.cs')
+    $script:stage = 'identity'
     $id=[Security.Principal.WindowsIdentity]::GetCurrent()
     $principal=[Security.Principal.WindowsPrincipal]::new($id)
     $who=Join-Path ([Environment]::SystemDirectory) 'whoami.exe'
+    $script:stage = 'whoami-groups'
     $groups=@(& $who /groups /fo csv /nh);Need ($LASTEXITCODE -eq 0) 'whoami groups failed'
+    $script:stage = 'whoami-privileges'
     $priv=@(& $who /priv /fo csv /nh);Need ($LASTEXITCODE -eq 0) 'whoami privileges failed'
-    $integrity=@($groups | ForEach-Object {[regex]::Matches($_,'S-1-16-\d+').Value} | Where-Object {$_})
-    Need ($integrity.Count -eq 1) 'Token integrity SID missing or ambiguous'
+    $script:stage = 'integrity-sid'
+    $integrity=Get-IntegritySid $groups
+    $script:stage = 'uac'
     $uac=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+    $script:stage = 'host-evidence'
     Emit 'host' @{image=$env:ImageVersion;imageOS=$env:ImageOS;caption=$os.Caption;build=$os.BuildNumber;version=$os.Version;architecture=$os.OSArchitecture;enableLUA=$uac.EnableLUA;powerShell=$PSVersionTable.PSVersion.ToString()}
-    Emit 'token' @{currentUserSid=$id.User.Value;currentGroupSids=@($id.Groups | ForEach-Object {$_.Value});groupRows=$groups;privilegeRows=$priv;integritySid=$integrity[0];elevationType=[RRInventoryNative]::TokenValue(18);elevated=([RRInventoryNative]::TokenValue(20) -ne 0);admin=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);prospectiveStandardUser='not-created-or-tested'}
+    $script:stage = 'token-evidence'
+    Emit 'token' @{currentUserSid=$id.User.Value;currentGroupSids=@($id.Groups | ForEach-Object {$_.Value});groupRows=$groups;privilegeRows=$priv;integritySid=$integrity;elevationType=[RRInventoryNative]::TokenValue(18);elevated=([RRInventoryNative]::TokenValue(20) -ne 0);admin=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);prospectiveStandardUser='not-created-or-tested'}
+    $script:stage = 'identity-dispose'
     $id.Dispose()
     # Read only selected registry data; no enterprise policy values, service commands or task actions logged.
+    $script:stage = 'policy-inventory'
     foreach($key in @('HKLM:\SOFTWARE\Policies\Google\Chrome','HKLM:\SOFTWARE\WOW6432Node\Policies\Google\Chrome','HKCU:\SOFTWARE\Policies\Google\Chrome','HKLM:\SOFTWARE\Policies\Google\Update')) {
         $present=Test-Path -LiteralPath $key
         $count=if($present){(Get-Item -LiteralPath $key).ValueCount}else{0}
         if($present){Hold 'WINDOWS_POLICY_REVIEW'}
         Emit 'policy-key' @{key=$key;present=$present;valueCount=$count}
     }
+    $script:stage = 'background-inventory'
     $services=@(Get-CimInstance -ClassName Win32_Service -Filter "Name LIKE '%Google%' OR Name LIKE '%Chrome%'" | Select-Object Name,State,StartMode)
     $tasks=@(Get-ScheduledTask | Where-Object {$_.TaskName -match 'Google|Chrome' -or $_.TaskPath -match 'Google|Chrome'} | Select-Object TaskName,TaskPath,State)
     $processes=@(Get-Process | Where-Object {$_.ProcessName -match '^(chrome|GoogleUpdate|GoogleUpdater|GoogleCrashHandler)' } | Select-Object Id,ProcessName)
     Emit 'background' @{services=$services;tasks=$tasks;processes=$processes}
     if($services.Count -or $tasks.Count -or $processes.Count){Hold 'WINDOWS_BACKGROUND_REVIEW'}
+    $script:stage = 'registry-version'
     foreach($key in @('HKLM:\SOFTWARE\Google\Chrome\BLBeacon','HKLM:\SOFTWARE\WOW6432Node\Google\Chrome\BLBeacon','HKCU:\SOFTWARE\Google\Chrome\BLBeacon')) {
         if(Test-Path -LiteralPath $key){$v=(Get-ItemProperty -LiteralPath $key -Name version -ErrorAction SilentlyContinue);Emit 'registry-version' @{key=$key;version=if($v){$v.version}else{$null};authentication=$false}}
     }
     # Fixed machine-wide x64 candidate only, never use arbitrary PATH, registry or per-user path.
+    $script:stage = 'candidate-path'
     $root=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application'
     $exe=Join-Path $root 'chrome.exe'
     Need (Test-Path -LiteralPath $exe -PathType Leaf) 'No machine-wide Chrome candidate'
+    $script:stage = 'volume'
     $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
     Need ($drive.DriveType -eq [IO.DriveType]::Fixed -and $drive.DriveFormat -eq 'NTFS') 'Non-fixed or non-NTFS volume'
     Emit 'volume' @{path=$drive.Name;format=$drive.DriveFormat;freeBytes=$drive.AvailableFreeSpace}
+    $script:stage = 'ancestor-acl'
     Ancestors $root
     [void](Attributes $exe)
+    $script:stage = 'version-and-pe'
     $vi=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
     $version='{0}.{1}.{2}.{3}' -f $vi.FileMajorPart,$vi.FileMinorPart,$vi.FileBuildPart,$vi.FilePrivatePart
     Need ((PeMachine $exe) -eq '0x8664') 'Main executable not AMD64 PE'
@@ -147,33 +201,48 @@ try {
     if(-not $versionOk){Hold 'WINDOWS_VERSION_REVIEW'}
     Emit 'chrome-version' @{path=$exe;fileVersion=$version;productVersion=$vi.ProductVersion;reviewedVersion=$versionOk;floor='2026-12-17 Windows Stable';metadataOnly=$true}
     # Breadth-first enumeration; reject reparse points before descending; bounded full inventory.
+    $script:stage = 'tree-enumeration'
     $queue=[Collections.Generic.Queue[string]]::new();$queue.Enqueue($root)
     $nodes=0;$total=[long]0;$files=0;$signed=0;$unsignedResources=0;$mainObserved=$false
     while($queue.Count){
         $dir=$queue.Dequeue()
         foreach($p in [IO.Directory]::EnumerateFileSystemEntries($dir)){
-            $nodes++;Need ($nodes -le 4000) 'Node count bound'
+            $script:stage = 'tree-node'
+            $nodes++;$script:nodeOrdinal=$nodes;Need ($nodes -le 4000) 'Node count bound'
             $a=Attributes $p;$rel=[IO.Path]::GetRelativePath($root,$p)
+            $script:stage = 'node-acl'
             $acl=AclEvidence $p
             if(($a -band [IO.FileAttributes]::Directory) -ne 0){$queue.Enqueue($p);Emit 'directory' @{path=$rel;acl=$acl};continue}
             $fi=[IO.FileInfo]::new($p);$files++;$total+=$fi.Length;Need ($total -le 4GB) 'Total bytes bound'
+            $script:stage = 'node-links-streams'
             $links=[RRInventoryNative]::Links($p);if($links -ne 1){Hold 'WINDOWS_HARDLINK_REVIEW'}
             $streams=@(Get-Item -LiteralPath $p -Stream * | ForEach-Object {$_.Stream});if(@($streams | Where-Object {$_ -ne ':$DATA'}).Count){Hold 'WINDOWS_ALTERNATE_STREAM_REVIEW'}
+            $script:stage = 'node-hash'
             $hash=(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()
             # Recognize PE by file magic, not extension alone. No executable loading.
+            $script:stage = 'node-pe-signature'
             $machine=PeMachine $p;$mz=$null -ne $machine
             $sig=$null
             if($mz -or [IO.Path]::GetExtension($p) -in @('.exe','.dll','.ocx','.sys','.cpl')){$sig=Signature $p;$signed++}else{$unsignedResources++}
             if($p -eq $exe){$mainObserved=$true;Need ($machine -eq '0x8664' -and $null -ne $sig) 'Main executable evidence incomplete'}
+            $script:stage = 'node-evidence'
             Emit 'file' @{path=$rel;bytes=$fi.Length;sha256=$hash;hardlinks=$links;streams=$streams;acl=$acl;signature=$sig;peMachine=$machine}
         }
     }
+    $script:stage = 'final-evidence'
     Need ($files -gt 0 -and $signed -gt 0 -and $mainObserved) 'Empty runtime evidence'
     Hold 'WINDOWS_UNSIGNED_RESOURCE_MANIFEST_UNANCHORED'
     Hold 'WINDOWS_STANDARD_USER_EFFECTIVE_ACL_UNTESTED'
     Hold 'WINDOWS_NATIVE_SANDBOX_UNTESTED'
     Emit 'disposition' @{inventoryComplete=$true;files=$files;nodes=$nodes;bytes=$total;codeSignatureChecks=$signed;otherResources=$unsignedResources;holds=@($script:holds);securityClearance=$false;browserExecuted=$false;accountCreated=$false;systemMutationAuthorized=$false}
 } catch {
-    Emit 'inventory-hold' @{reason=$_.Exception.Message;holds=@($script:holds);inventoryComplete=$false;securityClearance=$false}
+    $failure=$_
+    $reason=[string]$failure.Exception.Message
+    if($reason.Length -gt 1024){$reason=$reason.Substring(0,1024)}
+    $errorId=[string]$failure.FullyQualifiedErrorId
+    if($errorId.Length -gt 256){$errorId=$errorId.Substring(0,256)}
+    $sourceLine=0
+    if($null -ne $failure.InvocationInfo){$sourceLine=$failure.InvocationInfo.ScriptLineNumber}
+    Emit 'inventory-hold' @{reason=$reason;stage=$script:stage;sourceLine=$sourceLine;errorId=$errorId;exceptionType=$failure.Exception.GetType().FullName;nodeOrdinal=$script:nodeOrdinal;holds=@($script:holds);inventoryComplete=$false;securityClearance=$false}
     exit 1
 }
