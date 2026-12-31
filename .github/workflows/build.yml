@@ -34,14 +34,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Verify approved base, two-file diff, and immutable evidence
         shell: bash
         run: |
           set -euo pipefail
           base=e44b66274f17eebfc02cd0c48cb7e567e211492e
           [[ "$(git rev-parse HEAD)" == "$RR_LH_COMMIT" ]]
-          [[ "$(git show -s --format=%P HEAD)" == "$base" ]]
+          previous=e9256370bb6dc6639264ca3dc0706739dd9e5c1c
+          [[ "$(git show -s --format=%P HEAD)" == "$previous" ]]
+          [[ "$(git show -s --format=%P "$previous")" == "$base" ]]
+          [[ "$(git diff --name-only "$previous" HEAD)" == '.github/workflows/build.yml' ]]
           [[ "$(git diff --name-only "$base" HEAD)" == $'.github/workflows/build.yml\nscripts/lighthouse/run.mjs' ]]
           sha256sum -c <<'HASHES'
           5e617e8667b1b45c16868adb1e18daf5427fc5c427576274af324c4fd12f5efa  .github/workflows/lighthouse.yml
@@ -67,15 +70,37 @@ jobs:
           set -euo pipefail
           printf 'Runner image: %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
           uname -srm
-          test -x "$RR_LH_CHROME"
-          [[ "$(realpath "$RR_LH_CHROME")" == "$RR_LH_CHROME" ]]
-          [[ ! -w "$RR_LH_CHROME" ]]
-          dpkg-query -S "$RR_LH_CHROME" | grep -Fx "google-chrome-stable: $RR_LH_CHROME"
-          dpkg-query -W -f='${Package} ${Version} ${Architecture} ${Status}\n' google-chrome-stable
-          apt-cache policy google-chrome-stable
-          stat -c 'Browser ownership=%u:%g mode=%a bytes=%s' "$RR_LH_CHROME"
-          sha256sum "$RR_LH_CHROME"
-          command -v ss >/dev/null
+          fail() { printf 'INVENTORY HOLD: %s\n' "$1" >&2; exit 1; }
+          printf 'Expected browser: %s\n' "$RR_LH_CHROME"
+          for name in google-chrome-stable google-chrome chromium chromium-browser; do
+            location="$(command -v "$name" || true)"
+            if [[ -n "$location" ]]; then
+              printf 'PATH candidate: %s -> %s\n' "$name" "$location"
+              realpath -- "$location" || true
+            fi
+          done
+          echo 'Installed Google Chrome package metadata:'
+          dpkg-query -W -f='${Package} ${Version} ${Architecture} ${Status}\n' google-chrome-stable || true
+          apt-cache policy google-chrome-stable || true
+          echo 'Package-listed browser paths (discovery only):'
+          dpkg-query -L google-chrome-stable 2>/dev/null | grep -E '/(chrome|google-chrome|google-chrome-stable|chrome-sandbox)$' || true
+          echo 'Expected path metadata:'
+          ls -ld -- "$RR_LH_CHROME" || true
+          stat -c 'Browser ownership=%u:%g mode=%a bytes=%s' -- "$RR_LH_CHROME" || true
+          realpath -- "$RR_LH_CHROME" || true
+          dpkg-query -S "$RR_LH_CHROME" || true
+          [[ -f "$RR_LH_CHROME" ]] || fail 'Expected browser is missing or not a regular file; no alternate selected.'
+          [[ -x "$RR_LH_CHROME" ]] || fail 'Expected browser is not executable.'
+          resolved="$(realpath -- "$RR_LH_CHROME")" || fail 'Canonical browser path could not be resolved.'
+          [[ "$resolved" == "$RR_LH_CHROME" ]] || fail 'Expected browser path resolves elsewhere; independent review required.'
+          [[ ! -w "$RR_LH_CHROME" ]] || fail 'Expected browser is writable by runner user.'
+          owner="$(dpkg-query -S "$RR_LH_CHROME")" || fail 'Package ownership could not be established.'
+          [[ "$owner" == "google-chrome-stable: $RR_LH_CHROME" ]] || fail 'Unexpected package ownership.'
+          dpkg-query -W -f='${Package} ${Version} ${Architecture} ${Status}\n' google-chrome-stable || fail 'Package metadata unavailable.'
+          apt-cache policy google-chrome-stable || fail 'APT policy unavailable.'
+          stat -c 'Browser ownership=%u:%g mode=%a bytes=%s' -- "$RR_LH_CHROME" || fail 'Browser metadata unavailable.'
+          sha256sum -- "$RR_LH_CHROME" || fail 'Browser fingerprint unavailable.'
+          command -v ss >/dev/null || fail 'Required loopback diagnostic utility ss unavailable.'
           if [[ "$RR_LH_STAGE" == inventory ]]; then
             echo 'INVENTORY ONLY: independent signed-package verification required. No browser executed.'
           else
