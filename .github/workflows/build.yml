@@ -1,4 +1,4 @@
-name: RR-LH-001 I11 download-only authentication (never merge)
+name: RR-LH-001 I12 provisioning smoke only (never merge)
 "on":
   pull_request:
     types: [opened]
@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      RR_LH_STAGE: download-only
+      RR_LH_STAGE: provisioning
       RR_LH_COMMIT: ${{ github.event.pull_request.head.sha }}
       RR_LH_SECURITY_CLEARANCE: 'no'
       PUBLIC_RR_INDEXING: 'false'
@@ -25,7 +25,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 6
+          fetch-depth: 7
       - name: Verify accepted ancestry and unchanged candidate files
         shell: bash
         run: |
@@ -36,15 +36,18 @@ jobs:
           authentication=5d77ca4bd990cefc1c6f29ce62f2d30725523712
           diagnostics=4adbeb60a18d413c06c11256e16aac030f613568
           [[ "$(git rev-parse HEAD)" == "$RR_LH_COMMIT" ]]
-          [[ "$(git show -s --format=%P HEAD)" == "$diagnostics" ]]
+          accepted=cdb1a4c9f493feccea7cf1521744957dbe3ab60e
+          [[ "$(git show -s --format=%P HEAD)" == "$accepted" ]]
+          [[ "$(git show -s --format=%P "$accepted")" == "$diagnostics" ]]
           [[ "$(git show -s --format=%P "$diagnostics")" == "$authentication" ]]
           [[ "$(git show -s --format=%P "$authentication")" == "$previous" ]]
           [[ "$(git show -s --format=%P "$previous")" == "$initial" ]]
           [[ "$(git show -s --format=%P "$initial")" == "$base" ]]
-          [[ "$(git diff --name-only "$diagnostics" HEAD)" == '.github/workflows/build.yml' ]]
+          [[ "$(git diff --name-only "$diagnostics" "$accepted")" == '.github/workflows/build.yml' ]]
+          [[ "$(git diff --name-only "$accepted" HEAD)" == $'.github/workflows/build.yml\nscripts/lighthouse/provision.py\nscripts/lighthouse/provision_smoke.py' ]]
           [[ "$(git diff --name-only "$authentication" "$diagnostics")" == '.github/workflows/build.yml' ]]
           [[ "$(git diff --name-only "$previous" "$authentication")" == '.github/workflows/build.yml' ]]
-          [[ "$(git diff --name-only "$base" HEAD)" == $'.github/workflows/build.yml\nscripts/lighthouse/run.mjs' ]]
+          [[ "$(git diff --name-only "$base" HEAD)" == $'.github/workflows/build.yml\nscripts/lighthouse/provision.py\nscripts/lighthouse/provision_smoke.py\nscripts/lighthouse/run.mjs' ]]
           sha256sum -c <<'HASHES'
           5e617e8667b1b45c16868adb1e18daf5427fc5c427576274af324c4fd12f5efa  .github/workflows/lighthouse.yml
           7a35e47fed0564554d735b694d39943420423a64f38934261985bfe61b688d9d  docs/rr-lh-001.md
@@ -54,16 +57,19 @@ jobs:
           93ba547f9d5d334cc1647ee56aeeebf99eb54e647103fe416bed3e699c195556  scripts/lighthouse/assert.mjs
           88caaead2507d2498540b75d4463dcb32cf352a2f227ba158311d4e12741d428  scripts/lighthouse/assert.test.mjs
           dfee0b081866e87a0aaa60e63878c3b0274b8dbb3b71d7b2d7bf14cc245075fc  scripts/lighthouse/run.mjs
+          1a612f10084e13896395e0a737eb5990f78c0cff4a7f23c6a9ab760f12900c53  scripts/lighthouse/provision.py
+          9376843014386a8425d551f3eff06d6dcbac15db13a35486f4c5139a458556d7  scripts/lighthouse/provision_smoke.py
           HASHES
-          [[ "$(id -u)" != 0 && "$RR_LH_STAGE" == download-only && "$RR_LH_SECURITY_CLEARANCE" == no ]]
+          [[ "$(id -u)" != 0 && "$RR_LH_STAGE" == provisioning && "$RR_LH_SECURITY_CLEARANCE" == no ]]
+          printf "Runner image: %s %s\n" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
           for utility in python3 curl gpg dpkg-deb; do command -v "$utility" >/dev/null; done
-      - name: Acquire signed vendor evidence and inspect package without installation
+      - name: Authenticate exact package and run bounded disposable provisioning smoke
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RR_LH_STAGE" == download-only && "$RR_LH_SECURITY_CLEARANCE" == no ]]
+          [[ "$RR_LH_STAGE" == provisioning && "$RR_LH_SECURITY_CLEARANCE" == no ]]
           python3 -I -B - <<'PY'
-          # Download and inspect only. No package scripts, browser or application code execute.
+          # Signed acquisition, then isolated provisioning smoke only. Never execute maintainer scripts.
           import base64
           import datetime as dt
           import email.utils
@@ -376,6 +382,8 @@ jobs:
                           for j in range(0,len(enc),2048):
                               emit('control-bytes', {'path':name,'offset':j,'base64':enc[j:j+2048]})
               require('control' in content, 'Missing package control file')
+              expected={'control':'6072aea9983aa872a4b7831bb0800e87a4f8de5c783ada3f9de51c2a945be35e','postinst':'0c845d0870abe07ccb8fefc68c0fc576abf9c88c47c3164222658ab274dcaa20','postrm':'71f00158eb5ede95296f9096dcaaa69ab28dcad3396a932cd7b34afd4b53dd95','prerm':'cb6cfdf8edb5876b192590649aa59b41092c5b9c311178c3cf69cf64657cf778'}
+              require(set(content)==set(expected) and all(hashlib.sha256(content[n]).hexdigest()==h for n,h in expected.items()),'Control evidence differs from I11F')
               fields = one_record(content['control'])
               require(all(fields.get(k)==pkg.get(k) for k in ('Package','Version','Architecture')), 'Package control identity differs from signed index')
               emit('control-summary',{k:fields.get(k) for k in ('Package','Version','Architecture','Depends','Pre-Depends','Recommends','Conflicts','Breaks','Replaces','Installed-Size')})
@@ -425,6 +433,12 @@ jobs:
           def main():
               require(os.getuid()!=0, 'Elevated execution forbidden')
               now = int(dt.datetime.now(dt.timezone.utc).timestamp())
+              inventory=[]
+              for n in ('/opt/google/chrome','/opt/google/chrome/chrome','/opt/google/chrome/chrome-sandbox'):
+                  try:
+                      st=os.lstat(n);inventory.append({'path':n,'mode':oct(st.st_mode & 0o7777),'uid':st.st_uid,'gid':st.st_gid,'bytes':st.st_size,'writable_by_orchestrator':os.access(n,os.W_OK)})
+                  except FileNotFoundError:inventory.append({'path':n,'missing':True})
+              emit('untrusted-existing-browser-inventory',inventory)
               with tempfile.TemporaryDirectory(prefix='rr-chrome-auth-',dir=os.environ['RUNNER_TEMP']) as tmp:
                   d=Path(tmp)
                   home=d/'gnupg'; home.mkdir(mode=0o700)
@@ -449,7 +463,9 @@ jobs:
                       log_evidence('Release.gpg',sig)
                       status=run_signature(gpg+['--status-fd','1','--verify',str(sig),str(release)])
                   verify_status(status,keys,now)
-                  index_path,h,n=check_release(one_record(release.read_bytes()),now)
+                  release_record=one_record(release.read_bytes())
+                  require(email.utils.parsedate_to_datetime(release_record['Date']).timestamp()>=dt.datetime(2026,12,31,8,36,30,tzinfo=dt.timezone.utc).timestamp(),'Signed Release predates accepted I11F evidence')
+                  index_path,h,n=check_release(release_record,now)
                   index=d/'Packages.index'; download(DIST+index_path,index,n); check_file(index,h,n)
                   if index_path.endswith('.gz'):
                       with gzip.open(index,'rb') as f:
@@ -458,6 +474,7 @@ jobs:
                       raw=index.read_bytes()
                   require(len(raw)<=64*MiB, 'Expanded package index too large')
                   pkg=select_package(raw)
+                  require(pkg['Version']=='159.0.8154.112-1' and int(pkg['Size'])==151773312 and pkg['SHA256'].lower()=='41145cd1d7b45a1e6138cb5dd57af3ceadd500693c011638c9befc8be8cede84','New package requires separate review')
                   emit('signed-package-record',pkg)
                   # Index bytes are logged only after the original signed digest/size checks.
                   log_evidence(index_path,index)
@@ -467,14 +484,20 @@ jobs:
                   control=d/'control.tar'; data=d/'data.tar'
                   archive(deb,control,True); inspect_control(control,pkg)
                   archive(deb,data); inspect_data(data)
-                  emit('disposition',{'signed_metadata_and_package_match':True,'review_of_maintainer_scripts_required':True,
-                                      'installed':False,'executed':False,'browser_security_clearance':False,
-                                      'raw_package_retained':False,'Q08':'hold','Q09':'hold'})
-          
+                  check_file(deb,'41145cd1d7b45a1e6138cb5dd57af3ceadd500693c011638c9befc8be8cede84',151773312)
+                  # Privileged phase is explicitly limited to the reviewed root orchestrator.
+                  # No package scripts, package manager install, Lighthouse or collector invocation.
+                  root_script=Path('scripts/lighthouse/provision.py').read_bytes()
+                  smoke_script=Path('scripts/lighthouse/provision_smoke.py').resolve()
+                  require(hashlib.sha256(root_script).hexdigest()=='1a612f10084e13896395e0a737eb5990f78c0cff4a7f23c6a9ab760f12900c53' and digest(smoke_script)=='9376843014386a8425d551f3eff06d6dcbac15db13a35486f4c5139a458556d7','Helper bytes changed')
+                  p=subprocess.run(['/usr/bin/sudo','-n','/usr/bin/env','-i','PATH=/usr/sbin:/usr/bin:/sbin:/bin','LANG=C','LC_ALL=C','RR_LH_ROOT_SCOPE=I12A-DISPOSABLE','/usr/bin/python3','-I','-B','-',str(deb),str(smoke_script),'9376843014386a8425d551f3eff06d6dcbac15db13a35486f4c5139a458556d7'],input=root_script,timeout=660)
+                  require(p.returncode==0,'Provisioning smoke failed closed')
+                  emit('disposition',{'signed_metadata_and_package_match':True,'provisioning_smoke_pass':True,'browser_security_clearance':False,'lighthouse_executed':False,'Q08':'owner_review','Q09':'owner_review'})
+
           if __name__ == '__main__':
               try:
                   main()
               except Exception as exc:
-                  emit('AUTHENTICATION HOLD', {'reason':str(exc), 'installed':False, 'executed':False})
+                  emit('AUTHENTICATION HOLD', {'reason':str(exc), 'security_clearance':False})
                   raise SystemExit(1)
           PY
