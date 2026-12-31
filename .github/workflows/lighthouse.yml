@@ -1,0 +1,108 @@
+name: RR-LH-001 public diagnostic pilot
+"on":
+  workflow_dispatch:
+    inputs:
+      reviewed_commit:
+        description: Exact reviewed main commit (40 hex characters)
+        required: true
+        type: string
+      scope:
+        description: Explicitly approved synthetic or public preview only
+        type: choice
+        required: true
+        default: synthetic
+        options: [synthetic, public-preview]
+      chrome_version:
+        description: Independently reviewed patched runner Chrome version
+        required: true
+        type: string
+      chrome_sha256:
+        description: Independently reviewed SHA-256 of runner Chrome binary
+        required: true
+        type: string
+      public_only:
+        description: Confirm no confidential content or evidence in this public job
+        type: boolean
+        required: true
+        default: false
+      security_cost_clearance:
+        description: Confirm current runtime security and zero-cost execution clearance
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: rr-lh-public-pilot
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    if: github.repository == 'MrLluminati/ruleandratio' && github.ref == 'refs/heads/main' && github.sha == inputs.reviewed_commit && inputs.public_only && inputs.security_cost_clearance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RR_LH_SCOPE: ${{ inputs.scope }}
+      RR_LH_COMMIT: ${{ inputs.reviewed_commit }}
+      RR_LH_CHROME: /opt/google/chrome/chrome
+      RR_LH_CHROME_VERSION: ${{ inputs.chrome_version }}
+      RR_LH_CHROME_SHA256: ${{ inputs.chrome_sha256 }}
+      RR_LH_PUBLIC_ONLY: 'yes'
+      RR_LH_SECURITY_CLEARANCE: 'yes'
+      PUBLIC_RR_INDEXING: 'false'
+      PUBLIC_RR_SITE_URL: ''
+      NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+      NPM_CONFIG_STRICT_SSL: 'true'
+    steps:
+      - name: Check out exact reviewed public commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Use exact reviewed Node version, no dependency caching
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - name: Fail closed before installing on mismatched environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$RR_LH_COMMIT" ]]
+          [[ "$(id -u)" != 0 ]]
+          [[ "$(node --version)" == v26.15.1 ]]
+          [[ "$RR_LH_CHROME_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]
+          [[ "$RR_LH_CHROME_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RR_LH_SCOPE" == synthetic || "$RR_LH_SCOPE" == public-preview ]]
+          test -x "$RR_LH_CHROME"
+          [[ "$(sha256sum "$RR_LH_CHROME" | cut -d' ' -f1)" == "${RR_LH_CHROME_SHA256,,}" ]]
+          command -v ss >/dev/null
+      - name: Validate isolated lock and install without lifecycle scripts
+        working-directory: scripts/lighthouse
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c <<'HASHES'
+          2cc6940dd8624456842c987f72f39de30a6ab2703fc5810699d3a9d11b6727b6  package.json
+          a23e96cf7f24f2c9df59f7ec52e87d4d37ce9f976f982451efb3c670c17e10dd  package-lock.json
+          8720d7b51739927d6567294908fe6b933bb6cea43b1062b93ca11f79b6f99a14  config.mjs
+          93ba547f9d5d334cc1647ee56aeeebf99eb54e647103fe416bed3e699c195556  assert.mjs
+          88caaead2507d2498540b75d4463dcb32cf352a2f227ba158311d4e12741d428  assert.test.mjs
+          HASHES
+          npm ci --ignore-scripts --include=dev --no-audit --no-fund --engine-strict
+          npm audit --audit-level=low
+          npm audit signatures
+          node --test assert.test.mjs
+      - name: Fresh public non-indexing build (not a deployment)
+        if: inputs.scope == 'public-preview'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=low
+          npm run build
+          test -f dist/index.html
+          test -f dist/education/msmed-act-section-16/index.html
+          test ! -e dist/sitemap.xml
+          test ! -e dist/rss.xml
+      - name: Run guarded diagnostic, no report upload
+        run: node scripts/lighthouse/run.mjs
