@@ -1,4 +1,4 @@
-name: RR-LH-001 I12 provisioning smoke only (never merge)
+name: RR-LH-001 I12E Windows inventory only (never merge)
 "on":
   pull_request:
     types: [opened]
@@ -9,495 +9,66 @@ concurrency:
   group: rr-lh-disposable-proof
   cancel-in-progress: false
 jobs:
-  authenticate:
+  inventory:
     if: github.repository == 'MrLluminati/ruleandratio' && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.action == 'opened' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository && github.head_ref == 'rr-lh-001-proof-disposable' && github.base_ref == 'rr-lh-001-i06' && github.event.pull_request.base.sha == 'e44b66274f17eebfc02cd0c48cb7e567e211492e'
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     timeout-minutes: 20
     env:
-      RR_LH_STAGE: provisioning
+      RR_LH_STAGE: windows-inventory
       RR_LH_COMMIT: ${{ github.event.pull_request.head.sha }}
       RR_LH_SECURITY_CLEARANCE: 'no'
       PUBLIC_RR_INDEXING: 'false'
       PUBLIC_RR_SITE_URL: ''
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
     steps:
       - name: Check out exact disposable head
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 7
-      - name: Verify accepted ancestry and unchanged candidate files
-        shell: bash
+          fetch-depth: 8
+      - name: Verify exact ancestry, scope and byte hashes
+        shell: pwsh
         run: |
-          set -euo pipefail
-          base=e44b66274f17eebfc02cd0c48cb7e567e211492e
-          initial=e9256370bb6dc6639264ca3dc0706739dd9e5c1c
-          previous=a3afa78b6bc4f13bde9566518e3c85ae6203d60c
-          authentication=5d77ca4bd990cefc1c6f29ce62f2d30725523712
-          diagnostics=4adbeb60a18d413c06c11256e16aac030f613568
-          [[ "$(git rev-parse HEAD)" == "$RR_LH_COMMIT" ]]
-          accepted=cdb1a4c9f493feccea7cf1521744957dbe3ab60e
-          [[ "$(git show -s --format=%P HEAD)" == "$accepted" ]]
-          [[ "$(git show -s --format=%P "$accepted")" == "$diagnostics" ]]
-          [[ "$(git show -s --format=%P "$diagnostics")" == "$authentication" ]]
-          [[ "$(git show -s --format=%P "$authentication")" == "$previous" ]]
-          [[ "$(git show -s --format=%P "$previous")" == "$initial" ]]
-          [[ "$(git show -s --format=%P "$initial")" == "$base" ]]
-          [[ "$(git diff --name-only "$diagnostics" "$accepted")" == '.github/workflows/build.yml' ]]
-          [[ "$(git diff --name-only "$accepted" HEAD)" == $'.github/workflows/build.yml\nscripts/lighthouse/provision.py\nscripts/lighthouse/provision_smoke.py' ]]
-          [[ "$(git diff --name-only "$authentication" "$diagnostics")" == '.github/workflows/build.yml' ]]
-          [[ "$(git diff --name-only "$previous" "$authentication")" == '.github/workflows/build.yml' ]]
-          [[ "$(git diff --name-only "$base" HEAD)" == $'.github/workflows/build.yml\nscripts/lighthouse/provision.py\nscripts/lighthouse/provision_smoke.py\nscripts/lighthouse/run.mjs' ]]
-          sha256sum -c <<'HASHES'
-          5e617e8667b1b45c16868adb1e18daf5427fc5c427576274af324c4fd12f5efa  .github/workflows/lighthouse.yml
-          7a35e47fed0564554d735b694d39943420423a64f38934261985bfe61b688d9d  docs/rr-lh-001.md
-          2cc6940dd8624456842c987f72f39de30a6ab2703fc5810699d3a9d11b6727b6  scripts/lighthouse/package.json
-          a23e96cf7f24f2c9df59f7ec52e87d4d37ce9f976f982451efb3c670c17e10dd  scripts/lighthouse/package-lock.json
-          8720d7b51739927d6567294908fe6b933bb6cea43b1062b93ca11f79b6f99a14  scripts/lighthouse/config.mjs
-          93ba547f9d5d334cc1647ee56aeeebf99eb54e647103fe416bed3e699c195556  scripts/lighthouse/assert.mjs
-          88caaead2507d2498540b75d4463dcb32cf352a2f227ba158311d4e12741d428  scripts/lighthouse/assert.test.mjs
-          dfee0b081866e87a0aaa60e63878c3b0274b8dbb3b71d7b2d7bf14cc245075fc  scripts/lighthouse/run.mjs
-          1a612f10084e13896395e0a737eb5990f78c0cff4a7f23c6a9ab760f12900c53  scripts/lighthouse/provision.py
-          9376843014386a8425d551f3eff06d6dcbac15db13a35486f4c5139a458556d7  scripts/lighthouse/provision_smoke.py
-          HASHES
-          [[ "$(id -u)" != 0 && "$RR_LH_STAGE" == provisioning && "$RR_LH_SECURITY_CLEARANCE" == no ]]
-          printf "Runner image: %s %s\n" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
-          for utility in python3 curl gpg dpkg-deb; do command -v "$utility" >/dev/null; done
-      - name: Authenticate exact package and run bounded disposable provisioning smoke
-        shell: bash
+          $ErrorActionPreference = 'Stop'
+          function GitValue([string[]]$ArgsList) {
+            $v = & git @ArgsList
+            if ($LASTEXITCODE -ne 0) { throw 'Git identity check failed' }
+            return $v
+          }
+          function Need([bool]$Condition,[string]$Reason) { if (-not $Condition) { throw $Reason } }
+          $accepted='d646f90d7da6d89b74cedecbadebc6966eafa52e'
+          $base='e44b66274f17eebfc02cd0c48cb7e567e211492e'
+          Need ((GitValue @('rev-parse','HEAD')) -ceq $env:RR_LH_COMMIT) 'Head mismatch'
+          Need ((GitValue @('show','-s','--format=%P','HEAD')) -ceq $accepted) 'Parent mismatch'
+          $ancestry=@('cdb1a4c9f493feccea7cf1521744957dbe3ab60e','4adbeb60a18d413c06c11256e16aac030f613568','5d77ca4bd990cefc1c6f29ce62f2d30725523712','a3afa78b6bc4f13bde9566518e3c85ae6203d60c','e9256370bb6dc6639264ca3dc0706739dd9e5c1c',$base)
+          $p=$accepted
+          foreach($q in $ancestry){Need ((GitValue @('show','-s','--format=%P',$p)) -ceq $q) 'Historical parent mismatch';$p=$q}
+          $delta=@(GitValue @('diff','--name-only',$accepted,'HEAD'))
+          Need (($delta -join '|') -ceq '.github/workflows/build.yml|scripts/lighthouse/windows_inventory.ps1|scripts/lighthouse/windows_inventory_native.cs') 'Unexpected candidate paths'
+          $all=@(GitValue @('diff','--name-only',$base,'HEAD'))
+          Need (($all -join '|') -ceq '.github/workflows/build.yml|scripts/lighthouse/provision.py|scripts/lighthouse/provision_smoke.py|scripts/lighthouse/run.mjs|scripts/lighthouse/windows_inventory.ps1|scripts/lighthouse/windows_inventory_native.cs') 'Unexpected cumulative paths'
+          $pins=@{
+            '.github/workflows/lighthouse.yml'='5e617e8667b1b45c16868adb1e18daf5427fc5c427576274af324c4fd12f5efa'
+            'docs/rr-lh-001.md'='7a35e47fed0564554d735b694d39943420423a64f38934261985bfe61b688d9d'
+            'scripts/lighthouse/package.json'='2cc6940dd8624456842c987f72f39de30a6ab2703fc5810699d3a9d11b6727b6'
+            'scripts/lighthouse/package-lock.json'='a23e96cf7f24f2c9df59f7ec52e87d4d37ce9f976f982451efb3c670c17e10dd'
+            'scripts/lighthouse/config.mjs'='8720d7b51739927d6567294908fe6b933bb6cea43b1062b93ca11f79b6f99a14'
+            'scripts/lighthouse/assert.mjs'='93ba547f9d5d334cc1647ee56aeeebf99eb54e647103fe416bed3e699c195556'
+            'scripts/lighthouse/assert.test.mjs'='88caaead2507d2498540b75d4463dcb32cf352a2f227ba158311d4e12741d428'
+            'scripts/lighthouse/run.mjs'='dfee0b081866e87a0aaa60e63878c3b0274b8dbb3b71d7b2d7bf14cc245075fc'
+            'scripts/lighthouse/provision.py'='1a612f10084e13896395e0a737eb5990f78c0cff4a7f23c6a9ab760f12900c53'
+            'scripts/lighthouse/provision_smoke.py'='9376843014386a8425d551f3eff06d6dcbac15db13a35486f4c5139a458556d7'
+            'scripts/lighthouse/windows_inventory.ps1'='2a7d14d42c4e066f683c05f487f469156c97ae5cf1e15c6d7e15a4b2c19a6917'
+            'scripts/lighthouse/windows_inventory_native.cs'='e89862bed672a364d00198294b6dfad30e9b2b05f7cc29ff8018feb60df391fd'
+          }
+          foreach($path in $pins.Keys){Need ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $pins[$path]) ('Exact byte mismatch: '+$path)}
+          Need ($env:RR_LH_STAGE -eq 'windows-inventory' -and $env:RR_LH_SECURITY_CLEARANCE -eq 'no' -and $env:RUNNER_OS -eq 'Windows') 'Scope mismatch'
+          Write-Output 'Exact candidate ancestry and file hashes verified.'
+      - name: Read-only Windows inventory and trust diagnostics
+        shell: pwsh
         run: |
-          set -euo pipefail
-          [[ "$RR_LH_STAGE" == provisioning && "$RR_LH_SECURITY_CLEARANCE" == no ]]
-          python3 -I -B - <<'PY'
-          # Signed acquisition, then isolated provisioning smoke only. Never execute maintainer scripts.
-          import base64
-          import datetime as dt
-          import email.utils
-          import gzip
-          import hashlib
-          import json
-          import os
-          from pathlib import Path, PurePosixPath
-          import re
-          import resource
-          import subprocess
-          import tarfile
-          import tempfile
-          
-          PRIMARY = 'EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796'
-          FLOOR = (159, 0, 8154, 112)  # reviewed 17 December 2026 Linux security release
-          ORIGIN = 'https://dl.google.com'
-          REPO = ORIGIN + '/linux/chrome/deb/'
-          DIST = REPO + 'dists/stable/'
-          MiB = 1024 * 1024
-          MAX_DEB = 512 * MiB
-          MAX_ARCHIVE = 2048 * MiB
-          MAX_EVIDENCE = 256 * 1024
-          SHA256 = re.compile(r'[0-9a-fA-F]{64}')
-          BAD_STATUS = {'BADSIG','ERRSIG','EXPSIG','EXPKEYSIG','REVKEYSIG','KEYEXPIRED',
-                        'SIGEXPIRED','KEYREVOKED','NO_PUBKEY','NODATA','FAILURE','ERROR','BADARMOR'}
-          
-          
-          def require(condition, message):
-              if not condition:
-                  raise RuntimeError(message)
-          
-          
-          def emit(kind, value):
-              # Single-line JSON; never render untrusted vendor bytes as runner commands.
-              print('RR_VENDOR ' + json.dumps({'kind': kind, 'data': value}, ensure_ascii=True,
-                                              sort_keys=True), flush=True)
-          
-          
-          def digest(path):
-              with path.open('rb') as f:
-                  return hashlib.file_digest(f, 'sha256').hexdigest()
-          
-          
-          def download(url, path, cap, allow_404=False):
-              require(url.startswith(ORIGIN + '/'), 'Unapproved download origin')
-              p = subprocess.run(['curl','-q','--proto','=https','--tlsv1.2','--fail',
-                                  '--silent','--show-error','--connect-timeout','15','--max-time','300',
-                                  '--max-filesize',str(cap),'--output',str(path),'--write-out','%{http_code}',url],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=310)
-              code = p.stdout.decode('ascii', errors='replace').strip()
-              if allow_404 and code == '404' and p.returncode == 22:
-                  path.unlink(missing_ok=True)
-                  return False
-              require(p.returncode == 0 and code == '200', 'Vendor download failed: HTTP ' + code + ' curl=' + str(p.returncode))
-              require(path.is_file() and 0 < path.stat().st_size <= cap, 'Download size outside approved cap')
-              emit('download', {'url':url,'bytes':path.stat().st_size,'sha256':digest(path)})
-              return True
-          
-          
-          def run(args, timeout=60):
-              p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-              require(p.returncode == 0, 'Inspection command failed: ' + Path(args[0]).name + ' exit=' + str(p.returncode))
-              return p.stdout
-          
-          
-          def deb822(raw):
-              """Parse strict, unfolded Debian control stanzas; reject duplicate fields."""
-              records, record, key = [], {}, None
-              for line in raw.decode('utf-8', errors='strict').splitlines():
-                  if not line.strip():
-                      if record:
-                          records.append(record)
-                      record, key = {}, None
-                  elif line[0] in ' \t':
-                      require(key is not None, 'Orphan control continuation')
-                      record[key] += '\n' + line.strip()
-                  else:
-                      key, sep, value = line.partition(':')
-                      require(sep and re.fullmatch(r'[A-Za-z0-9-]+', key) and key not in record,
-                              'Malformed or duplicate control field')
-                      record[key] = value.strip()
-              if record:
-                  records.append(record)
-              return records
-          
-          
-          def one_record(raw):
-              records = deb822(raw)
-              require(len(records) == 1, 'Expected exactly one metadata stanza')
-              return records[0]
-          
-          
-          def valid_key_fingerprints(listing, now):
-              # Keep authenticated GnuPG key-list records, not merely a Boolean map:
-              # KEYEXPIRED has no fingerprint and must be correlated to unused subkeys.
-              result, entry, primary = {}, None, None
-              for line in listing.decode('utf-8', errors='strict').splitlines():
-                  fields = line.split(':')
-                  if fields[0] in ('pub','sub'):
-                      require(entry is None and len(fields) > 11, 'Incomplete key record')
-                      require(fields[5].isdigit() and (not fields[6] or fields[6].isdigit()),
-                              'Invalid key lifecycle timestamp')
-                      entry = {'role':fields[0], 'validity':fields[1], 'created':int(fields[5]),
-                               'expires':int(fields[6] or 0), 'capabilities':fields[11]}
-                  elif fields[0] == 'fpr' and entry:
-                      require(len(fields)>9 and re.fullmatch(r'[0-9A-Fa-f]{40}',fields[9]), 'Invalid key fingerprint record')
-                      fp = fields[9].upper()
-                      if entry['role'] == 'pub':
-                          primary = fp
-                      if primary == PRIMARY:
-                          require(fp not in result, 'Duplicate key fingerprint record')
-                          entry['valid'] = (entry['validity'] not in {'r','e','d','i'} and 'D' not in entry['capabilities']
-                                            and entry['created'] <= now and (not entry['expires'] or entry['expires'] > now))
-                          result[fp] = entry
-                      entry = None
-              require(entry is None, 'Incomplete key fingerprint record')
-              require(PRIMARY in result and result[PRIMARY]['role']=='pub' and result[PRIMARY]['valid'] is True,
-                      'Pinned active primary unavailable or invalid')
-              return result
-          
-          def signature_rows(raw):
-              return [line.split() for line in raw.decode('utf-8', errors='strict').splitlines()
-                      if line.startswith('[GNUPG:] ')]
-          
-          
-          def rejected_statuses(rows):
-              return sorted({x[1] for x in rows if len(x)>1 and x[1] in BAD_STATUS})
-          
-          
-          def run_signature(args, timeout=60):
-              # Same GPG invocation and mandatory zero exit status. Record machine-readable
-              # evidence BEFORE enforcing the exit/status gates, including on failure.
-              # Status data are vendor-public, JSON/base64 framed; stderr is not exposed.
-              p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-              raw = p.stdout
-              emit('gpg-process', {'exit':p.returncode,'status_bytes':len(raw),
-                                   'status_sha256':hashlib.sha256(raw).hexdigest(),
-                                   'stderr_bytes':len(p.stderr),'stderr_sha256':hashlib.sha256(p.stderr).hexdigest()})
-              require(len(raw) <= 64*1024, 'GPG status evidence exceeds approved cap')
-              encoded = base64.b64encode(raw).decode('ascii')
-              for i in range(0,len(encoded),2048):
-                  emit('gpg-status-bytes', {'offset':i,'base64':encoded[i:i+2048],
-                                            'sha256':hashlib.sha256(raw).hexdigest(),'total_bytes':len(raw)})
-              rows = signature_rows(raw)
-              rejected = rejected_statuses(rows)
-              emit('gpg-status-summary', {'codes':[x[1] for x in rows if len(x)>1],
-                                          'rejected':rejected,'conditional_statuses':['KEYEXPIRED'] if 'KEYEXPIRED' in rejected else [],'validsig_count':sum(len(x)>1 and x[1]=='VALIDSIG' for x in rows),
-                                          'authenticated':False})
-              require(p.returncode == 0, 'GPG verification command failed: exit=' + str(p.returncode)
-                      + '; rejected statuses=' + (','.join(rejected) or 'none reported'))
-              return raw
-          
-          
-          def verify_status(raw, keys, now):
-              rows = signature_rows(raw)
-              # Retain all original BAD_STATUS names in evidence. Only KEYEXPIRED is
-              # conditional, and only after proving that it describes unused expired
-              # subkeys rather than the actual signer (GnuPG doc/DETAILS).
-              rejected = set(rejected_statuses(rows)) - {'KEYEXPIRED'}
-              require(not rejected, 'Rejected GPG signature status: ' + ','.join(sorted(rejected)))
-              valid = [x for x in rows if len(x)>1 and x[1]=='VALIDSIG']
-              good = [x for x in rows if len(x)>1 and x[1]=='GOODSIG']
-              require(len(valid)==1 and len(good)==1, 'Expected one valid and good signature')
-              sig = valid[0]
-              require(len(sig)>=12 and sig[11].upper()==PRIMARY, 'Wrong primary fingerprint')
-              signer = sig[2].upper()
-              require(re.fullmatch(r'[0-9A-F]{40}',signer) and len(good[0])>=3
-                      and good[0][2].upper() in {signer,signer[-16:]}, 'GOODSIG and VALIDSIG signer mismatch')
-              primary = keys.get(PRIMARY)
-              signing = keys.get(signer)
-              require(primary is not None and primary['role']=='pub' and primary['valid'] is True,
-                      'Pinned primary expired, revoked or invalid')
-              require(signing is not None and signing['valid'] is True and 's' in signing['capabilities'],
-                      'Actual signer expired, revoked, disabled, invalid or not signing-capable')
-              require(sig[9] in {'8','9','10'}, 'Signature digest weaker than approved SHA-256 family')
-              signed_at, sig_expiry = int(sig[4]), int(sig[5])
-              require(max(primary['created'],signing['created'])<=signed_at<=now+300
-                      and (sig_expiry==0 or sig_expiry>now), 'Signature time invalid')
-              for k in (primary,signing):
-                  require(k['validity'] not in {'r','e','d','i'} and 'D' not in k['capabilities']
-                          and k['created']<=now and (not k['expires'] or (k['expires']>now and signed_at<k['expires'])),
-                          'Primary or actual signer lifecycle invalid')
-              historical = []
-              for row in rows:
-                  if len(row)>1 and row[1]=='KEYEXPIRED':
-                      require(len(row)==3 and row[2].isdigit(), 'Unattributed KEYEXPIRED timestamp')
-                      expiry = int(row[2])
-                      matches = [(fp,k) for fp,k in keys.items() if k['expires']==expiry]
-                      require(0<expiry<=now and matches and all(fp not in {PRIMARY,signer}
-                              and k['role']=='sub' and k['validity']=='e' and k['valid'] is False
-                              for fp,k in matches), 'KEYEXPIRED is not exclusively attributable to unused expired subkeys')
-                      historical.extend(fp for fp,k in matches)
-              emit('historical-expiry-attribution', {'unused_expired_subkeys':sorted(set(historical)),
-                                                   'actual_signer':signer, 'primary':PRIMARY})
-              emit('signature', {'primary':sig[11], 'signer':sig[2], 'signed_at_epoch':sig[4],
-                                 'hash_algorithm':sig[9], 'expires_epoch':sig[5],
-                                 'primary_key_expires':primary['expires'], 'signing_key_expires':signing['expires']})
-          
-          def check_release(record, now):
-              require(record.get('Suite') == 'stable' and record.get('Codename','stable') == 'stable', 'Unexpected release suite')
-              require('amd64' in record.get('Architectures','').split() and 'main' in record.get('Components','').split(), 'Unexpected release architecture/component')
-              date = email.utils.parsedate_to_datetime(record['Date'])
-              require(date.tzinfo is not None, 'Release date lacks timezone')
-              age = now - date.timestamp()
-              require(-300 <= age <= 14 * 86400, 'Release metadata too old or future-dated')
-              until = record.get('Valid-Until')
-              if until:
-                  expiry = email.utils.parsedate_to_datetime(until)
-                  require(expiry.tzinfo is not None and expiry.timestamp() >= now and expiry >= date, 'Release expiry invalid')
-              emit('release-freshness', {'date':record['Date'],'valid_until':until,
-                                         'age_seconds':round(age),'maximum_age_days':14,
-                                         'qualification':None if until else 'No signed Valid-Until; bounded date check only'})
-              checks = {}
-              for line in record['SHA256'].splitlines():
-                  if not line.strip():
-                      continue
-                  fields = line.split()
-                  require(len(fields)==3 and SHA256.fullmatch(fields[0]) and fields[1].isdigit(), 'Invalid signed SHA256 row')
-                  h, n, path = fields
-                  require(path not in checks, 'Duplicate signed index path')
-                  checks[path] = (h.lower(), int(n))
-              for path in ('main/binary-amd64/Packages.gz','main/binary-amd64/Packages'):
-                  if path in checks:
-                      h, n = checks[path]
-                      require(0 < n <= 16 * MiB, 'Index exceeds approved limit')
-                      return path, h, n
-              raise RuntimeError('No approved SHA256-index entry')
-          
-          
-          def check_file(path, sha, size):
-              require(path.stat().st_size == size, 'Signed size mismatch: ' + path.name)
-              require(digest(path) == sha, 'Signed SHA256 mismatch: ' + path.name)
-          
-          
-          def select_package(raw):
-              entries = [r for r in deb822(raw) if r.get('Package') == 'google-chrome-stable'
-                         and r.get('Architecture') == 'amd64']
-              require(len(entries) == 1, 'Package record missing or ambiguous')
-              p = entries[0]
-              ver = p.get('Version','')
-              m = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)\.(\d+)-(\d+)', ver)
-              require(m is not None and tuple(map(int,m.groups()[:4])) >= FLOOR, 'Package below independently reviewed patch floor or invalid version')
-              require(SHA256.fullmatch(p.get('SHA256','')) is not None and p.get('Size','').isdigit(), 'No exact package SHA256 or size')
-              size = int(p['Size'])
-              require(0 < size <= MAX_DEB, 'Package exceeds approved download cap')
-              filename = p.get('Filename','')
-              expected = 'google-chrome-stable_' + ver + '_amd64.deb'
-              require(filename == 'pool/main/g/google-chrome-stable/' + expected, 'Unexpected vendor package path; no substitute')
-              return p
-          
-          
-          def log_evidence(name, path):
-              raw = path.read_bytes()
-              require(len(raw) <= MAX_EVIDENCE, 'Exact metadata exceeds log evidence cap: ' + name)
-              encoded = base64.b64encode(raw).decode('ascii')
-              for i in range(0,len(encoded),2048):
-                  emit('metadata-bytes', {'name':name,'offset':i,'base64':encoded[i:i+2048],
-                                          'sha256':hashlib.sha256(raw).hexdigest(),'total_bytes':len(raw)})
-          
-          
-          def archive(deb, output, control=False):
-              limit = 8 * MiB if control else MAX_ARCHIVE
-              def restrict_size():
-                  resource.setrlimit(resource.RLIMIT_FSIZE, (limit,limit))
-              with output.open('xb') as out:
-                  proc = subprocess.run(['dpkg-deb','--ctrl-tarfile' if control else '--fsys-tarfile',str(deb)],
-                                        stdout=out,stderr=subprocess.PIPE,timeout=240,preexec_fn=restrict_size)
-              require(proc.returncode==0 and 0 < output.stat().st_size <= limit, 'Debian archive inspection failed or oversized')
-          
-          
-          def member_name(member):
-              name = member.name
-              if name in ('.','./'):
-                  return '.'
-              if name.startswith('./'):
-                  name = name[2:]
-              name = name.rstrip('/')
-              require(name and not name.startswith('/') and not any(x in ('','.','..') for x in name.split('/'))
-                      and not any(ord(c)<32 or ord(c)==127 for c in name), 'Unsafe archive member path')
-              return name
-          
-          
-          def inspect_control(path, pkg):
-              seen, content, total = set(), {}, 0
-              with tarfile.open(path,'r:') as tar:
-                  for i, member in enumerate(tar):
-                      require(i < 256, 'Too many control members')
-                      name = member_name(member)
-                      require(name not in seen, 'Duplicate control member')
-                      seen.add(name)
-                      if name == '.':
-                          require(member.isdir(), 'Unexpected control root')
-                          continue
-                      require(member.isfile() and '/' not in name and member.size <= MAX_EVIDENCE,
-                              'Unexpected control member type/path/size')
-                      total += member.size
-                      require(total <= MAX_EVIDENCE, 'Control evidence exceeds log cap')
-                      with tar.extractfile(member) as f:
-                          data = f.read()
-                      require(len(data)==member.size, 'Short control member')
-                      content[name] = data
-                      emit('control-member', {'path':name,'mode':oct(member.mode),'uid':member.uid,
-                                              'gid':member.gid,'sha256':hashlib.sha256(data).hexdigest(),
-                                              'bytes':len(data)})
-                      # md5sums is inventory, not a maintainer script or a security proof.
-                      # Preserve all other control files exactly as bounded base64 chunks for review.
-                      if name != 'md5sums':
-                          enc = base64.b64encode(data).decode('ascii')
-                          for j in range(0,len(enc),2048):
-                              emit('control-bytes', {'path':name,'offset':j,'base64':enc[j:j+2048]})
-              require('control' in content, 'Missing package control file')
-              expected={'control':'6072aea9983aa872a4b7831bb0800e87a4f8de5c783ada3f9de51c2a945be35e','postinst':'0c845d0870abe07ccb8fefc68c0fc576abf9c88c47c3164222658ab274dcaa20','postrm':'71f00158eb5ede95296f9096dcaaa69ab28dcad3396a932cd7b34afd4b53dd95','prerm':'cb6cfdf8edb5876b192590649aa59b41092c5b9c311178c3cf69cf64657cf778'}
-              require(set(content)==set(expected) and all(hashlib.sha256(content[n]).hexdigest()==h for n,h in expected.items()),'Control evidence differs from I11F')
-              fields = one_record(content['control'])
-              require(all(fields.get(k)==pkg.get(k) for k in ('Package','Version','Architecture')), 'Package control identity differs from signed index')
-              emit('control-summary',{k:fields.get(k) for k in ('Package','Version','Architecture','Depends','Pre-Depends','Recommends','Conflicts','Breaks','Replaces','Installed-Size')})
-              emit('maintainer-review-required', {'members':sorted(seen), 'scripts_executed':False})
-          
-          
-          def inspect_data(path):
-              seen, holds, required, count = set(), [], {}, 0
-              prefix = 'opt/google/chrome'
-              critical = {prefix+'/chrome',prefix+'/chrome-sandbox'}
-              # No filesystem extraction. Read regular-file streams only; never follow links.
-              with tarfile.open(path,'r:') as tar:
-                  for i, member in enumerate(tar):
-                      require(i < 12000, 'Too many data members')
-                      name = member_name(member)
-                      require(name not in seen, 'Duplicate archive member')
-                      seen.add(name)
-                      if name == '.':
-                          require(member.isdir(), 'Unexpected data root')
-                          continue
-                      require(member.isfile() or member.isdir() or member.issym() or member.islnk(), 'Special archive member rejected')
-                      entry = {'path':name,'mode':oct(member.mode),'uid':member.uid,'gid':member.gid,'size':member.size}
-                      if member.isfile():
-                          with tar.extractfile(member) as f:
-                              entry['sha256'] = hashlib.file_digest(f,'sha256').hexdigest()
-                          count += 1
-                      elif member.issym() or member.islnk():
-                          entry['link_target'] = member.linkname
-                          entry['type'] = 'symlink' if member.issym() else 'hardlink'
-                      else:
-                          entry['type'] = 'directory'
-                      if member.isfile() or member.isdir():
-                          if member.uid != 0 or member.gid != 0 or member.mode & 0o022:
-                              holds.append(name)
-                      if name in critical:
-                          require(member.isfile() and member.mode & 0o111 and member.uid == member.gid == 0,
-                                  'Critical browser member is not a root-owned executable regular file')
-                          required[name]=entry
-                      emit('data-member',entry)
-              require(set(required)==critical, 'Required Chrome binary/helper missing')
-              emit('browser-fingerprints',required)
-              emit('data-summary', {'members':len(seen),'regular_files_hashed':count,
-                                    'unsafe_owner_or_write_modes':holds,'actual_runner_integrity_verified':False})
-              require(not holds, 'Vendor archive contains non-root ownership or group/world-writable regular files/directories')
-          
-          
-          def main():
-              require(os.getuid()!=0, 'Elevated execution forbidden')
-              now = int(dt.datetime.now(dt.timezone.utc).timestamp())
-              inventory=[]
-              for n in ('/opt/google/chrome','/opt/google/chrome/chrome','/opt/google/chrome/chrome-sandbox'):
-                  try:
-                      st=os.lstat(n);inventory.append({'path':n,'mode':oct(st.st_mode & 0o7777),'uid':st.st_uid,'gid':st.st_gid,'bytes':st.st_size,'writable_by_orchestrator':os.access(n,os.W_OK)})
-                  except FileNotFoundError:inventory.append({'path':n,'missing':True})
-              emit('untrusted-existing-browser-inventory',inventory)
-              with tempfile.TemporaryDirectory(prefix='rr-chrome-auth-',dir=os.environ['RUNNER_TEMP']) as tmp:
-                  d=Path(tmp)
-                  home=d/'gnupg'; home.mkdir(mode=0o700)
-                  key=d/'vendor.key'; release=d/'Release'
-                  download(ORIGIN+'/linux/linux_signing_key.pub',key,128*1024)
-                  # Retain bounded vendor-public bytes even on authentication failure.
-                  # Evidence logging is not a statement of authenticity.
-                  log_evidence('vendor.key',key)
-                  gpg=['gpg','--no-options','--batch','--no-tty','--homedir',str(home),'--no-auto-key-retrieve']
-                  run(gpg+['--import-options','import-minimal','--import',str(key)])
-                  keys=valid_key_fingerprints(run(gpg+['--with-colons','--fingerprint','--with-subkey-fingerprint','--list-keys',PRIMARY]),now)
-                  emit('key-inventory',{'primary':PRIMARY,'fingerprints':{fp:k['valid'] for fp,k in keys.items()},
-                                        'key_records':keys,'key_sha256':digest(key)})
-                  signed=d/'InRelease'
-                  if download(DIST+'InRelease',signed,MAX_EVIDENCE,allow_404=True):
-                      log_evidence('InRelease',signed)
-                      status=run_signature(gpg+['--status-fd','1','--output',str(release),'--decrypt',str(signed)])
-                  else:
-                      download(DIST+'Release',release,MAX_EVIDENCE)
-                      sig=d/'Release.gpg'; download(DIST+'Release.gpg',sig,128*1024)
-                      log_evidence('Release',release)
-                      log_evidence('Release.gpg',sig)
-                      status=run_signature(gpg+['--status-fd','1','--verify',str(sig),str(release)])
-                  verify_status(status,keys,now)
-                  release_record=one_record(release.read_bytes())
-                  require(email.utils.parsedate_to_datetime(release_record['Date']).timestamp()>=dt.datetime(2026,12,31,8,36,30,tzinfo=dt.timezone.utc).timestamp(),'Signed Release predates accepted I11F evidence')
-                  index_path,h,n=check_release(release_record,now)
-                  index=d/'Packages.index'; download(DIST+index_path,index,n); check_file(index,h,n)
-                  if index_path.endswith('.gz'):
-                      with gzip.open(index,'rb') as f:
-                          raw=f.read(64*MiB+1)
-                  else:
-                      raw=index.read_bytes()
-                  require(len(raw)<=64*MiB, 'Expanded package index too large')
-                  pkg=select_package(raw)
-                  require(pkg['Version']=='159.0.8154.112-1' and int(pkg['Size'])==151773312 and pkg['SHA256'].lower()=='41145cd1d7b45a1e6138cb5dd57af3ceadd500693c011638c9befc8be8cede84','New package requires separate review')
-                  emit('signed-package-record',pkg)
-                  # Index bytes are logged only after the original signed digest/size checks.
-                  log_evidence(index_path,index)
-                  deb=d/'chrome.deb'; download(REPO+pkg['Filename'],deb,int(pkg['Size']))
-                  check_file(deb,pkg['SHA256'].lower(),int(pkg['Size']))
-                  emit('verified-package',{'version':pkg['Version'],'sha256':digest(deb),'bytes':deb.stat().st_size})
-                  control=d/'control.tar'; data=d/'data.tar'
-                  archive(deb,control,True); inspect_control(control,pkg)
-                  archive(deb,data); inspect_data(data)
-                  check_file(deb,'41145cd1d7b45a1e6138cb5dd57af3ceadd500693c011638c9befc8be8cede84',151773312)
-                  # Privileged phase is explicitly limited to the reviewed root orchestrator.
-                  # No package scripts, package manager install, Lighthouse or collector invocation.
-                  root_script=Path('scripts/lighthouse/provision.py').read_bytes()
-                  smoke_script=Path('scripts/lighthouse/provision_smoke.py').resolve()
-                  require(hashlib.sha256(root_script).hexdigest()=='1a612f10084e13896395e0a737eb5990f78c0cff4a7f23c6a9ab760f12900c53' and digest(smoke_script)=='9376843014386a8425d551f3eff06d6dcbac15db13a35486f4c5139a458556d7','Helper bytes changed')
-                  p=subprocess.run(['/usr/bin/sudo','-n','/usr/bin/env','-i','PATH=/usr/sbin:/usr/bin:/sbin:/bin','LANG=C','LC_ALL=C','RR_LH_ROOT_SCOPE=I12A-DISPOSABLE','/usr/bin/python3','-I','-B','-',str(deb),str(smoke_script),'9376843014386a8425d551f3eff06d6dcbac15db13a35486f4c5139a458556d7'],input=root_script,timeout=660)
-                  require(p.returncode==0,'Provisioning smoke failed closed')
-                  emit('disposition',{'signed_metadata_and_package_match':True,'provisioning_smoke_pass':True,'browser_security_clearance':False,'lighthouse_executed':False,'Q08':'owner_review','Q09':'owner_review'})
-
-          if __name__ == '__main__':
-              try:
-                  main()
-              except Exception as exc:
-                  emit('AUTHENTICATION HOLD', {'reason':str(exc), 'security_clearance':False})
-                  raise SystemExit(1)
-          PY
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/lighthouse/windows_inventory.ps1
