@@ -1,56 +1,104 @@
-name: Build
-on:
-  push:
-    branches: [main]
+name: RR-LH-001 disposable synthetic proof (never merge)
+"on":
   pull_request:
-  workflow_dispatch:
+    types: [opened]
+    branches: [rr-lh-001-i06]
 permissions:
   contents: read
+concurrency:
+  group: rr-lh-disposable-proof
+  cancel-in-progress: false
 jobs:
-  build:
+  proof:
+    if: github.repository == 'MrLluminati/ruleandratio' && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.action == 'opened' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository && github.head_ref == 'rr-lh-001-proof-disposable' && github.base_ref == 'rr-lh-001-i06' && github.event.pull_request.base.sha == 'e44b66274f17eebfc02cd0c48cb7e567e211492e'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RR_LH_STAGE: inventory
+      RR_LH_SCOPE: synthetic
+      RR_LH_COMMIT: ${{ github.event.pull_request.head.sha }}
+      RR_LH_CHROME: /opt/google/chrome/chrome
+      # Empty by design: independently authenticate the exact runner package
+      # before a separately authorized synthetic-stage change.
+      RR_LH_CHROME_VERSION: ''
+      RR_LH_CHROME_SHA256: ''
+      RR_LH_PUBLIC_ONLY: 'yes'
+      RR_LH_SECURITY_CLEARANCE: 'no'
+      PUBLIC_RR_INDEXING: 'false'
+      PUBLIC_RR_SITE_URL: ''
+      NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+      NPM_CONFIG_STRICT_SSL: 'true'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Check out exact disposable head (not the PR merge commit)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          node-version: '22'
-      - run: npm ci --no-audit --no-fund
-      - run: npm audit --audit-level=low
-      - run: npm ls parse5 domutils css-select
-      - run: npm run test:html-dom
-      - run: npm run test:import
-      - run: npm run test:tools
-      - run: npm run test:news
-      - run: npm run test:statutes
-      - run: npm run test:studio
-      - run: npm run test:editorial
-      - run: npm run editorial:queue
-      - run: npm run build
-      - run: node scripts/build-public-reader.mjs
-      - run: node scripts/test-public-reader-build.mjs
-      - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-editorial/public-reader-bundle" --config scripts/fixtures/wrangler.public-reader.jsonc
-      - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-editorial/portal-staff-bundle" --config scripts/fixtures/wrangler.portal-staff.jsonc
-      - run: test -f dist/index.html && test -f dist/judgments/index.html && test -f dist/404.html
-      - run: npx playwright install --with-deps chromium
-      - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-browser-bundle" --config scripts/fixtures/wrangler.browser.jsonc
-      - run: npm run test:publishing
-        env:
-          RR_TEST_BROWSER: '1'
-          RR_TEST_BUNDLED: '1'
-
-  windows-security:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify approved base, two-file diff, and immutable evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=e44b66274f17eebfc02cd0c48cb7e567e211492e
+          [[ "$(git rev-parse HEAD)" == "$RR_LH_COMMIT" ]]
+          [[ "$(git show -s --format=%P HEAD)" == "$base" ]]
+          [[ "$(git diff --name-only "$base" HEAD)" == $'.github/workflows/build.yml\nscripts/lighthouse/run.mjs' ]]
+          sha256sum -c <<'HASHES'
+          5e617e8667b1b45c16868adb1e18daf5427fc5c427576274af324c4fd12f5efa  .github/workflows/lighthouse.yml
+          7a35e47fed0564554d735b694d39943420423a64f38934261985bfe61b688d9d  docs/rr-lh-001.md
+          2cc6940dd8624456842c987f72f39de30a6ab2703fc5810699d3a9d11b6727b6  scripts/lighthouse/package.json
+          a23e96cf7f24f2c9df59f7ec52e87d4d37ce9f976f982451efb3c670c17e10dd  scripts/lighthouse/package-lock.json
+          8720d7b51739927d6567294908fe6b933bb6cea43b1062b93ca11f79b6f99a14  scripts/lighthouse/config.mjs
+          93ba547f9d5d334cc1647ee56aeeebf99eb54e647103fe416bed3e699c195556  scripts/lighthouse/assert.mjs
+          88caaead2507d2498540b75d4463dcb32cf352a2f227ba158311d4e12741d428  scripts/lighthouse/assert.test.mjs
+          dfee0b081866e87a0aaa60e63878c3b0274b8dbb3b71d7b2d7bf14cc245075fc  scripts/lighthouse/run.mjs
+          HASHES
+          [[ "$(id -u)" != 0 ]]
+          if [[ "$RR_LH_STAGE" == inventory ]]; then
+            [[ -z "$RR_LH_CHROME_VERSION" && -z "$RR_LH_CHROME_SHA256" && "$RR_LH_SECURITY_CLEARANCE" == no ]]
+          else
+            [[ "$RR_LH_STAGE" == synthetic && "$RR_LH_SCOPE" == synthetic && "$RR_LH_SECURITY_CLEARANCE" == yes ]]
+            [[ "$RR_LH_CHROME_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]
+            [[ "$RR_LH_CHROME_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+      - name: Read-only Chrome provenance inventory (not browser execution)
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'Runner image: %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          uname -srm
+          test -x "$RR_LH_CHROME"
+          [[ "$(realpath "$RR_LH_CHROME")" == "$RR_LH_CHROME" ]]
+          [[ ! -w "$RR_LH_CHROME" ]]
+          dpkg-query -S "$RR_LH_CHROME" | grep -Fx "google-chrome-stable: $RR_LH_CHROME"
+          dpkg-query -W -f='${Package} ${Version} ${Architecture} ${Status}\n' google-chrome-stable
+          apt-cache policy google-chrome-stable
+          stat -c 'Browser ownership=%u:%g mode=%a bytes=%s' "$RR_LH_CHROME"
+          sha256sum "$RR_LH_CHROME"
+          command -v ss >/dev/null
+          if [[ "$RR_LH_STAGE" == inventory ]]; then
+            echo 'INVENTORY ONLY: independent signed-package verification required. No browser executed.'
+          else
+            [[ "$(sha256sum "$RR_LH_CHROME" | cut -d' ' -f1)" == "${RR_LH_CHROME_SHA256,,}" ]]
+            [[ "$(dpkg-query -W -f='${Version}' google-chrome-stable)" == "$RR_LH_CHROME_VERSION"-* ]]
+          fi
+      - name: Use exact reviewed Node version, no cache
+        if: env.RR_LH_STAGE == 'synthetic'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
-          node-version: '26'
-      - run: npm ci --no-audit --no-fund
-      - run: npm audit --audit-level=low
-      - run: npm ls parse5 domutils css-select
-      - run: npm run test:html-dom
-      - run: npm run test:studio
-      - run: npm run test:editorial
-      - run: npm run build
-      - run: node scripts/build-public-reader.mjs
-      - run: node scripts/test-public-reader-build.mjs
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - name: Locked dependencies and security audit
+        if: env.RR_LH_STAGE == 'synthetic'
+        working-directory: scripts/lighthouse
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(node --version)" == v26.15.1 ]]
+          npm ci --ignore-scripts --include=dev --no-audit --no-fund --engine-strict
+          npm audit --audit-level=low
+          npm audit signatures
+          node --test assert.test.mjs
+      - name: Guarded synthetic diagnostic only (no uploads)
+        if: env.RR_LH_STAGE == 'synthetic'
+        run: node scripts/lighthouse/run.mjs
