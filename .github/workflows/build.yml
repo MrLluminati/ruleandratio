@@ -25,7 +25,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
       - name: Verify accepted ancestry and unchanged candidate files
         shell: bash
         run: |
@@ -33,11 +33,14 @@ jobs:
           base=e44b66274f17eebfc02cd0c48cb7e567e211492e
           initial=e9256370bb6dc6639264ca3dc0706739dd9e5c1c
           previous=a3afa78b6bc4f13bde9566518e3c85ae6203d60c
+          authentication=5d77ca4bd990cefc1c6f29ce62f2d30725523712
           [[ "$(git rev-parse HEAD)" == "$RR_LH_COMMIT" ]]
-          [[ "$(git show -s --format=%P HEAD)" == "$previous" ]]
+          [[ "$(git show -s --format=%P HEAD)" == "$authentication" ]]
+          [[ "$(git show -s --format=%P "$authentication")" == "$previous" ]]
           [[ "$(git show -s --format=%P "$previous")" == "$initial" ]]
           [[ "$(git show -s --format=%P "$initial")" == "$base" ]]
-          [[ "$(git diff --name-only "$previous" HEAD)" == '.github/workflows/build.yml' ]]
+          [[ "$(git diff --name-only "$authentication" HEAD)" == '.github/workflows/build.yml' ]]
+          [[ "$(git diff --name-only "$previous" "$authentication")" == '.github/workflows/build.yml' ]]
           [[ "$(git diff --name-only "$base" HEAD)" == $'.github/workflows/build.yml\nscripts/lighthouse/run.mjs' ]]
           sha256sum -c <<'HASHES'
           5e617e8667b1b45c16868adb1e18daf5427fc5c427576274af324c4fd12f5efa  .github/workflows/lighthouse.yml
@@ -171,10 +174,43 @@ jobs:
               return result
           
           
-          def verify_status(raw, keys, now):
-              rows = [line.split() for line in raw.decode('utf-8', errors='strict').splitlines()
+          def signature_rows(raw):
+              return [line.split() for line in raw.decode('utf-8', errors='strict').splitlines()
                       if line.startswith('[GNUPG:] ')]
-              require(not any(len(x)>1 and x[1] in BAD_STATUS for x in rows), 'Rejected GPG signature status')
+          
+          
+          def rejected_statuses(rows):
+              return sorted({x[1] for x in rows if len(x)>1 and x[1] in BAD_STATUS})
+          
+          
+          def run_signature(args, timeout=60):
+              # Same GPG invocation and mandatory zero exit status. Record machine-readable
+              # evidence BEFORE enforcing the exit/status gates, including on failure.
+              # Status data are vendor-public, JSON/base64 framed; stderr is not exposed.
+              p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+              raw = p.stdout
+              emit('gpg-process', {'exit':p.returncode,'status_bytes':len(raw),
+                                   'status_sha256':hashlib.sha256(raw).hexdigest(),
+                                   'stderr_bytes':len(p.stderr),'stderr_sha256':hashlib.sha256(p.stderr).hexdigest()})
+              require(len(raw) <= 64*1024, 'GPG status evidence exceeds approved cap')
+              encoded = base64.b64encode(raw).decode('ascii')
+              for i in range(0,len(encoded),2048):
+                  emit('gpg-status-bytes', {'offset':i,'base64':encoded[i:i+2048],
+                                            'sha256':hashlib.sha256(raw).hexdigest(),'total_bytes':len(raw)})
+              rows = signature_rows(raw)
+              rejected = rejected_statuses(rows)
+              emit('gpg-status-summary', {'codes':[x[1] for x in rows if len(x)>1],
+                                          'rejected':rejected,'validsig_count':sum(len(x)>1 and x[1]=='VALIDSIG' for x in rows),
+                                          'authenticated':False})
+              require(p.returncode == 0, 'GPG verification command failed: exit=' + str(p.returncode)
+                      + '; rejected statuses=' + (','.join(rejected) or 'none reported'))
+              return raw
+          
+          
+          def verify_status(raw, keys, now):
+              rows = signature_rows(raw)
+              rejected = rejected_statuses(rows)
+              require(not rejected, 'Rejected GPG signature status: ' + ','.join(rejected))
               valid = [x for x in rows if len(x)>1 and x[1]=='VALIDSIG']
               require(len(valid) == 1, 'Expected one independently verified signature')
               sig = valid[0]
@@ -353,19 +389,23 @@ jobs:
                   home=d/'gnupg'; home.mkdir(mode=0o700)
                   key=d/'vendor.key'; release=d/'Release'
                   download(ORIGIN+'/linux/linux_signing_key.pub',key,128*1024)
+                  # Retain bounded vendor-public bytes even on authentication failure.
+                  # Evidence logging is not a statement of authenticity.
+                  log_evidence('vendor.key',key)
                   gpg=['gpg','--no-options','--batch','--no-tty','--homedir',str(home),'--no-auto-key-retrieve']
                   run(gpg+['--import-options','import-minimal','--import',str(key)])
                   keys=valid_key_fingerprints(run(gpg+['--with-colons','--fingerprint','--with-subkey-fingerprint','--list-keys',PRIMARY]),now)
                   emit('key-inventory',{'primary':PRIMARY,'fingerprints':keys,'key_sha256':digest(key)})
-                  signed=d/'InRelease'; raw_evidence=[('vendor.key',key)]
+                  signed=d/'InRelease'
                   if download(DIST+'InRelease',signed,MAX_EVIDENCE,allow_404=True):
-                      status=run(gpg+['--status-fd','1','--output',str(release),'--decrypt',str(signed)])
-                      raw_evidence.append(('InRelease',signed))
+                      log_evidence('InRelease',signed)
+                      status=run_signature(gpg+['--status-fd','1','--output',str(release),'--decrypt',str(signed)])
                   else:
                       download(DIST+'Release',release,MAX_EVIDENCE)
                       sig=d/'Release.gpg'; download(DIST+'Release.gpg',sig,128*1024)
-                      status=run(gpg+['--status-fd','1','--verify',str(sig),str(release)])
-                      raw_evidence.extend([('Release',release),('Release.gpg',sig)])
+                      log_evidence('Release',release)
+                      log_evidence('Release.gpg',sig)
+                      status=run_signature(gpg+['--status-fd','1','--verify',str(sig),str(release)])
                   verify_status(status,keys,now)
                   index_path,h,n=check_release(one_record(release.read_bytes()),now)
                   index=d/'Packages.index'; download(DIST+index_path,index,n); check_file(index,h,n)
@@ -377,10 +417,8 @@ jobs:
                   require(len(raw)<=64*MiB, 'Expanded package index too large')
                   pkg=select_package(raw)
                   emit('signed-package-record',pkg)
-                  raw_evidence.append((index_path,index))
-                  # Retain signed metadata byte-for-byte in bounded public logs, no CI artifacts.
-                  for name,p in raw_evidence:
-                      log_evidence(name,p)
+                  # Index bytes are logged only after the original signed digest/size checks.
+                  log_evidence(index_path,index)
                   deb=d/'chrome.deb'; download(REPO+pkg['Filename'],deb,int(pkg['Size']))
                   check_file(deb,pkg['SHA256'].lower(),int(pkg['Size']))
                   emit('verified-package',{'version':pkg['Version'],'sha256':digest(deb),'bytes':deb.stat().st_size})
