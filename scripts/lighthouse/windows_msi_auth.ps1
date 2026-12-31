@@ -1,10 +1,11 @@
-# RR-LH-001-I12J download-only, no runtime clearance, no trust-store writes.
+# RR-LH-001-I12N bundle download-only, no runtime clearance, no trust-store writes.
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $script:stage='scope';$script:evidenceBytes=[long]0
 $script:holds=[Collections.Generic.List[string]]::new()
-$script:source='https://chromeenterprise.google/download/'
+$script:source='https://support.google.com/chrome/a/answer/7650032?hl=en'
+$script:bundleUrl='https://dl.google.com/dl/chrome/install/GoogleChromeEnterpriseBundle64.zip'
 $script:versions=@('159.0.8154.112','159.0.8154.113')
 $script:digests=@('2.16.840.1.101.3.4.2.1','2.16.840.1.101.3.4.2.2','2.16.840.1.101.3.4.2.3')
 function Need([bool]$Ok,[string]$Reason){if(-not $Ok){throw $Reason}}
@@ -43,19 +44,69 @@ function TestPolicy {
     foreach($digest in @('1.3.14.3.2.26','1.2.840.113549.2.5','')){$rejected=$false;try{StrongDigest $digest}catch{if($_.Exception.Message -cne 'Unreviewed signing digest'){throw};$rejected=$true};Need $rejected 'Digest negative control'}
     Emit 'native-policy-controls' @{passed=34;total=34;synthetic=$true;securityClearance=$false}
 }
+# Standalone endpoint helpers above are retained solely for the 34 inherited controls.
+# Production acquisition is exclusively the reviewed bundle route below.
+function IsBundleUri([string]$Value){return ($Value -ceq $script:bundleUrl)}
+function SelectBundle([string]$Html,[bool]$Report=$false){
+    # Conservative quoted-anchor parser, not a browser or JS evaluator. Reject ambiguity.
+    $opts=[Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::Singleline -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant
+    $timeout=[TimeSpan]::FromSeconds(3)
+    # Tokenize complete tags (including quoted attributes), comments and raw-text blocks.
+    # Never accept link-looking text inside another element's attribute or script/template.
+    $tagBody='(?:[^"''<>]|"[^"]*"|''[^'']*'')*'
+    $tokenPattern='<!--.*?-->|<(script|style|template|textarea|title|noscript|iframe|xmp|noembed|noframes)\b'+$tagBody+'>.*?</\1\s*>|<(?<close>/)?(?<tag>[A-Za-z][A-Za-z0-9:_-]*)(?<attrs>'+$tagBody+')>|<![^>]*>'
+    $found=[Collections.Generic.List[object]]::new();$open=$null
+    foreach($t in [regex]::Matches($Html,$tokenPattern,$opts,$timeout)){
+        if($t.Groups['tag'].Value -ine 'a'){continue}
+        if(-not $t.Groups['close'].Success){Need ($null -eq $open) 'Nested bundle source anchors';$open=$t;continue}
+        Need ($null -ne $open) 'Unpaired source anchor'
+        $start=$open.Index+$open.Length;$labelHtml=$Html.Substring($start,$t.Index-$start)
+        $label=[Net.WebUtility]::HtmlDecode([regex]::Replace($labelHtml,$tokenPattern,' ',$opts,$timeout))
+        $label=([regex]::Replace($label,'\s+',' ')).Trim();$a=$open;$open=$null
+        if($label -ine 'Bundle 64 bit'){continue}
+        $attrText=$a.Groups['attrs'].Value;$pos=0;$hrefs=[Collections.Generic.List[string]]::new()
+        foreach($attr in [regex]::Matches($attrText,'\G\s+(?<name>[^\s=<>"''/]+)(?:\s*=\s*(?:"(?<dq>[^"]*)"|''(?<sq>[^'']*)''|(?<bare>[^\s<>"''=]+)))?',$opts,$timeout)){
+            Need ($attr.Index -eq $pos) 'Malformed bundle anchor attributes';$pos=$attr.Index+$attr.Length
+            if($attr.Groups['name'].Value -ieq 'href'){
+                Need ($attr.Groups['dq'].Success -or $attr.Groups['sq'].Success) 'Bundle href must be quoted'
+                $hrefs.Add($(if($attr.Groups['dq'].Success){$attr.Groups['dq'].Value}else{$attr.Groups['sq'].Value}))
+            }
+        }
+        Need ($attrText.Substring($pos).Trim() -eq '' -and $hrefs.Count -eq 1) 'Bundle anchor attributes missing or ambiguous'
+        $found.Add(@{url=$hrefs[0];label=$label;anchorSha256=(HashBytes ([Text.Encoding]::UTF8.GetBytes($Html.Substring($a.Index,$t.Index+$t.Length-$a.Index))))})
+        Need ($found.Count -le 16) 'Bundle anchor evidence cap'
+    }
+    Need ($null -eq $open) 'Unclosed source anchor'
+    if($Report){Emit 'bundle-provenance-candidates' @{count=$found.Count;anchors=@($found|ForEach-Object {@{label=$_.label;anchorSha256=$_.anchorSha256;hrefSha256=(HashBytes ([Text.Encoding]::UTF8.GetBytes($_.url)));reviewed=(IsBundleUri $_.url);publicVendorHref=$(if($_.url -cmatch '^https://dl\.google\.com/[A-Za-z0-9._/-]{1,200}$'){$_.url}else{''})}})}}
+    Need ($found.Count -eq 1) 'Current official Help HTML does not expose one x64 bundle anchor'
+    Need (IsBundleUri $found[0].url) 'Current official x64 bundle href differs from reviewed literal'
+    return $found[0]
+}
+function TestBundlePolicy([string]$Scratch){
+    $good=$script:bundleUrl;$a='<a href="'+$good+'">Bundle 64 bit</a>'
+    Need (IsBundleUri $good) 'Bundle URI positive';$passed=1
+    foreach($bad in @($good.Replace('https:','http:'),$good.Replace('dl.google.com','dl.google.com.evil.test'),$good.Replace('dl.google.com','dl.google.com:443'),$good.Replace('dl.google.com','user@dl.google.com'),($good+'?x=1'),($good+'#x'),$good.Replace('64.zip','32.zip'),$good.Replace('/dl/','/edgedl/'),$good.Replace('/dl/','/dl/../dl/'))){Need (-not (IsBundleUri $bad)) 'Bundle URI negative';$passed++}
+    Need ((SelectBundle $a).url -ceq $good) 'Bundle anchor positive';$passed++
+    Need ((SelectBundle ('<a class="x" href="'+$good+'"><span>Bundle 64 bit</span></a>')).url -ceq $good) 'Bundle nested label positive';$passed++
+    foreach($badHtml in @('<html>nothing</html>',($a+$a),('<!--'+$a+'-->'),('<script>'+$a+'</script>'),$a.Replace('Bundle 64 bit','Bundle 32 bit'),$a.Replace('64.zip','32.zip'),('<a href="'+$good+'" href="'+$good+'">Bundle 64 bit</a>'),('<a data-test="'+$good+'">Bundle 64 bit</a>'),('<textarea>'+$a+'</textarea>'),('<div data-test='''+$a+'''>ignored</div>'))){
+        $rejected=$false;try{[void](SelectBundle $badHtml)}catch{$rejected=$true};Need $rejected 'Bundle anchor negative';$passed++
+    }
+    # Native ZIP implementation gets actual synthetic archives, never vendor data.
+    $n=[RRBundleNative]::SelfTest($Scratch);Need ($n -eq 10) 'Native ZIP fixture count mismatch';$passed+=$n
+    Need ($passed -eq 32) 'Bundle native control count mismatch';Emit 'bundle-native-controls' @{passed=$passed;total=32;synthetic=$true;securityClearance=$false}
+}
 function FetchBounded([string]$Url,[string]$Path,[long]$Limit,[bool]$Package){
     # No automatic redirects. Each redirect is checked before any further request.
     $handler=[Net.Http.HttpClientHandler]::new();$handler.AllowAutoRedirect=$false;$handler.UseCookies=$false;$handler.UseDefaultCredentials=$false;$handler.CheckCertificateRevocationList=$true
     $client=[Net.Http.HttpClient]::new($handler);$client.Timeout=[TimeSpan]::FromSeconds(120)
     $ct=[Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(150));$current=$Url;$trail=[Collections.Generic.List[string]]::new()
     try{for($i=0;$i -le 2;$i++){
-        Need ($(if($Package){IsVendorUri $current}else{$current -ceq $script:source})) 'Unreviewed network destination'
+        Need ($(if($Package){IsBundleUri $current}else{$current -ceq $script:source})) 'Unreviewed network destination'
         $trail.Add($current);$response=$client.GetAsync($current,[Net.Http.HttpCompletionOption]::ResponseHeadersRead,$ct.Token).GetAwaiter().GetResult()
         try{
             $code=[int]$response.StatusCode
             if($code -in @(301,302,303,307,308)){
-                Need ($Package -and $i -lt 2 -and $null -ne $response.Headers.Location) 'Redirect rejected'
-                $current=([Uri]::new([Uri]$current,$response.Headers.Location)).AbsoluteUri;continue
+                throw 'Bundle route redirect rejected; review exact current vendor href'
             }
             Need ($code -eq 200) ('HTTP status '+$code)
             $length=$response.Content.Headers.ContentLength
@@ -132,19 +183,26 @@ Hold 'Q08_RUNTIME_INTEGRITY';Hold 'Q09_RUNTIME_PATCH_LEVEL'
 Hold 'WINDOWS_MSI_PAYLOAD_VERSION_UNPROVEN';Hold 'WINDOWS_PAYLOAD_MANIFEST_AND_PUBLISHERS_UNVERIFIED';Hold 'WINDOWS_MSI_CUSTOM_ACTION_AND_EXTERNAL_MEDIA_REVIEW'
 $tmp=$null;$lock=$null;$before=$null;$done=$false;$failed=$false
 try{
-    Need ($IsWindows -and $env:RUNNER_OS -eq 'Windows' -and $env:RR_LH_STAGE -eq 'windows-msi-auth' -and $env:RR_LH_SECURITY_CLEARANCE -eq 'no' -and $env:PUBLIC_RR_INDEXING -eq 'false') 'Unexpected scope'
+    Need ($IsWindows -and $env:RUNNER_OS -eq 'Windows' -and $env:RR_LH_STAGE -eq 'windows-bundle-auth' -and $env:RR_LH_SECURITY_CLEARANCE -eq 'no' -and $env:PUBLIC_RR_INDEXING -eq 'false') 'Unexpected scope'
     Need ($env:GITHUB_REPOSITORY -eq 'MrLluminati/ruleandratio' -and $env:GITHUB_EVENT_NAME -eq 'pull_request' -and $env:GITHUB_RUN_ATTEMPT -eq '1' -and $env:GITHUB_BASE_REF -eq 'rr-lh-001-i06' -and $env:GITHUB_HEAD_REF -eq 'rr-lh-001-proof-disposable') 'Unexpected CI identity'
     $script:stage='native-compile-and-controls';$os=Get-CimInstance Win32_OperatingSystem;Need ($os.Caption -like '*Windows Server 2025*' -and [Environment]::Is64BitProcess) 'Unexpected runner'
     Add-Type -AssemblyName System.Security.Cryptography.Pkcs
     Add-Type -Path (Join-Path $PSScriptRoot 'windows_msi_native.cs')
     TestPolicy
+    Add-Type -Path (Join-Path $PSScriptRoot 'windows_bundle_native.cs')
+    $script:stage='bundle-native-controls';$tmp=Join-Path $env:RUNNER_TEMP ('rr-msi-'+[Guid]::NewGuid().ToString('N'));[void][IO.Directory]::CreateDirectory($tmp)
+    TestBundlePolicy $tmp
     $script:stage='root-baseline';$before=RootSnapshot;Emit 'root-baseline' @{count=$before.Count;sha256=@($before|Sort-Object)}
-    $script:stage='source-provenance';$tmp=Join-Path $env:RUNNER_TEMP ('rr-msi-'+[Guid]::NewGuid().ToString('N'));[void][IO.Directory]::CreateDirectory($tmp)
+    $script:stage='source-provenance'
     $sourceFile=Join-Path $tmp 'official.html';$prov=FetchBounded $script:source $sourceFile 8MB $false
     Emit 'source' $prov
-    $url=SelectEndpoint ([IO.File]::ReadAllText($sourceFile));Emit 'endpoint' @{source=$script:source;sourceSha256=$prov.sha256;url=$url;selection='exact literal official HTML; no guessed URL';securityClearance=$false}
-    $script:stage='download-only';$path=Join-Path $tmp 'vendor.msi';$package=FetchBounded $url $path 512MB $true;Emit 'package' $package
+    $anchor=SelectBundle ([IO.File]::ReadAllText($sourceFile,[Text.UTF8Encoding]::new($false,$true))) $true;$url=$anchor.url;Emit 'endpoint' @{source=$script:source;sourceSha256=$prov.sha256;url=$url;anchorSha256=$anchor.anchorSha256;label=$anchor.label;selection='exact current official x64 Help anchor; no guessed URL';securityClearance=$false}
+    $script:stage='download-only-bundle';$zipPath=Join-Path $tmp 'vendor.zip';$bundle=FetchBounded $url $zipPath 512MB $true;Emit 'bundle' $bundle
+    $script:stage='passive-zip-inspection';$path=Join-Path $tmp 'vendor.msi';$selected=[RRBundleNative]::InspectAndSelect($zipPath,$path)
+    Need ((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $bundle.sha256) 'Bundle changed during inspection'
+    $package=@{sha256=$selected.Sha256;bytes=$selected.Bytes;bundleSha256=$bundle.sha256;entry=$selected.Selected;containerAuthenticationOnly=$true};Emit 'zip-inventory' @{members=$selected.Members;expandedDeclared=$selected.ExpandedDeclared;archiveBytes=$selected.ArchiveBytes;entries=$selected.Entries;selected=$selected.Selected;onlySelectedDecompressed=$true};Emit 'package' $package
     $lock=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    Need ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $package.sha256) 'Selected MSI hash mismatch before authentication'
     $magic=[byte[]]::new(8);Need ($lock.Read($magic,0,8) -eq 8 -and [Convert]::ToHexString($magic) -ceq 'D0CF11E0A1B11AE1') 'Not compound MSI data';$lock.Position=0
     $script:stage='native-authenticode-and-revocation'
     VerifyContainer $path ($lock.SafeFileHandle.DangerousGetHandle()) $before
