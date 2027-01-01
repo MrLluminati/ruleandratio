@@ -1,11 +1,12 @@
-# RR-LH-001-I12N bundle download-only, no runtime clearance, no trust-store writes.
+# RR-LH-001-I12Q bundle download-only, no runtime clearance, no trust-store writes.
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $script:stage='scope';$script:evidenceBytes=[long]0
 $script:holds=[Collections.Generic.List[string]]::new()
 $script:source='https://support.google.com/chrome/a/answer/7650032?hl=en'
-$script:bundleUrl='https://dl.google.com/dl/chrome/install/GoogleChromeEnterpriseBundle64.zip'
+# Pin the exact observed href without publishing vendor instance/analytics identifiers.
+$script:bundleHrefSha256='9c89ad67e2d6d7e6a4c94d4f3d41f1036bf0c3567f163fb01a9413763e869471'
 $script:versions=@('159.0.8154.112','159.0.8154.113')
 $script:digests=@('2.16.840.1.101.3.4.2.1','2.16.840.1.101.3.4.2.2','2.16.840.1.101.3.4.2.3')
 function Need([bool]$Ok,[string]$Reason){if(-not $Ok){throw $Reason}}
@@ -46,8 +47,15 @@ function TestPolicy {
 }
 # Standalone endpoint helpers above are retained solely for the 34 inherited controls.
 # Production acquisition is exclusively the reviewed bundle route below.
-function IsBundleUri([string]$Value){return ($Value -ceq $script:bundleUrl)}
-function SelectBundle([string]$Html,[bool]$Report=$false){
+function IsBundleUri([string]$Value,[string]$ExpectedHash=$script:bundleHrefSha256){
+    # The optional hash is used ONLY by isolated synthetic controls; runtime calls use the pin.
+    if($Value.Length -gt 2048 -or $ExpectedHash -cnotmatch '^[0-9a-f]{64}\z'){return $false}
+    if($Value -cnotmatch '^https://dl\.google\.com/tag/s/[A-Za-z0-9%._-]+/dl/chrome/install/GoogleChromeEnterpriseBundle64\.zip\?[A-Za-z0-9%._-]+\z'){return $false}
+    $u=$null
+    if(-not [Uri]::TryCreate($Value,[UriKind]::Absolute,[ref]$u)){return $false}
+    return ($u.Scheme -ceq 'https' -and $u.IdnHost -ceq 'dl.google.com' -and $u.IsDefaultPort -and $u.UserInfo -eq '' -and $u.Fragment -eq '' -and $u.Query.Length -gt 1 -and (HashBytes ([Text.Encoding]::UTF8.GetBytes($Value))) -ceq $ExpectedHash)
+}
+function SelectBundle([string]$Html,[bool]$Report=$false,[string]$ExpectedHash=$script:bundleHrefSha256){
     # Conservative quoted-anchor parser, not a browser or JS evaluator. Reject ambiguity.
     $opts=[Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::Singleline -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant
     $timeout=[TimeSpan]::FromSeconds(3)
@@ -77,23 +85,33 @@ function SelectBundle([string]$Html,[bool]$Report=$false){
         Need ($found.Count -le 16) 'Bundle anchor evidence cap'
     }
     Need ($null -eq $open) 'Unclosed source anchor'
-    if($Report){Emit 'bundle-provenance-candidates' @{count=$found.Count;anchors=@($found|ForEach-Object {@{label=$_.label;anchorSha256=$_.anchorSha256;hrefSha256=(HashBytes ([Text.Encoding]::UTF8.GetBytes($_.url)));reviewed=(IsBundleUri $_.url);publicVendorHref=$(if($_.url -cmatch '^https://dl\.google\.com/[A-Za-z0-9._/-]{1,200}$'){$_.url}else{''})}})}}
+    if($Report){Emit 'bundle-provenance-candidates' @{count=$found.Count;anchors=@($found|ForEach-Object {@{label=$_.label;anchorSha256=$_.anchorSha256;hrefSha256=(HashBytes ([Text.Encoding]::UTF8.GetBytes($_.url)));reviewed=(IsBundleUri $_.url $ExpectedHash)}})}}
     Need ($found.Count -eq 1) 'Current official Help HTML does not expose one x64 bundle anchor'
-    Need (IsBundleUri $found[0].url) 'Current official x64 bundle href differs from reviewed literal'
+    Need (IsBundleUri $found[0].url $ExpectedHash) 'Current official x64 bundle href differs from reviewed literal'
     return $found[0]
 }
 function TestBundlePolicy([string]$Scratch){
-    $good=$script:bundleUrl;$a='<a href="'+$good+'">Bundle 64 bit</a>'
-    Need (IsBundleUri $good) 'Bundle URI positive';$passed=1
-    foreach($bad in @($good.Replace('https:','http:'),$good.Replace('dl.google.com','dl.google.com.evil.test'),$good.Replace('dl.google.com','dl.google.com:443'),$good.Replace('dl.google.com','user@dl.google.com'),($good+'?x=1'),($good+'#x'),$good.Replace('64.zip','32.zip'),$good.Replace('/dl/','/edgedl/'),$good.Replace('/dl/','/dl/../dl/'))){Need (-not (IsBundleUri $bad)) 'Bundle URI negative';$passed++}
-    Need ((SelectBundle $a).url -ceq $good) 'Bundle anchor positive';$passed++
-    Need ((SelectBundle ('<a class="x" href="'+$good+'"><span>Bundle 64 bit</span></a>')).url -ceq $good) 'Bundle nested label positive';$passed++
+    $good='https://dl.google.com/tag/s/fixture%253D1/dl/chrome/install/GoogleChromeEnterpriseBundle64.zip?fixture%3D1';$fixtureHash=HashBytes ([Text.Encoding]::UTF8.GetBytes($good));$a='<a href="'+$good+'">Bundle 64 bit</a>'
+    Need (IsBundleUri $good $fixtureHash) 'Bundle URI positive';$passed=1
+    foreach($bad in @($good.Replace('https:','http:'),$good.Replace('dl.google.com','dl.google.com.evil.test'),$good.Replace('dl.google.com','dl.google.com:443'),$good.Replace('dl.google.com','user@dl.google.com'),($good+'?x=1'),($good+'#x'),$good.Replace('64.zip','32.zip'),$good.Replace('/dl/','/edgedl/'),$good.Replace('/dl/','/dl/../dl/'))){Need (-not (IsBundleUri $bad $fixtureHash)) 'Bundle URI negative';$passed++}
+    Need ((SelectBundle $a $false $fixtureHash).url -ceq $good) 'Bundle anchor positive';$passed++
+    Need ((SelectBundle ('<a class="x" href="'+$good+'"><span>Bundle 64 bit</span></a>') $false $fixtureHash).url -ceq $good) 'Bundle nested label positive';$passed++
     foreach($badHtml in @('<html>nothing</html>',($a+$a),('<!--'+$a+'-->'),('<script>'+$a+'</script>'),$a.Replace('Bundle 64 bit','Bundle 32 bit'),$a.Replace('64.zip','32.zip'),('<a href="'+$good+'" href="'+$good+'">Bundle 64 bit</a>'),('<a data-test="'+$good+'">Bundle 64 bit</a>'),('<textarea>'+$a+'</textarea>'),('<div data-test='''+$a+'''>ignored</div>'))){
-        $rejected=$false;try{[void](SelectBundle $badHtml)}catch{$rejected=$true};Need $rejected 'Bundle anchor negative';$passed++
+        $rejected=$false;try{[void](SelectBundle $badHtml $false $fixtureHash)}catch{$rejected=$true};Need $rejected 'Bundle anchor negative';$passed++
     }
     # Native ZIP implementation gets actual synthetic archives, never vendor data.
     $n=[RRBundleNative]::SelfTest($Scratch);Need ($n -eq 10) 'Native ZIP fixture count mismatch';$passed+=$n
     Need ($passed -eq 32) 'Bundle native control count mismatch';Emit 'bundle-native-controls' @{passed=$passed;total=32;synthetic=$true;securityClearance=$false}
+}
+function TestTaggedEndpointPolicy {
+    $fixture='https://dl.google.com/tag/s/fixture%253D1/dl/chrome/install/GoogleChromeEnterpriseBundle64.zip?fixture%3D1'
+    $fixtureHash=HashBytes ([Text.Encoding]::UTF8.GetBytes($fixture));$passed=0
+    Need (IsBundleUri $fixture $fixtureHash) 'Tagged fixture positive';$passed++
+    Need (-not (IsBundleUri $fixture)) 'Synthetic hash cannot authorize production';$passed++
+    Need (-not (IsBundleUri 'https://dl.google.com/dl/chrome/install/GoogleChromeEnterpriseBundle64.zip')) 'Bare endpoint rejected';$passed++
+    foreach($v in @($fixture.Replace('fixture%253D1','fixture%253D0'),$fixture.Replace('fixture%3D1','fixture%3D0'),$fixture.Replace('%253D','%3D'),$fixture.Replace('%253D','%253d'),$fixture.Split('?')[0],($fixture+'#fragment'),($fixture+'%20'),$fixture.Replace('dl.google.com','dl.google.com:443'))){Need (-not (IsBundleUri $v $fixtureHash)) 'Tagged mutation rejected';$passed++}
+    Need (-not (IsBundleUri $fixture ('0'*64))) 'Wrong digest rejected';$passed++
+    Need ($passed -eq 12) 'Tagged controls count mismatch';Emit 'tagged-endpoint-controls' @{passed=$passed;total=12;synthetic=$true;securityClearance=$false}
 }
 function FetchBounded([string]$Url,[string]$Path,[long]$Limit,[bool]$Package){
     # No automatic redirects. Each redirect is checked before any further request.
@@ -102,7 +120,7 @@ function FetchBounded([string]$Url,[string]$Path,[long]$Limit,[bool]$Package){
     $ct=[Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(150));$current=$Url;$trail=[Collections.Generic.List[string]]::new()
     try{for($i=0;$i -le 2;$i++){
         Need ($(if($Package){IsBundleUri $current}else{$current -ceq $script:source})) 'Unreviewed network destination'
-        $trail.Add($current);$response=$client.GetAsync($current,[Net.Http.HttpCompletionOption]::ResponseHeadersRead,$ct.Token).GetAwaiter().GetResult()
+        $trail.Add($(if($Package){'sha256:'+(HashBytes ([Text.Encoding]::UTF8.GetBytes($current)))}else{$current}));$response=$client.GetAsync($current,[Net.Http.HttpCompletionOption]::ResponseHeadersRead,$ct.Token).GetAwaiter().GetResult()
         try{
             $code=[int]$response.StatusCode
             if($code -in @(301,302,303,307,308)){
@@ -121,7 +139,7 @@ function FetchBounded([string]$Url,[string]$Path,[long]$Limit,[bool]$Package){
             }finally{$outputStream.Dispose()}}finally{$inputStream.Dispose()}
             return @{urls=$trail.ToArray();status=$code;contentType=$contentType;bytes=$total;sha256=(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()}
         }finally{$response.Dispose()}
-    };throw 'Redirect bound'}finally{$ct.Dispose();$client.Dispose();$handler.Dispose()}
+    };throw 'Redirect bound'}catch{if($Package){$m=$_.Exception.Message;if($m -cmatch '^(?:Bundle route redirect rejected; review exact current vendor href|HTTP status [0-9]{3}|Advertised size cap|Actual download size cap|Empty or incomplete response|Unreviewed network destination|Redirect bound)\z'){throw $m};throw ('Bundle transfer failed; URL omitted; exception type: '+$_.Exception.GetType().FullName)};throw}finally{$ct.Dispose();$client.Dispose();$handler.Dispose()}
 }
 function RootSnapshot {
     $set=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -192,11 +210,12 @@ try{
     Add-Type -Path (Join-Path $PSScriptRoot 'windows_bundle_native.cs')
     $script:stage='bundle-native-controls';$tmp=Join-Path $env:RUNNER_TEMP ('rr-msi-'+[Guid]::NewGuid().ToString('N'));[void][IO.Directory]::CreateDirectory($tmp)
     TestBundlePolicy $tmp
+    TestTaggedEndpointPolicy
     $script:stage='root-baseline';$before=RootSnapshot;Emit 'root-baseline' @{count=$before.Count;sha256=@($before|Sort-Object)}
     $script:stage='source-provenance'
     $sourceFile=Join-Path $tmp 'official.html';$prov=FetchBounded $script:source $sourceFile 8MB $false
     Emit 'source' $prov
-    $anchor=SelectBundle ([IO.File]::ReadAllText($sourceFile,[Text.UTF8Encoding]::new($false,$true))) $true;$url=$anchor.url;Emit 'endpoint' @{source=$script:source;sourceSha256=$prov.sha256;url=$url;anchorSha256=$anchor.anchorSha256;label=$anchor.label;selection='exact current official x64 Help anchor; no guessed URL';securityClearance=$false}
+    $anchor=SelectBundle ([IO.File]::ReadAllText($sourceFile,[Text.UTF8Encoding]::new($false,$true))) $true;$url=$anchor.url;Emit 'endpoint' @{source=$script:source;sourceSha256=$prov.sha256;hrefSha256=(HashBytes ([Text.Encoding]::UTF8.GetBytes($url)));urlOmitted=$true;distributionTagsPresent=$true;anchorSha256=$anchor.anchorSha256;label=$anchor.label;selection='exact current official x64 Help anchor; no guessed URL';securityClearance=$false}
     $script:stage='download-only-bundle';$zipPath=Join-Path $tmp 'vendor.zip';$bundle=FetchBounded $url $zipPath 512MB $true;Emit 'bundle' $bundle
     $script:stage='passive-zip-inspection';$path=Join-Path $tmp 'vendor.msi';$selected=[RRBundleNative]::InspectAndSelect($zipPath,$path)
     Need ((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $bundle.sha256) 'Bundle changed during inspection'
