@@ -211,12 +211,14 @@ try{
     $script:stage='bundle-native-controls';$tmp=Join-Path $env:RUNNER_TEMP ('rr-msi-'+[Guid]::NewGuid().ToString('N'));[void][IO.Directory]::CreateDirectory($tmp)
     TestBundlePolicy $tmp
     TestTaggedEndpointPolicy
+    $script:stage='eocd-native-controls';$eocdTests=[RRBundleNative]::EocdSelfTest($tmp);Need ($eocdTests -eq 16) 'EOCD native fixture count mismatch';Emit 'eocd-native-controls' @{passed=$eocdTests;total=16;synthetic=$true;securityClearance=$false}
     $script:stage='root-baseline';$before=RootSnapshot;Emit 'root-baseline' @{count=$before.Count;sha256=@($before|Sort-Object)}
     $script:stage='source-provenance'
     $sourceFile=Join-Path $tmp 'official.html';$prov=FetchBounded $script:source $sourceFile 8MB $false
     Emit 'source' $prov
     $anchor=SelectBundle ([IO.File]::ReadAllText($sourceFile,[Text.UTF8Encoding]::new($false,$true))) $true;$url=$anchor.url;Emit 'endpoint' @{source=$script:source;sourceSha256=$prov.sha256;hrefSha256=(HashBytes ([Text.Encoding]::UTF8.GetBytes($url)));urlOmitted=$true;distributionTagsPresent=$true;anchorSha256=$anchor.anchorSha256;label=$anchor.label;selection='exact current official x64 Help anchor; no guessed URL';securityClearance=$false}
     $script:stage='download-only-bundle';$zipPath=Join-Path $tmp 'vendor.zip';$bundle=FetchBounded $url $zipPath 512MB $true;Emit 'bundle' $bundle
+    $script:stage='passive-zip-eocd';$eocd=[RRBundleNative]::InspectEndRecord($zipPath);Emit 'zip-eocd' @{offset=$eocd.Offset;centralOffset=$eocd.CentralOffset;centralSize=$eocd.CentralSize;members=$eocd.Members;commentBytes=$eocd.CommentBytes;tailBytes=$eocd.TailBytes;tailSignatures=$eocd.Signatures;commentContentOmitted=$true;securityClearance=$false}
     $script:stage='passive-zip-inspection';$path=Join-Path $tmp 'vendor.msi';$selected=[RRBundleNative]::InspectAndSelect($zipPath,$path)
     Need ((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $bundle.sha256) 'Bundle changed during inspection'
     $package=@{sha256=$selected.Sha256;bytes=$selected.Bytes;bundleSha256=$bundle.sha256;entry=$selected.Selected;containerAuthenticationOnly=$true};Emit 'zip-inventory' @{members=$selected.Members;expandedDeclared=$selected.ExpandedDeclared;archiveBytes=$selected.ArchiveBytes;entries=$selected.Entries;selected=$selected.Selected;onlySelectedDecompressed=$true};Emit 'package' $package

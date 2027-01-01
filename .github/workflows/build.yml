@@ -1,4 +1,4 @@
-name: RR-LH-001 I12Q Windows bundle authentication only (never merge)
+name: RR-LH-001 I12S Windows bundle authentication only (never merge)
 "on":
   pull_request:
     types: [opened]
@@ -28,7 +28,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 12
+          fetch-depth: 13
       - name: Verify exact ancestry, scope and byte hashes
         shell: pwsh
         run: |
@@ -39,15 +39,15 @@ jobs:
             return $v
           }
           function Need([bool]$Condition,[string]$Reason) { if (-not $Condition) { throw $Reason } }
-          $accepted='3bb4b44ab4eae12107e0e0ad366c4eeaef782c64'
+          $accepted='a355e1d3afb32b3fc27f27f13a410268d4307624'
           $base='e44b66274f17eebfc02cd0c48cb7e567e211492e'
           Need ((GitValue @('rev-parse','HEAD')) -ceq $env:RR_LH_COMMIT) 'Head mismatch'
           Need ((GitValue @('show','-s','--format=%P','HEAD')) -ceq $accepted) 'Parent mismatch'
-          $ancestry=@('dc1a6f79de1e05337750dd837ab8b889b87ef09b','6cb34a4103e212d7cf724172595cb559707f44ab','3cfdda68a12db21f348becabf1097e3746103f5e','d646f90d7da6d89b74cedecbadebc6966eafa52e','cdb1a4c9f493feccea7cf1521744957dbe3ab60e','4adbeb60a18d413c06c11256e16aac030f613568','5d77ca4bd990cefc1c6f29ce62f2d30725523712','a3afa78b6bc4f13bde9566518e3c85ae6203d60c','e9256370bb6dc6639264ca3dc0706739dd9e5c1c',$base)
+          $ancestry=@('3bb4b44ab4eae12107e0e0ad366c4eeaef782c64','dc1a6f79de1e05337750dd837ab8b889b87ef09b','6cb34a4103e212d7cf724172595cb559707f44ab','3cfdda68a12db21f348becabf1097e3746103f5e','d646f90d7da6d89b74cedecbadebc6966eafa52e','cdb1a4c9f493feccea7cf1521744957dbe3ab60e','4adbeb60a18d413c06c11256e16aac030f613568','5d77ca4bd990cefc1c6f29ce62f2d30725523712','a3afa78b6bc4f13bde9566518e3c85ae6203d60c','e9256370bb6dc6639264ca3dc0706739dd9e5c1c',$base)
           $p=$accepted
           foreach($q in $ancestry){Need ((GitValue @('show','-s','--format=%P',$p)) -ceq $q) 'Historical parent mismatch';$p=$q}
           $delta=@(GitValue @('diff','--name-only',$accepted,'HEAD'))
-          Need (($delta -join '|') -ceq '.github/workflows/build.yml|scripts/lighthouse/windows_msi_auth.ps1') 'Unexpected candidate paths'
+          Need (($delta -join '|') -ceq '.github/workflows/build.yml|scripts/lighthouse/windows_bundle_native.cs|scripts/lighthouse/windows_msi_auth.ps1') 'Unexpected candidate paths'
           $all=@(GitValue @('diff','--name-only',$base,'HEAD'))
           Need (($all -join '|') -ceq '.github/workflows/build.yml|scripts/lighthouse/provision.py|scripts/lighthouse/provision_smoke.py|scripts/lighthouse/run.mjs|scripts/lighthouse/windows_bundle_native.cs|scripts/lighthouse/windows_inventory.ps1|scripts/lighthouse/windows_inventory_native.cs|scripts/lighthouse/windows_msi_auth.ps1|scripts/lighthouse/windows_msi_native.cs') 'Unexpected cumulative paths'
           $pins=@{
@@ -63,8 +63,8 @@ jobs:
             'scripts/lighthouse/provision_smoke.py'='9376843014386a8425d551f3eff06d6dcbac15db13a35486f4c5139a458556d7'
             'scripts/lighthouse/windows_inventory.ps1'='d95e94fc1d373f619aec992d512f059ded7c4bb08aa186575f62055c70644d36'
             'scripts/lighthouse/windows_inventory_native.cs'='e89862bed672a364d00198294b6dfad30e9b2b05f7cc29ff8018feb60df391fd'
-            'scripts/lighthouse/windows_msi_auth.ps1'='af115430971ee7fb384d9e3d90c0a602023b5c1734c39bba9e6a5c9355bfc99d'
-            'scripts/lighthouse/windows_bundle_native.cs'='4efa18ce26c7dacc6a888cf0ad3d289fb21c851753a422971559dd5dc6736dec'
+            'scripts/lighthouse/windows_msi_auth.ps1'='264bccb1cedbb50c4becd31ef06f18b1ca58280b8c2af3865b0ce8278d5832ff'
+            'scripts/lighthouse/windows_bundle_native.cs'='71609dc2d722f74e462721db50fde25c4ea77e26e74fe62cde02ce3c91a13c8e'
             'scripts/lighthouse/windows_msi_native.cs'='91310bb5ac565630aaa6281544057ca06c63ce05de2680bc144b124102ff0b92'
           }
           foreach($path in $pins.Keys){Need ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $pins[$path]) ('Exact byte mismatch: '+$path)}

@@ -1,4 +1,4 @@
-// RR-LH-001 I12N. Strict classic ZIP validation, one fixed-name passive output.
+// RR-LH-001 I12S. Strict classic ZIP validation with bounded EOCD archive comments.
 using System;
 using System.IO;
 using System.IO.Compression;
@@ -28,13 +28,34 @@ public static class RRBundleNative {
     static readonly uint[] CrcTable=BuildCrcTable();
     static uint[] BuildCrcTable(){var t=new uint[256];for(uint i=0;i<256;i++){uint c=i;for(int j=0;j<8;j++)c=(c>>1)^((c&1)!=0?0xedb88320u:0u);t[i]=c;}return t;}
     static uint Update(uint c,byte[] b,int n){for(int i=0;i<n;i++)c=(c>>8)^CrcTable[(c^b[i])&255];return c;}
+    // Only the classic terminal EOCD (22 fixed bytes plus 0..65535 opaque comment bytes).
+    // Never interpret comment bytes as text, log them, or allow a second parser to select a later signature.
+    public class EndRecord { public long Offset, CentralOffset, CentralSize; public int Members, CommentBytes, TailBytes, Signatures; }
+    static ushort U16(byte[] b,int p){return (ushort)(b[p]|b[p+1]<<8);}
+    static uint U32(byte[] b,int p){return (uint)b[p]|(uint)b[p+1]<<8|(uint)b[p+2]<<16|(uint)b[p+3]<<24;}
+    static EndRecord LocateEnd(Stream fs,BinaryReader r){
+        Need(fs.Length>=22&&fs.Length<=MaxZip,"ZIP physical size");
+        int n=(int)Math.Min(fs.Length,22L+65535L);long start=fs.Length-n;
+        Seek(fs,start);byte[] tail=Read(r,n);int chosen=-1,terminal=0,signatures=0,last=-1;
+        for(int i=0;i<=n-4;i++){
+            if(U32(tail,i)!=0x06054b50u)continue;
+            signatures++;last=i;
+            if(i<=n-22&&i+22+U16(tail,i+20)==n){chosen=i;terminal++;}
+        }
+        Need(terminal==1,"ZIP EOCD terminal candidate count: "+terminal+"; tail signatures: "+signatures);
+        Need(last==chosen,"ZIP EOCD later signature ambiguity");
+        int count=U16(tail,chosen+8);long cdSize=U32(tail,chosen+12),cdOffset=U32(tail,chosen+16),end=start+chosen;
+        Need(U16(tail,chosen+4)==0&&U16(tail,chosen+6)==0,"ZIP multidisk");
+        Need(U16(tail,chosen+10)==count&&count>0&&count<=MaxMembers,"ZIP member count");
+        Need(cdOffset>0&&cdSize<=16*MiB&&cdSize>=46L*count&&cdOffset+cdSize==end,"ZIP central bounds");
+        return new EndRecord{Offset=end,CentralOffset=cdOffset,CentralSize=cdSize,Members=count,CommentBytes=U16(tail,chosen+20),TailBytes=n,Signatures=signatures};
+    }
+    public static EndRecord InspectEndRecord(string archive){
+        using(var fs=new FileStream(archive,FileMode.Open,FileAccess.Read,FileShare.Read))using(var r=new BinaryReader(fs,Encoding.ASCII,true))return LocateEnd(fs,r);
+    }
     public static Result InspectAndSelect(string archive,string output){
         using(var fs=new FileStream(archive,FileMode.Open,FileAccess.Read,FileShare.Read))using(var r=new BinaryReader(fs,Encoding.ASCII,true)){
-            Need(fs.Length>=22&&fs.Length<=MaxZip,"ZIP physical size");
-            // Deliberately reject archive comments, trailing data, multi-disk and ZIP64.
-            Seek(fs,fs.Length-22);Need(r.ReadUInt32()==0x06054b50,"ZIP EOCD absent or unsupported comment");
-            Need(r.ReadUInt16()==0&&r.ReadUInt16()==0,"ZIP multidisk");int count=r.ReadUInt16();Need(r.ReadUInt16()==count&&count>0&&count<=MaxMembers,"ZIP member count");
-            long cdSize=r.ReadUInt32(),cdOffset=r.ReadUInt32();Need(r.ReadUInt16()==0&&cdOffset+cdSize==fs.Length-22&&cdOffset>0&&cdSize<=16*MiB,"ZIP central bounds");
+            var eocd=LocateEnd(fs,r);int count=eocd.Members;long cdSize=eocd.CentralSize,cdOffset=eocd.CentralOffset;
             Seek(fs,cdOffset);var rows=new List<Row>();var names=new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);var prefixes=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);long total=0;Row selected=null;int candidateCount=0;
             for(int i=0;i<count;i++){
                 Need(fs.Position+46<=cdOffset+cdSize&&r.ReadUInt32()==0x02014b50,"ZIP central signature");
@@ -76,6 +97,41 @@ public static class RRBundleNative {
         using(var stream=new FileStream(zip,FileMode.CreateNew,FileAccess.Write,FileShare.None))using(var z=new ZipArchive(stream,ZipArchiveMode.Create)){
             foreach(string name in names){var e=z.CreateEntry(name,deflate?CompressionLevel.Optimal:CompressionLevel.NoCompression);e.ExternalAttributes=link&&name==Target?unchecked((int)0xa0000000):0;using(var dst=e.Open()){byte[] b=Encoding.ASCII.GetBytes("Synthetic fixture only: no software or MSI payload.");dst.Write(b,0,b.Length);}}
         }
+    }
+    static byte[] Comment(byte[] clean,byte[] comment){
+        Need(comment.Length<=65535,"Synthetic comment limit");var b=new byte[clean.Length+comment.Length];Array.Copy(clean,b,clean.Length);b[clean.Length-2]=(byte)comment.Length;b[clean.Length-1]=(byte)(comment.Length>>8);Array.Copy(comment,0,b,clean.Length,comment.Length);return b;
+    }
+    public static int EocdSelfTest(string scratch){
+        var expected=Encoding.ASCII.GetBytes("Synthetic fixture only: no software or MSI payload.");string expectedHash=Convert.ToHexString(SHA256.HashData(expected)).ToLowerInvariant();int passed=0;
+        for(int i=0;i<16;i++){
+            string zip=Path.Combine(scratch,"eocd-"+i+".zip"),output=Path.Combine(scratch,"eocd-"+i+".data");
+            try{
+                Fixture(zip,new[]{Target,"Documentation/Readme.txt"},i==2,false);byte[] clean=File.ReadAllBytes(zip),b=clean;int end=clean.Length-22,commentBytes=0;string reason=null;
+                switch(i){
+                    case 0:break;
+                    case 1:b=Comment(clean,Encoding.ASCII.GetBytes("Synthetic archive comment"));commentBytes=b.Length-clean.Length;break;
+                    case 2:b=Comment(clean,new byte[]{0,255,1,128,13,10});commentBytes=6;break;
+                    case 3:b=Comment(clean,new byte[65535]);commentBytes=65535;break;
+                    case 4:b[end]=0;reason="ZIP EOCD terminal candidate count:";break;
+                    case 5:b=Comment(clean,new byte[9]);b[end+20]=8;reason="ZIP EOCD terminal candidate count:";break;
+                    case 6:b=Comment(clean,new byte[9]);b[end+20]=10;reason="ZIP EOCD terminal candidate count:";break;
+                    case 7:Array.Resize(ref b,b.Length+1);reason="ZIP EOCD terminal candidate count:";break;
+                    case 8:b=Comment(clean,new byte[9]);Array.Resize(ref b,b.Length-1);reason="ZIP EOCD terminal candidate count:";break;
+                    case 9:b=Comment(clean,new byte[]{0x50,0x4b,0x05,0x06});reason="ZIP EOCD later signature ambiguity";break;
+                    case 10:var fake=new byte[22];fake[0]=0x50;fake[1]=0x4b;fake[2]=0x05;fake[3]=0x06;b=Comment(clean,fake);reason="ZIP EOCD terminal candidate count: 2";break;
+                    case 11:b[end+4]=1;reason="ZIP multidisk";break;
+                    case 12:b[end+10]^=1;reason="ZIP member count";break;
+                    case 13:for(int j=16;j<20;j++)b[end+j]=255;reason="ZIP central bounds";break;
+                    case 14:b[end+12]^=1;reason="ZIP central bounds";break;
+                    case 15:for(int j=16;j<20;j++)b[end+j]=0;reason="ZIP central bounds";break;
+                }
+                File.WriteAllBytes(zip,b);
+                if(reason==null){var e=InspectEndRecord(zip);Need(e.Offset==end&&e.CommentBytes==commentBytes&&e.Members==2,"EOCD positive structure");var result=InspectAndSelect(zip,output);Need(result.Selected==Target&&result.Sha256==expectedHash&&result.Bytes==expected.Length&&result.Members==2,"EOCD positive selected bytes");}
+                else{bool rejected=false;try{InspectAndSelect(zip,output);}catch(InvalidDataException ex){rejected=ex.Message.StartsWith(reason,StringComparison.Ordinal);}Need(rejected&&!File.Exists(output),"EOCD negative control "+i);}
+                passed++;
+            }finally{if(File.Exists(output))File.Delete(output);if(File.Exists(zip))File.Delete(zip);}
+        }
+        return passed;
     }
     public static int SelfTest(string scratch){
         var expected=Encoding.ASCII.GetBytes("Synthetic fixture only: no software or MSI payload.");string expectedHash=Convert.ToHexString(SHA256.HashData(expected)).ToLowerInvariant();int passed=0;
