@@ -1,11 +1,39 @@
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {createReadStream,statSync} from 'node:fs';
+import {createReadStream,statSync,readFileSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
 import {publisher,trustLinks} from '../src/lib/trust-policy.mjs';
 import {checkPublicArticleTypography,checkEditorialTypography} from './test-article-typography.mjs';
 const contentTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.json':'application/json','.wasm':'application/wasm','.webp':'image/webp'};
+// Model only the exact/prefix paths in this project's static Pages header file.
+// This local fixture is not a Cloudflare edge or analytics injection test.
+function loadPagesHeaders(root){
+ const rules=readFileSync(resolve(root,'_headers'),'utf8').trim().split(/\r?\n\s*\r?\n/).map(block=>{
+  const [pattern,...lines]=block.split(/\r?\n/);
+  return {pattern,headers:lines.map(line=>{const colon=line.indexOf(':');assert.ok(colon>0);return [line.slice(0,colon).trim().toLowerCase(),line.slice(colon+1).trim()];})};
+ });
+ return path=>{
+  const headers={};
+  for(const {pattern,headers:entries} of rules)if(pattern.endsWith('*')?path.startsWith(pattern.slice(0,-1)):path===pattern){
+   for(const [key,value] of entries){assert.ok(!(key in headers),'Unexpected duplicate matched header: '+key);headers[key]=value;}
+  }
+  return headers;
+ };
+}
+async function checkHeaderFixture(page,host){
+ const response=await page.request.get(host+'/');assert.equal(response.status(),200);
+ const headers=response.headers();
+ assert.equal(headers['x-content-type-options'],'nosniff');
+ assert.equal(headers['x-frame-options'],'DENY');
+ assert.equal(headers['referrer-policy'],'strict-origin-when-cross-origin');
+ assert.equal(headers['permissions-policy'],'camera=(), microphone=(), geolocation=()');
+ assert.match(headers['content-security-policy-report-only'],/script-src 'self' 'wasm-unsafe-eval' https:\/\/static\.cloudflareinsights\.com/);
+ assert.match(headers['content-security-policy-report-only'],/worker-src 'self' blob:/);
+ assert.match(headers['content-security-policy-report-only'],/connect-src 'self' https:\/\/cloudflareinsights\.com/);
+ assert.equal(headers['content-security-policy'],undefined);
+ assert.equal(headers['access-control-allow-origin'],undefined);
+}
 async function checkMsmeEstimator(page,host){
   await page.goto(host+'/tools/msme-interest-calculator/');
   await page.locator('#msme-form').waitFor({state:'visible'});
@@ -45,6 +73,7 @@ async function checkMsmeEstimator(page,host){
 }
 export async function testSearch({launch=false,navigationOnly=false,accountHref,coverage,realArticle,distDir='dist',msmeFixtureOnly=false}={}){
  const root=resolve(distDir);
+ const headersFor=loadPagesHeaders(root);
  const server=createServer((req,res)=>{
   try{
    const path=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
@@ -52,7 +81,7 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
    if(file!==root&&!file.startsWith(root+sep)){res.writeHead(403).end();return}
    if(statSync(file).isDirectory())file=resolve(file,'index.html');
    const stat=statSync(file);
-   res.writeHead(200,{'Content-Type':contentTypes[extname(file)]||'application/octet-stream','Content-Length':stat.size});
+   res.writeHead(200,{...headersFor(path),'Content-Type':contentTypes[extname(file)]||'application/octet-stream','Content-Length':stat.size});
    createReadStream(file).pipe(res);
   }catch{res.writeHead(404).end('Not found')}
  });
@@ -62,6 +91,10 @@ export async function testSearch({launch=false,navigationOnly=false,accountHref,
   browser=await chromium.launch({headless:true});
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const host='http://127.0.0.1:'+server.address().port;
+  await checkHeaderFixture(page,host);
+  let cspDiagnostics=0;
+  page.on('console',msg=>{if(/report.only|content security policy/i.test(msg.text()))cspDiagnostics++;});
+  page.once('close',()=>console.log('Local browser CSP diagnostic messages (not edge or analytics proof): '+cspDiagnostics));
   if(msmeFixtureOnly){await checkMsmeEstimator(page,host);return;}
   if(launch){
    assert.ok(coverage,'Production coverage fixture required');

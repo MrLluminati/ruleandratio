@@ -115,12 +115,23 @@ const npm=process.platform==='win32'?'npm.cmd':'npm';
 // Reserved example-domain fixture; no account endpoint is contacted.
 const accountFixture='https://account.example.com';
 const build=(launch=false,accountLinks=false)=>spawnSync(npm,['run','build'],{stdio:'inherit',shell:process.platform==='win32',env:{...process.env,PUBLIC_RR_INDEXING:launch?'true':'false',PUBLIC_RR_SITE_URL:launch?'https://example.invalid':'',PUBLIC_RR_ACCOUNT_LINKS:accountLinks?'true':'false',PUBLIC_RR_ACCOUNT_ORIGIN:accountLinks?accountFixture:''}});
+function assertPublicHeaders(){
+ const source=readFileSync('public/_headers','utf8').replace(/\r\n/g,'\n');
+ assert.equal(readFileSync('dist/_headers','utf8').replace(/\r\n/g,'\n'),source,'Pages headers must reach the static build');
+ const blocks=source.trim().split(/\n\s*\n/).map(block=>block.split('\n'));
+ assert.deepEqual(blocks.map(block=>block[0]),['/*','/rr-seo-catalogue.json','/media/*']);
+ const expectedGlobal=['  X-Content-Type-Options: nosniff','  X-Frame-Options: DENY','  Referrer-Policy: strict-origin-when-cross-origin','  Permissions-Policy: camera=(), microphone=(), geolocation=()','  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src 'none''];
+ assert.deepEqual(blocks[0].slice(1),expectedGlobal);
+ assert.deepEqual(blocks[1].slice(1),['  Access-Control-Allow-Origin: https://admin-staging.ruleandratio.in','  Cache-Control: public, max-age=300']);
+ assert.deepEqual(blocks[2].slice(1),['  Cache-Control: public, max-age=31536000, immutable, no-transform']);
+ assert.doesNotMatch(source,/^\s*(?:Strict-Transport-Security|Content-Security-Policy|Report-To|Reporting-Endpoints):/im,'Do not override edge HSTS, enforce CSP, or add report collection');
+}
 function expectBuild(success,launch=false,accountLinks=false){
  const result=build(launch,accountLinks);
  if(result.error)throw result.error;
  if(result.status===null)throw new Error('Build terminated: '+result.signal);
  assert.equal(result.status===0,success,success?'Build must succeed':'Invalid publication must fail validation');
- if(success)assertMsmeLock('dist');
+ if(success){assertMsmeLock('dist');assertPublicHeaders();}
 }
 const html=path=>readFileSync(join('dist',path,'index.html'),'utf8');
 const sectionSlugs=['news','judgments','bare-acts','procedures','areas-of-law','research','education','institutions','tools'];
