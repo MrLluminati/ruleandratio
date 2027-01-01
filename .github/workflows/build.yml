@@ -1,56 +1,77 @@
-name: Build
-on:
-  push:
-    branches: [main]
+name: RR-LH-001 I12S Windows bundle authentication only (never merge)
+"on":
   pull_request:
-  workflow_dispatch:
+    types: [opened]
+    branches: [rr-lh-001-i06]
 permissions:
   contents: read
+concurrency:
+  group: rr-lh-disposable-proof
+  cancel-in-progress: false
 jobs:
-  build:
-    runs-on: ubuntu-24.04
+  authenticate:
+    if: github.repository == 'MrLluminati/ruleandratio' && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.action == 'opened' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository && github.head_ref == 'rr-lh-001-proof-disposable' && github.base_ref == 'rr-lh-001-i06' && github.event.pull_request.base.sha == 'e44b66274f17eebfc02cd0c48cb7e567e211492e'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      RR_LH_STAGE: windows-bundle-auth
+      RR_LH_COMMIT: ${{ github.event.pull_request.head.sha }}
+      RR_LH_SECURITY_CLEARANCE: 'no'
+      PUBLIC_RR_INDEXING: 'false'
+      PUBLIC_RR_SITE_URL: ''
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Check out exact disposable head
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          node-version: '22'
-      - run: npm ci --no-audit --no-fund
-      - run: npm audit --audit-level=low
-      - run: npm ls parse5 domutils css-select
-      - run: npm run test:html-dom
-      - run: npm run test:import
-      - run: npm run test:tools
-      - run: npm run test:news
-      - run: npm run test:statutes
-      - run: npm run test:studio
-      - run: npm run test:editorial
-      - run: npm run editorial:queue
-      - run: npm run build
-      - run: node scripts/build-public-reader.mjs
-      - run: node scripts/test-public-reader-build.mjs
-      - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-editorial/public-reader-bundle" --config scripts/fixtures/wrangler.public-reader.jsonc
-      - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-editorial/portal-staff-bundle" --config scripts/fixtures/wrangler.portal-staff.jsonc
-      - run: test -f dist/index.html && test -f dist/judgments/index.html && test -f dist/404.html
-      - run: npx playwright install --with-deps chromium
-      - run: npx --yes wrangler@4.169.1 deploy --dry-run --outdir "$PWD/.rr-browser-bundle" --config scripts/fixtures/wrangler.browser.jsonc
-      - run: npm run test:publishing
-        env:
-          RR_TEST_BROWSER: '1'
-          RR_TEST_BUNDLED: '1'
-
-  windows-security:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '26'
-      - run: npm ci --no-audit --no-fund
-      - run: npm audit --audit-level=low
-      - run: npm ls parse5 domutils css-select
-      - run: npm run test:html-dom
-      - run: npm run test:studio
-      - run: npm run test:editorial
-      - run: npm run build
-      - run: node scripts/build-public-reader.mjs
-      - run: node scripts/test-public-reader-build.mjs
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 13
+      - name: Verify exact ancestry, scope and byte hashes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function GitValue([string[]]$ArgsList) {
+            $v = & git @ArgsList
+            if ($LASTEXITCODE -ne 0) { throw 'Git identity check failed' }
+            return $v
+          }
+          function Need([bool]$Condition,[string]$Reason) { if (-not $Condition) { throw $Reason } }
+          $accepted='a355e1d3afb32b3fc27f27f13a410268d4307624'
+          $base='e44b66274f17eebfc02cd0c48cb7e567e211492e'
+          Need ((GitValue @('rev-parse','HEAD')) -ceq $env:RR_LH_COMMIT) 'Head mismatch'
+          Need ((GitValue @('show','-s','--format=%P','HEAD')) -ceq $accepted) 'Parent mismatch'
+          $ancestry=@('3bb4b44ab4eae12107e0e0ad366c4eeaef782c64','dc1a6f79de1e05337750dd837ab8b889b87ef09b','6cb34a4103e212d7cf724172595cb559707f44ab','3cfdda68a12db21f348becabf1097e3746103f5e','d646f90d7da6d89b74cedecbadebc6966eafa52e','cdb1a4c9f493feccea7cf1521744957dbe3ab60e','4adbeb60a18d413c06c11256e16aac030f613568','5d77ca4bd990cefc1c6f29ce62f2d30725523712','a3afa78b6bc4f13bde9566518e3c85ae6203d60c','e9256370bb6dc6639264ca3dc0706739dd9e5c1c',$base)
+          $p=$accepted
+          foreach($q in $ancestry){Need ((GitValue @('show','-s','--format=%P',$p)) -ceq $q) 'Historical parent mismatch';$p=$q}
+          $delta=@(GitValue @('diff','--name-only',$accepted,'HEAD'))
+          Need (($delta -join '|') -ceq '.github/workflows/build.yml|scripts/lighthouse/windows_bundle_native.cs|scripts/lighthouse/windows_msi_auth.ps1') 'Unexpected candidate paths'
+          $all=@(GitValue @('diff','--name-only',$base,'HEAD'))
+          Need (($all -join '|') -ceq '.github/workflows/build.yml|scripts/lighthouse/provision.py|scripts/lighthouse/provision_smoke.py|scripts/lighthouse/run.mjs|scripts/lighthouse/windows_bundle_native.cs|scripts/lighthouse/windows_inventory.ps1|scripts/lighthouse/windows_inventory_native.cs|scripts/lighthouse/windows_msi_auth.ps1|scripts/lighthouse/windows_msi_native.cs') 'Unexpected cumulative paths'
+          $pins=@{
+            '.github/workflows/lighthouse.yml'='5e617e8667b1b45c16868adb1e18daf5427fc5c427576274af324c4fd12f5efa'
+            'docs/rr-lh-001.md'='7a35e47fed0564554d735b694d39943420423a64f38934261985bfe61b688d9d'
+            'scripts/lighthouse/package.json'='2cc6940dd8624456842c987f72f39de30a6ab2703fc5810699d3a9d11b6727b6'
+            'scripts/lighthouse/package-lock.json'='a23e96cf7f24f2c9df59f7ec52e87d4d37ce9f976f982451efb3c670c17e10dd'
+            'scripts/lighthouse/config.mjs'='8720d7b51739927d6567294908fe6b933bb6cea43b1062b93ca11f79b6f99a14'
+            'scripts/lighthouse/assert.mjs'='93ba547f9d5d334cc1647ee56aeeebf99eb54e647103fe416bed3e699c195556'
+            'scripts/lighthouse/assert.test.mjs'='88caaead2507d2498540b75d4463dcb32cf352a2f227ba158311d4e12741d428'
+            'scripts/lighthouse/run.mjs'='dfee0b081866e87a0aaa60e63878c3b0274b8dbb3b71d7b2d7bf14cc245075fc'
+            'scripts/lighthouse/provision.py'='1a612f10084e13896395e0a737eb5990f78c0cff4a7f23c6a9ab760f12900c53'
+            'scripts/lighthouse/provision_smoke.py'='9376843014386a8425d551f3eff06d6dcbac15db13a35486f4c5139a458556d7'
+            'scripts/lighthouse/windows_inventory.ps1'='d95e94fc1d373f619aec992d512f059ded7c4bb08aa186575f62055c70644d36'
+            'scripts/lighthouse/windows_inventory_native.cs'='e89862bed672a364d00198294b6dfad30e9b2b05f7cc29ff8018feb60df391fd'
+            'scripts/lighthouse/windows_msi_auth.ps1'='264bccb1cedbb50c4becd31ef06f18b1ca58280b8c2af3865b0ce8278d5832ff'
+            'scripts/lighthouse/windows_bundle_native.cs'='71609dc2d722f74e462721db50fde25c4ea77e26e74fe62cde02ce3c91a13c8e'
+            'scripts/lighthouse/windows_msi_native.cs'='91310bb5ac565630aaa6281544057ca06c63ce05de2680bc144b124102ff0b92'
+          }
+          foreach($path in $pins.Keys){Need ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $pins[$path]) ('Exact byte mismatch: '+$path)}
+          Need ($env:RR_LH_STAGE -eq 'windows-bundle-auth' -and $env:RR_LH_SECURITY_CLEARANCE -eq 'no' -and $env:RUNNER_OS -eq 'Windows') 'Scope mismatch'
+          Write-Output 'Exact candidate ancestry and file hashes verified.'
+      - name: Download-only official Windows bundle and MSI trust inspection
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/lighthouse/windows_msi_auth.ps1

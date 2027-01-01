@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {spawn, execFileSync} from 'node:child_process';
 import {readFile, writeFile, readdir, mkdir, mkdtemp, rm, realpath, lstat} from 'node:fs/promises';
-import {createReadStream} from 'node:fs';
+import {createReadStream, readFileSync} from 'node:fs';
 import {tmpdir, platform, arch, release, cpus} from 'node:os';
 import {join, resolve, relative, isAbsolute, sep, dirname} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -34,7 +34,12 @@ export function validateOptions(e){
  requireCondition(SHA1.test(commit||''),'Exact reviewed commit required');
  requireCondition(isAbsolute(chrome||'')&&SHA256.test(browserHash||'')&&/^\d+\.\d+\.\d+\.\d+$/.test(browserVersion||''),'Exact reviewed browser path/version/hash required');
  requireCondition(e.RR_LH_SECURITY_CLEARANCE==='yes','Fresh security and cost review required');
- if(e.GITHUB_ACTIONS==='true')requireCondition(e.GITHUB_REPOSITORY==='MrLluminati/ruleandratio'&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&e.GITHUB_REF==='refs/heads/main'&&e.GITHUB_SHA===commit,'CI identity mismatch');
+ // Disposable proof only. Never merge this adaptation into the accepted candidate.
+ if(e.GITHUB_ACTIONS==='true'){
+  requireCondition(scope==='synthetic'&&e.RR_LH_STAGE==='synthetic'&&e.GITHUB_REPOSITORY==='MrLluminati/ruleandratio'&&e.GITHUB_EVENT_NAME==='pull_request'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.GITHUB_BASE_REF==='rr-lh-001-i06'&&e.GITHUB_HEAD_REF==='rr-lh-001-proof-disposable','Disposable CI identity mismatch');
+  const event=JSON.parse(readFileSync(e.GITHUB_EVENT_PATH,'utf8')), pr=event.pull_request;
+  requireCondition(event.action==='opened'&&Number.isSafeInteger(event.number)&&event.number>0&&e.GITHUB_REF===`refs/pull/${event.number}/merge`&&pr?.draft===true&&pr.base?.repo?.full_name==='MrLluminati/ruleandratio'&&pr.head?.repo?.full_name==='MrLluminati/ruleandratio'&&pr.base.ref==='rr-lh-001-i06'&&pr.base.sha==='e44b66274f17eebfc02cd0c48cb7e567e211492e'&&pr.head.ref==='rr-lh-001-proof-disposable'&&pr.head.sha===commit,'Disposable PR identity mismatch');
+ }
  return {scope,commit,chrome,browserVersion,browserHash:browserHash.toLowerCase()};
 }
 export function checkSandbox(rows,text,os){
