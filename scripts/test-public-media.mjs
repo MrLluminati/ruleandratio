@@ -50,8 +50,40 @@ test('rejects draft, unsupported type, private metadata, wrong path, mismatched 
 });
 test('public media caching is isolated to verified static paths',()=>{
  const headers=readFileSync(new URL('../public/_headers',import.meta.url),'utf8').replace(/\r\n/g,'\n');
- assert.match(headers,/\/media\/\*\n  Cache-Control: public, max-age=31536000, immutable, no-transform\n  X-Content-Type-Options: nosniff/);
- assert.match(headers,/\/rr-seo-catalogue\.json\n  Access-Control-Allow-Origin: https:\/\/admin-staging\.ruleandratio\.in\n  Cache-Control: public, max-age=300/);
+ const rules=headers.trim().split(/\n\s*\n/).map(block=>{
+  const [pattern,...lines]=block.split('\n');
+  assert.ok(['/*','/media/*','/rr-seo-catalogue.json'].includes(pattern),'Unexpected Pages header scope: '+pattern);
+  return {pattern,entries:lines.map(line=>{
+   const colon=line.indexOf(':');assert.ok(colon>0,'Invalid header directive');
+   return [line.slice(0,colon).trim().toLowerCase(),line.slice(colon+1).trim()];
+  })};
+ });
+ assert.deepEqual(rules.map(r=>r.pattern).sort(),['/*','/media/*','/rr-seo-catalogue.json'].sort());
+ const effective=path=>{
+  const out=new Map();
+  for(const {pattern,entries} of rules){
+   if(!(pattern.endsWith('*')?path.startsWith(pattern.slice(0,-1)):path===pattern))continue;
+   for(const [name,value] of entries){
+    assert.ok(!out.has(name),'Duplicate matching header: '+name+' at '+path);
+    out.set(name,value);
+   }
+  }
+  return out;
+ };
+ const media=effective('/media/featured-'+ 'a'.repeat(64)+'.webp');
+ assert.equal(media.get('cache-control'),'public, max-age=31536000, immutable, no-transform');
+ assert.equal(media.get('x-content-type-options'),'nosniff');
+ assert.equal(media.has('access-control-allow-origin'),false);
+ const catalogue=effective('/rr-seo-catalogue.json');
+ assert.equal(catalogue.get('access-control-allow-origin'),'https://admin-staging.ruleandratio.in');
+ assert.equal(catalogue.get('cache-control'),'public, max-age=300');
+ assert.equal(catalogue.get('x-content-type-options'),'nosniff');
+ for(const path of ['/','/education/example/','/media-other/example.webp','/rr-seo-catalogue.json.bak','/search.js']){
+  const other=effective(path);
+  assert.equal(other.get('x-content-type-options'),'nosniff');
+  assert.equal(other.has('cache-control'),false,'Special cache policy leaked to '+path);
+  assert.equal(other.has('access-control-allow-origin'),false,'Catalogue CORS leaked to '+path);
+ }
 });
 
 test('public inline placements use existing full derivatives, require ordered markers and exact built figures',async()=>{
