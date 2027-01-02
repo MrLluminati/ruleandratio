@@ -12,7 +12,7 @@ author: Rule & Ratio
 authorType: Organization
 reviewer: Adv. Abhijeet Kumar
 reviewedAt: 2027-01-02
-publishedAt: 2027-01-02
+publishedAt: 2027-01-03
 draft: false
 citationStyle: scholarly-v1
 citationBibliography: false
